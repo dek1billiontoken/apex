@@ -377,9 +377,10 @@ pub async fn set_active(
 
 #[derive(Deserialize)]
 pub struct RetargetBody {
-    pub description: String,
-    #[serde(default)]
-    pub goal: String,
+    #[serde(default, alias = "description")]
+    pub old_host: String,
+    #[serde(default, alias = "goal")]
+    pub new_base_url: String,
 }
 
 pub async fn retarget_task(
@@ -387,11 +388,8 @@ pub async fn retarget_task(
     Path(id): Path<i64>,
     Json(body): Json<RetargetBody>,
 ) -> ApiResult<Json<Value>> {
-    let task = srv
-        .db()
-        .retarget_task(id, &body.description, &body.goal)
-        .await?;
-    ok_json(task)
+    let outcome = crate::retarget::retarget_task(&srv, id, &body.old_host, &body.new_base_url).await?;
+    ok_json(outcome)
 }
 
 #[derive(Deserialize)]
@@ -745,6 +743,7 @@ pub async fn queue_task_archive(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     let item = srv.db().queue_task_archive(id).await?;
+    srv.task_archives.notify_worker();
     ok_json(item)
 }
 
@@ -771,6 +770,7 @@ pub async fn queue_task_archive_restore(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     let item = srv.db().queue_task_archive_restore(id).await?;
+    srv.task_archives.notify_worker();
     ok_json(item)
 }
 
@@ -792,6 +792,7 @@ pub async fn queue_task_archive_delete(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     let item = srv.db().queue_task_archive_delete(id).await?;
+    srv.task_archives.notify_worker();
     ok_json(item)
 }
 

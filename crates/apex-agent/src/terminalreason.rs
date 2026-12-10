@@ -2,7 +2,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use apex_support::harness::{Terminal, TerminalReason};
-use apex_support::llm::Context;
+use crate::ctx::AgentContext;
 
 use crate::cancelcause::abort_reason;
 use crate::first_line;
@@ -111,7 +111,7 @@ pub fn progress_suffix(term: &Terminal, tr: &RunTrace) -> String {
     }
 }
 
-pub fn terminal_text(ctx: &Context, term: &Terminal, tr: &RunTrace) -> (String, String) {
+pub fn terminal_text(ctx: &AgentContext, term: &Terminal, tr: &RunTrace) -> (String, String) {
     let reason = &term.reason;
     let mut aborted = matches!(
         reason,

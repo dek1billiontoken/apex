@@ -90,9 +90,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "apex-agent"
 version = "0.1.0"
 dependencies = [
- "apex-enrich",
- "apex-ghidra",
- "apex-llmpool",
+ "anyhow",
  "apex-llmrec",
  "apex-sidequestion",
  "apex-support",
@@ -102,32 +100,7 @@ dependencies = [
  "chrono",
  "futures",
  "hex",
- "parking_lot",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-util",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "apex-agent-core"
-version = "0.1.0"
-dependencies = [
- "apex-llmpool",
- "apex-llmrec",
- "apex-sidequestion",
- "apex-support",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "futures",
- "hex",
+ "libc",
  "parking_lot",
  "serde",
  "serde_json",
@@ -137,15 +110,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
-]
-
-[[package]]
-name = "apex-agent-exec"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -160,7 +124,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -197,7 +160,6 @@ dependencies = [
 name = "apex-cli"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "apex-agent",
  "apex-config",
  "apex-db",
@@ -205,10 +167,8 @@ dependencies = [
  "apex-sandbox",
  "apex-server",
  "axum",
- "chrono",
  "serde",
  "serde_json",
- "tempfile",
  "tokio",
  "tracing",
 ]
@@ -569,32 +529,17 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "apex-agent",
- "apex-agent-core",
- "apex-agent-exec",
  "apex-archivestore",
  "apex-chatbridge",
  "apex-config",
  "apex-db",
  "apex-egress",
- "apex-enrich",
- "apex-evidence",
- "apex-ghidra",
- "apex-guard",
- "apex-hardening",
- "apex-intercept",
- "apex-knowledge",
  "apex-llmpolicy",
- "apex-llmpool",
- "apex-llmrec",
- "apex-mcphttp",
- "apex-norma",
  "apex-notify",
  "apex-report",
  "apex-sandbox",
- "apex-sidequestion",
  "apex-support",
  "apex-traffic",
- "async-trait",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -604,21 +549,16 @@ dependencies = [
  "hex",
  "hmac",
  "http",
- "http-body-util",
  "ipnet",
- "libc",
  "nix",
  "parking_lot",
  "rand 0.8.8",
- "regex",
- "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
  "subtle",
  "tempfile",
- "thiserror",
  "tokio",
  "tokio-util",
  "tower",
@@ -631,7 +571,6 @@ dependencies = [
 name = "apex-sidequestion"
 version = "0.1.0"
 dependencies = [
- "apex-llmpool",
  "apex-support",
  "async-trait",
  "chrono",
@@ -650,13 +589,11 @@ dependencies = [
 name = "apex-support"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "bytes",
  "chrono",
  "futures",
  "parking_lot",
- "regex",
  "reqwest",
  "rusqlite",
  "serde",
@@ -673,13 +610,9 @@ name = "apex-traffic"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "apex-intercept",
- "bytes",
  "chrono",
  "flate2",
  "hex",
- "http",
- "ipnet",
  "libc",
  "parking_lot",
  "regex",

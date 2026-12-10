@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use apex_support::llm::Context;
+use crate::ctx::AgentContext;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TaskClock {
@@ -14,36 +14,36 @@ const TASK_CLOCK_KEY: &str = "apex.agent.task_clock";
 const SEED_BUDGET_CAP_KEY: &str = "apex.agent.seed_budget_cap";
 const SEED_WRITE_NOTIFY_KEY: &str = "apex.agent.seed_write_notify";
 
-pub fn with_task_clock(ctx: &Context, tc: TaskClock) -> Context {
+pub fn with_task_clock(ctx: &AgentContext, tc: TaskClock) -> AgentContext {
     ctx.with_value(TASK_CLOCK_KEY, tc)
 }
 
-pub fn task_clock_from(ctx: &Context) -> TaskClock {
+pub fn task_clock_from(ctx: &AgentContext) -> TaskClock {
     ctx.get_value::<TaskClock>(TASK_CLOCK_KEY).unwrap_or_default()
 }
 
-pub fn with_seed_budget_cap(ctx: &Context, cap_dur: Duration) -> Context {
+pub fn with_seed_budget_cap(ctx: &AgentContext, cap_dur: Duration) -> AgentContext {
     if cap_dur.is_zero() {
         return ctx.clone();
     }
     ctx.with_value(SEED_BUDGET_CAP_KEY, cap_dur)
 }
 
-pub fn seed_budget_cap_from(ctx: &Context) -> Duration {
+pub fn seed_budget_cap_from(ctx: &AgentContext) -> Duration {
     ctx.get_value::<Duration>(SEED_BUDGET_CAP_KEY)
         .unwrap_or(Duration::ZERO)
 }
 
 pub type SeedWriteNotifyFn = Arc<dyn Fn() + Send + Sync>;
 
-pub fn with_seed_write_notify(ctx: &Context, fn_cb: Option<SeedWriteNotifyFn>) -> Context {
+pub fn with_seed_write_notify(ctx: &AgentContext, fn_cb: Option<SeedWriteNotifyFn>) -> AgentContext {
     match fn_cb {
         Some(f) => ctx.with_value(SEED_WRITE_NOTIFY_KEY, f),
         None => ctx.clone(),
     }
 }
 
-pub fn seed_write_notify_from(ctx: &Context) -> Option<SeedWriteNotifyFn> {
+pub fn seed_write_notify_from(ctx: &AgentContext) -> Option<SeedWriteNotifyFn> {
     ctx.get_value::<SeedWriteNotifyFn>(SEED_WRITE_NOTIFY_KEY)
 }
 

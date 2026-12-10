@@ -63,9 +63,9 @@ pub fn default_pack() -> Result<&'static Pack, &'static str> {
 
 pub fn load() -> Result<Pack, String> {
     let raw_files: &[(&str, &str)] = &[
-        ("attack", include_str!("../data/attack.json")),
-        ("wstg", include_str!("../data/wstg.json")),
-        ("cwe", include_str!("../data/cwe.json")),
+        ("attack", include_str!("../../apex-knowledge/data/attack.json")),
+        ("wstg", include_str!("../../apex-knowledge/data/wstg.json")),
+        ("cwe", include_str!("../../apex-knowledge/data/cwe.json")),
     ];
 
     let mut sources = HashMap::new();

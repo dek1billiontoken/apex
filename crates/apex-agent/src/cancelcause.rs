@@ -1,6 +1,6 @@
 use std::fmt;
 
-use apex_support::llm::Context;
+use crate::ctx::AgentContext;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbortCause {
@@ -187,11 +187,11 @@ pub fn abort_run_hard_timeout() -> AbortCause {
 
 const ABORT_CAUSE_KEY: &str = "apex.agent.abort_cause";
 
-pub fn with_abort_cause(ctx: &Context, cause: AbortCause) -> Context {
+pub fn with_abort_cause(ctx: &AgentContext, cause: AbortCause) -> AgentContext {
     ctx.with_value(ABORT_CAUSE_KEY, cause)
 }
 
-pub fn abort_reason(ctx: &Context) -> Option<(String, String, String)> {
+pub fn abort_reason(ctx: &AgentContext) -> Option<(String, String, String)> {
     if let Some(ac) = ctx.get_value::<AbortCause>(ABORT_CAUSE_KEY) {
         return Some((ac.code.clone(), ac.short.clone(), ac.text.clone()));
     }

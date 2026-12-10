@@ -32,6 +32,41 @@ const BANNER: &str = r#"
 /_/   \_\_|   |_____/_/\_\
 "#;
 
+const USAGE: &str = "\
+Usage: apex [flags]
+
+Flags:
+  -addr string
+        HTTP listen address (default \"127.0.0.1:8787\")
+  -data string
+        runtime data directory: traffic index, task files, transcripts (default: data/ next to the executable)
+  -proxy string
+        traffic recording proxy address (empty to disable) (default \"127.0.0.1:8788\")
+  -exec-uid int
+        uid that agent processes run as (Bash, shell, custom tools, MCP stdio); -1 turns the drop off
+  -exec-gid int
+        gid that agent processes run as
+  -shared-browser
+        opt-in: run a shared browser with live view and operator take-over in the web UI (env ARTEX_SHARED_BROWSER)
+  -shared-browser-lock-timeout duration
+        how long an idle operator take-over or ask_operator hold keeps the shared browser before expiring (env ARTEX_SHARED_BROWSER_LOCK_TIMEOUT)
+  -dev-insecure-no-isolation
+        DEVELOPMENT ONLY: start even when the agent isolation self-test fails (legacy alias for ARTEX_ALLOW_UNISOLATED=1)
+  -rotate-secrets
+        re-encrypt database secrets from -rotate-old-secret-file to -rotate-new-secret-file, invalidate active JWT sessions, and exit
+  -rotate-old-secret-file string
+        path to current secret.key (used with -rotate-secrets)
+  -rotate-new-secret-file string
+        path to staged new secret.key (used with -rotate-secrets)
+  -export-egress-guard-scope
+        print the operator-approved task scope in the form egress-guard/export-scope.sh reads, and exit
+  -export-egress-guard-tasks string
+        comma-separated task ids for -export-egress-guard-scope (default: every task that is not finished)
+  -version
+        print version information and exit
+  -help
+        show this help message and exit";
+
 #[derive(Serialize)]
 struct ConfigSnapshot {
     version: String,
@@ -65,6 +100,8 @@ pub struct CliArgs {
     pub rotate_new_secret_file: String,
     pub export_egress_guard_scope: bool,
     pub export_egress_guard_tasks: String,
+    pub show_help: bool,
+    pub show_version: bool,
 }
 
 impl Default for CliArgs {
@@ -87,7 +124,20 @@ impl Default for CliArgs {
             rotate_new_secret_file: String::new(),
             export_egress_guard_scope: false,
             export_egress_guard_tasks: String::new(),
+            show_help: false,
+            show_version: false,
         }
+    }
+}
+
+fn parse_bool_flag(inline: Option<String>, flag: &str) -> Result<bool, String> {
+    match inline {
+        None => Ok(true),
+        Some(v) => match v.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "t" | "yes" => Ok(true),
+            "0" | "false" | "f" | "no" => Ok(false),
+            _ => Err(format!("invalid boolean value {v:?} for {flag}")),
+        },
     }
 }
 
@@ -106,13 +156,14 @@ pub fn parse_args(args: &[String]) -> Result<CliArgs, String> {
             Some((f, v)) => (f, Some(v.to_string())),
             None => (arg, None),
         };
-        let take_val = |idx: &mut usize, flag: &str, inline: Option<String>| -> Result<String, String> {
-            if let Some(v) = inline {
-                Ok(v)
-            } else {
-                next(idx, flag)
-            }
-        };
+        let take_val =
+            |idx: &mut usize, flag: &str, inline: Option<String>| -> Result<String, String> {
+                if let Some(v) = inline {
+                    Ok(v)
+                } else {
+                    next(idx, flag)
+                }
+            };
 
         match flag {
             "-addr" | "--addr" => cfg.addr = take_val(&mut i, flag, inline)?,
@@ -128,16 +179,22 @@ pub fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                 cfg.exec_gid = v.parse().map_err(|_| format!("invalid exec-gid {v:?}"))?;
                 cfg.exec_priv_explicit = true;
             }
-            "-shared-browser" | "--shared-browser" => cfg.shared_browser = true,
+            "-shared-browser" | "--shared-browser" => {
+                cfg.shared_browser = parse_bool_flag(inline, flag)?;
+            }
             "-shared-browser-lock-timeout" | "--shared-browser-lock-timeout" => {
                 let v = take_val(&mut i, flag, inline)?;
                 cfg.shared_browser_lock_timeout = parse_duration_str(&v)
                     .ok_or_else(|| format!("invalid shared-browser-lock-timeout {v:?}"))?;
             }
-            f if f == format!("-{DEV_NO_ISOLATION_FLAG}") || f == format!("--{DEV_NO_ISOLATION_FLAG}") => {
-                cfg.dev_no_isolation = true;
+            f if f == format!("-{DEV_NO_ISOLATION_FLAG}")
+                || f == format!("--{DEV_NO_ISOLATION_FLAG}") =>
+            {
+                cfg.dev_no_isolation = parse_bool_flag(inline, flag)?;
             }
-            "-rotate-secrets" | "--rotate-secrets" => cfg.rotate_secrets = true,
+            "-rotate-secrets" | "--rotate-secrets" => {
+                cfg.rotate_secrets = parse_bool_flag(inline, flag)?;
+            }
             "-rotate-old-secret-file" | "--rotate-old-secret-file" => {
                 cfg.rotate_old_secret_file = take_val(&mut i, flag, inline)?;
             }
@@ -145,16 +202,17 @@ pub fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                 cfg.rotate_new_secret_file = take_val(&mut i, flag, inline)?;
             }
             "-export-egress-guard-scope" | "--export-egress-guard-scope" => {
-                cfg.export_egress_guard_scope = true;
+                cfg.export_egress_guard_scope = parse_bool_flag(inline, flag)?;
             }
             "-export-egress-guard-tasks" | "--export-egress-guard-tasks" => {
                 cfg.export_egress_guard_tasks = take_val(&mut i, flag, inline)?;
             }
-            "-h" | "--help" => {
-                println!(
-                    "Usage: apex [--addr 127.0.0.1:8787] [--data DIR] [--proxy 127.0.0.1:8788] [--exec-uid UID] [--exec-gid GID] [--shared-browser] [--dev-insecure-no-isolation] [--rotate-secrets] [--export-egress-guard-scope]"
-                );
-                std::process::exit(0);
+            "-version" | "--version" | "-v" => {
+                cfg.show_version = parse_bool_flag(inline, flag)?;
+            }
+            "-h" | "-help" | "--help" => {
+                cfg.show_help = true;
+                return Ok(cfg);
             }
             other => return Err(format!("unknown flag {other:?}")),
         }
@@ -174,6 +232,8 @@ pub fn env_bool(name: &str, def: bool) -> bool {
     }
 }
 
+/// Parses a positive Go-style duration string (e.g. `30s`, `5m`, `1h30m`, `500ms`)
+/// or a positive integer number of seconds (e.g. `30`).
 pub fn parse_duration_str(raw: &str) -> Option<Duration> {
     let s = raw.trim();
     if s.is_empty() {
@@ -182,22 +242,55 @@ pub fn parse_duration_str(raw: &str) -> Option<Duration> {
     if let Ok(secs) = s.parse::<u64>() {
         return (secs > 0).then(|| Duration::from_secs(secs));
     }
-    if let Some(num) = s.strip_suffix('s') {
-        if let Ok(secs) = num.parse::<u64>() {
-            return (secs > 0).then(|| Duration::from_secs(secs));
+
+    let mut rest = s;
+    let mut total_nanos: u128 = 0;
+    let mut parsed_any = false;
+
+    while !rest.is_empty() {
+        let num_end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        if num_end == 0 {
+            return None;
         }
-    }
-    if let Some(num) = s.strip_suffix('m') {
-        if let Ok(mins) = num.parse::<u64>() {
-            return (mins > 0).then(|| Duration::from_secs(mins * 60));
+        let num_str = &rest[..num_end];
+        let val: f64 = num_str.parse().ok()?;
+        if !val.is_finite() || val < 0.0 {
+            return None;
         }
-    }
-    if let Some(num) = s.strip_suffix('h') {
-        if let Ok(hrs) = num.parse::<u64>() {
-            return (hrs > 0).then(|| Duration::from_secs(hrs * 3600));
+        rest = &rest[num_end..];
+        let unit_end = rest
+            .find(|c: char| c.is_ascii_digit() || c == '.')
+            .unwrap_or(rest.len());
+        if unit_end == 0 {
+            return None;
         }
+        let unit = &rest[..unit_end];
+        let mult_nanos: f64 = match unit {
+            "ns" => 1.0,
+            "us" | "µs" | "μs" => 1_000.0,
+            "ms" => 1_000_000.0,
+            "s" => 1_000_000_000.0,
+            "m" => 60.0 * 1_000_000_000.0,
+            "h" => 3600.0 * 1_000_000_000.0,
+            _ => return None,
+        };
+        let part_nanos = val * mult_nanos;
+        if !part_nanos.is_finite() || part_nanos > u128::MAX as f64 {
+            return None;
+        }
+        total_nanos = total_nanos.checked_add(part_nanos as u128)?;
+        parsed_any = true;
+        rest = &rest[unit_end..];
     }
-    None
+
+    if !parsed_any || total_nanos == 0 {
+        return None;
+    }
+    let secs = u64::try_from(total_nanos / 1_000_000_000).ok()?;
+    let nanos = (total_nanos % 1_000_000_000) as u32;
+    Some(Duration::new(secs, nanos))
 }
 
 pub fn env_duration(name: &str, def: Duration) -> Duration {
@@ -205,6 +298,29 @@ pub fn env_duration(name: &str, def: Duration) -> Duration {
         .ok()
         .and_then(|s| parse_duration_str(&s))
         .unwrap_or(def)
+}
+
+fn abs_path(p: PathBuf) -> PathBuf {
+    if p.is_absolute() {
+        return p;
+    }
+    match env::current_dir() {
+        Ok(cwd) => cwd.join(p),
+        Err(_) => p,
+    }
+}
+
+fn format_version_line() -> String {
+    let commit = option_env!("APEX_BUILD_COMMIT").unwrap_or("");
+    if commit.is_empty() {
+        format!("apex {VERSION} ({}/{})", env::consts::OS, env::consts::ARCH)
+    } else {
+        format!(
+            "apex {VERSION} ({commit}, {}/{})",
+            env::consts::OS,
+            env::consts::ARCH
+        )
+    }
 }
 
 fn print_banner(addr: &str) {
@@ -231,6 +347,15 @@ async fn main() -> ExitCode {
         }
     };
 
+    if cfg.show_help {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if cfg.show_version {
+        println!("{}", format_version_line());
+        return ExitCode::SUCCESS;
+    }
+
     if cfg.rotate_secrets {
         return run_rotate_secrets(&cfg.rotate_old_secret_file, &cfg.rotate_new_secret_file).await;
     }
@@ -242,10 +367,10 @@ async fn main() -> ExitCode {
     print_banner(&cfg.addr);
     start_log_capture();
 
-    let cfg_path = apex_config::path();
+    let cfg_path = abs_path(apex_config::path());
     let cfg_found = cfg_path.exists();
     let skill_dir = match apex_config::skill_dir() {
-        Ok(p) => p,
+        Ok(p) => abs_path(p),
         Err(e) => {
             error!(err = %e, "[config] skill directory unavailable");
             return ExitCode::from(1);
@@ -282,18 +407,19 @@ async fn main() -> ExitCode {
         untrusted_boundary: apex_agent::untrusted_boundary::untrusted_boundary_enabled(),
         trusted_proxies: trusted_addrs,
     };
-    if let Ok(json_str) = serde_json::to_string(&snapshot) {
-        info!("[config] snapshot {json_str}");
+    match serde_json::to_string(&snapshot) {
+        Ok(json_str) => info!("[config] snapshot {json_str}"),
+        Err(e) => warn!(err = %e, "[config] snapshot unavailable"),
     }
 
-    let mut priv_cfg = match resolve_exec_privilege(cfg.exec_uid, cfg.exec_gid, cfg.exec_priv_explicit)
-    {
-        Ok(p) => p,
-        Err(e) => {
-            error!(err = %e, "[config] resolve exec privilege failed");
-            return ExitCode::from(1);
-        }
-    };
+    let mut priv_cfg =
+        match resolve_exec_privilege(cfg.exec_uid, cfg.exec_gid, cfg.exec_priv_explicit) {
+            Ok(p) => p,
+            Err(e) => {
+                error!(err = %e, "[config] resolve exec privilege failed");
+                return ExitCode::from(1);
+            }
+        };
     if let Err(e) = prepare_exec_privilege(&mut priv_cfg, &cfg.data_dir, &key_dir, &cfg_path) {
         error!(err = %e, "[config] prepare exec privilege failed");
         return ExitCode::from(1);
@@ -303,21 +429,33 @@ async fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let lock_err = lock_down_key_dir(&key_dir)
-        .and_then(|()| lock_down_ca_key(&cfg.data_dir))
-        .and_then(|()| lock_down_private_data_dirs(&cfg.data_dir));
-    let self_test = lock_err.and_then(|()| {
-        isolation_self_test(
-            &priv_cfg,
-            &IsolationTargets {
-                data_dir: cfg.data_dir.clone(),
-                key_dir: key_dir.clone(),
-                config_path: cfg_path.clone(),
-                skill_dir: skill_dir.clone(),
-                dsn: dsn.clone(),
-            },
-        )
-    });
+    let mut iso_errs: Vec<String> = Vec::new();
+    if let Err(e) = lock_down_key_dir(&key_dir) {
+        iso_errs.push(e);
+    }
+    if let Err(e) = lock_down_ca_key(&cfg.data_dir) {
+        iso_errs.push(e);
+    }
+    if let Err(e) = lock_down_private_data_dirs(&cfg.data_dir) {
+        iso_errs.push(e);
+    }
+    if let Err(e) = isolation_self_test(
+        &priv_cfg,
+        &IsolationTargets {
+            data_dir: cfg.data_dir.clone(),
+            key_dir: key_dir.clone(),
+            config_path: cfg_path.clone(),
+            skill_dir: skill_dir.clone(),
+            dsn: dsn.clone(),
+        },
+    ) {
+        iso_errs.push(e);
+    }
+    let self_test = if iso_errs.is_empty() {
+        Ok(())
+    } else {
+        Err(iso_errs.join("; "))
+    };
     let allow_unisolated = allow_unisolated_from_env() || cfg.dev_no_isolation;
     let isolation = match enforce_isolation(env::consts::OS, &priv_cfg, self_test, allow_unisolated)
     {
@@ -340,12 +478,12 @@ async fn main() -> ExitCode {
         egress_mode: env::var("EGRESS_MODE").unwrap_or_default(),
         ..Default::default()
     };
-    match mgr.pg().get_target_gate_posture().await {
-        Ok(posture) => {
+    match tokio::time::timeout(Duration::from_secs(5), mgr.pg().get_target_gate_posture()).await {
+        Ok(Ok(posture)) => {
             posture_check.ungated_active_tasks = posture.ungated_unfinished_tasks;
             posture_check.target_gate_opted_out = posture.explicit_opt_out_tasks > 0;
         }
-        Err(_) => {
+        Ok(Err(_)) | Err(_) => {
             posture_check.target_gate_posture_unavailable = true;
         }
     }
@@ -363,8 +501,8 @@ async fn main() -> ExitCode {
             &sandbox_cfg.runner_url,
             &sandbox_cfg.runner_token,
         ));
-        match client.health().await {
-            Ok(h) if h.ok && h.docker => {
+        match tokio::time::timeout(Duration::from_secs(5), client.health()).await {
+            Ok(Ok(h)) if h.ok && h.docker => {
                 info!(
                     runner_url = %sandbox_cfg.runner_url,
                     workers = h.workers,
@@ -372,7 +510,7 @@ async fn main() -> ExitCode {
                     "[sandbox] ARTEX_SANDBOX=required: connected to runner"
                 );
             }
-            Ok(_) | Err(_) => {
+            _ => {
                 warn!(
                     runner_url = %sandbox_cfg.runner_url,
                     "[sandbox] ARTEX_SANDBOX=required: runner is currently unavailable"
@@ -431,12 +569,17 @@ async fn main() -> ExitCode {
         .await;
 
     info!("shutting down");
-    let _ = srv.wait(Duration::from_secs(15)).await;
+    let drain_res = srv.wait(Duration::from_secs(15)).await;
+    if let Err(ref e) = drain_res {
+        error!(err = %e, "task drain failed");
+    }
     srv.flush_llm_health().await;
     mgr.close().await;
 
-    if let Err(e) = serve_res {
+    if let Err(ref e) = serve_res {
         error!(err = %e, "http serve failed");
+    }
+    if serve_res.is_err() || drain_res.is_err() {
         return ExitCode::from(1);
     }
     ExitCode::SUCCESS
@@ -473,7 +616,7 @@ async fn run_export_egress_guard_scope<W: Write>(tasks_csv: &str, out: W) -> Exi
         match part.parse::<i64>() {
             Ok(id) if id > 0 => task_ids.push(id),
             _ => {
-                error!(value = %part, "[egress-guard-export] invalid task id");
+                error!(value = %part, "[egress-guard-export] invalid task id in -export-egress-guard-tasks");
                 return ExitCode::from(2);
             }
         }
@@ -506,7 +649,7 @@ async fn run_export_egress_guard_scope<W: Write>(tasks_csv: &str, out: W) -> Exi
             }
         }
         Err(e) => {
-            error!(err = %e, "[egress-guard-export] export failed");
+            error!(err = %e, "[egress-guard-export] export failed, nothing written");
             ExitCode::from(1)
         }
     };
@@ -561,8 +704,13 @@ async fn run_rotate_secrets(old_path: &str, new_path: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let code = match db.rotate_secret_key(&old_key, &new_key, true).await {
-        Ok((rotated, pwd_ver)) => {
+    let code = match tokio::time::timeout(
+        Duration::from_secs(120),
+        db.rotate_secret_key(&old_key, &new_key, true),
+    )
+    .await
+    {
+        Ok(Ok((rotated, pwd_ver))) => {
             info!(
                 rotated_values = rotated,
                 auth_password_version = pwd_ver,
@@ -570,8 +718,12 @@ async fn run_rotate_secrets(old_path: &str, new_path: &str) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             error!(err = %e, "[rotate-secrets] database secret rotation failed");
+            ExitCode::from(1)
+        }
+        Err(_) => {
+            error!("[rotate-secrets] database secret rotation timed out");
             ExitCode::from(1)
         }
     };
@@ -594,6 +746,8 @@ mod tests {
         assert_eq!(cfg.proxy, "127.0.0.1:8788");
         assert!(!cfg.exec_priv_explicit);
         assert!(!cfg.dev_no_isolation);
+        assert!(!cfg.show_help);
+        assert!(!cfg.show_version);
 
         let cfg = parse_args(&s(&[
             "apex",
@@ -633,12 +787,35 @@ mod tests {
     }
 
     #[test]
+    fn parse_args_bool_inline_and_meta_flags() {
+        let cfg = parse_args(&s(&[
+            "apex",
+            "-shared-browser=false",
+            "--dev-insecure-no-isolation=0",
+            "-rotate-secrets=true",
+            "-export-egress-guard-scope=1",
+        ]))
+        .expect("bool inline args");
+        assert!(!cfg.shared_browser);
+        assert!(!cfg.dev_no_isolation);
+        assert!(cfg.rotate_secrets);
+        assert!(cfg.export_egress_guard_scope);
+
+        let help_cfg = parse_args(&s(&["apex", "-help"])).expect("-help");
+        assert!(help_cfg.show_help);
+
+        let ver_cfg = parse_args(&s(&["apex", "-version"])).expect("-version");
+        assert!(ver_cfg.show_version);
+    }
+
+    #[test]
     fn parse_args_rejects_invalid_inputs() {
         assert!(parse_args(&s(&["apex", "--unknown-flag"])).is_err());
         assert!(parse_args(&s(&["apex", "--addr"])).is_err());
         assert!(parse_args(&s(&["apex", "--exec-uid", "notanint"])).is_err());
         assert!(parse_args(&s(&["apex", "--exec-gid", "abc"])).is_err());
         assert!(parse_args(&s(&["apex", "--shared-browser-lock-timeout", "0s"])).is_err());
+        assert!(parse_args(&s(&["apex", "--shared-browser=maybe"])).is_err());
     }
 
     #[test]
@@ -647,9 +824,64 @@ mod tests {
         assert_eq!(parse_duration_str("45s"), Some(Duration::from_secs(45)));
         assert_eq!(parse_duration_str("2m"), Some(Duration::from_secs(120)));
         assert_eq!(parse_duration_str("1h"), Some(Duration::from_secs(3600)));
+        assert_eq!(
+            parse_duration_str("1m30s"),
+            Some(Duration::from_secs(90))
+        );
+        assert_eq!(
+            parse_duration_str("1h30m"),
+            Some(Duration::from_secs(5400))
+        );
+        assert_eq!(
+            parse_duration_str("500ms"),
+            Some(Duration::from_millis(500))
+        );
         assert_eq!(parse_duration_str("0"), None);
         assert_eq!(parse_duration_str("0s"), None);
         assert_eq!(parse_duration_str(""), None);
         assert_eq!(parse_duration_str("abc"), None);
+    }
+
+    #[test]
+    fn config_snapshot_serializes_redacted_dsn() {
+        let redacted = "postgres://artex:***@localhost:5432/artex?sslmode=disable";
+        let snap = ConfigSnapshot {
+            version: "test".to_string(),
+            config_file: "/etc/apex/config.json".to_string(),
+            config_file_found: true,
+            pg_dsn: redacted.to_string(),
+            pg_dsn_source: "environment variable ARTEX_PG_DSN".to_string(),
+            data_dir: "/tmp/data".to_string(),
+            skill_dir: "/tmp/skills".to_string(),
+            key_dir: "/tmp/keys".to_string(),
+            addr: "127.0.0.1:8787".to_string(),
+            proxy: "127.0.0.1:8788".to_string(),
+            noise_profile: "default".to_string(),
+            untrusted_boundary: true,
+            trusted_proxies: vec![],
+        };
+        let out = serde_json::to_string(&snap).expect("serialize snapshot");
+        assert!(out.contains(&format!("\"pg_dsn\":\"{redacted}\"")));
+    }
+
+    #[tokio::test]
+    async fn rotate_secrets_missing_args_returns_code_2() {
+        let code = run_rotate_secrets("", "/tmp/new").await;
+        assert_eq!(code, ExitCode::from(2));
+        let code = run_rotate_secrets("/tmp/old", "").await;
+        assert_eq!(code, ExitCode::from(2));
+    }
+
+    #[tokio::test]
+    async fn export_egress_guard_invalid_tasks_returns_code_2() {
+        let mut buf = Vec::new();
+        let code = run_export_egress_guard_scope("abc", &mut buf).await;
+        assert_eq!(code, ExitCode::from(2));
+        assert!(buf.is_empty());
+
+        let mut buf2 = Vec::new();
+        let code2 = run_export_egress_guard_scope(",,,", &mut buf2).await;
+        assert_eq!(code2, ExitCode::from(2));
+        assert!(buf2.is_empty());
     }
 }

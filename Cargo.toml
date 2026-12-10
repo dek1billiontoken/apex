@@ -2,8 +2,6 @@
 resolver = "2"
 members = [
     "crates/apex-agent",
-    "crates/apex-agent-core",
-    "crates/apex-agent-exec",
     "crates/apex-archive-check",
     "crates/apex-archivestore",
     "crates/apex-chatbridge",

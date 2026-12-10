@@ -1,5 +1,5 @@
 use apex_sidequestion::{
-    attach, bind, finish, with_publisher, ContextOptions, Exchange, Memory, Model, Parent, Replay,
+    attach, bind, finish, with_publisher, ContextOptions, Memory, Model, Parent, Replay,
     SideQuestionError, SideQuestionService, Snapshot,
 };
 use apex_support::harness::QueryDeps;

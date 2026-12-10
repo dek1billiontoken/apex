@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
@@ -11,6 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::fts_queue::{FtsJob, FtsQueue, FTS_PENDING_SCHEMA};
 use crate::rewrite::{self, HeaderMap, TraceLine};
 use crate::rewrite_hooks::HookSet;
 
@@ -147,12 +148,6 @@ const FTS_SCHEMA: &str = r#"CREATE VIRTUAL TABLE IF NOT EXISTS ex_fts USING fts5
   content, tokenize='trigram', content='', contentless_delete=1
 );"#;
 
-const FTS_PENDING_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS ex_fts_pending (
-  rowid   INTEGER PRIMARY KEY,
-  id      TEXT NOT NULL,
-  content TEXT NOT NULL
-);"#;
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExchangeSummary {
     pub id: String,
@@ -206,6 +201,7 @@ pub struct ApexTraffic {
     pub wmu: Mutex<()>,
     pub seq: AtomicI64,
     pub fts: bool,
+    pub ftsq: OnceLock<Arc<FtsQueue>>,
     pub incremental_vacuum: bool,
     pub reclaiming: AtomicBool,
     pub closed: AtomicBool,
@@ -243,13 +239,14 @@ impl ApexTraffic {
             fts = true;
         }
 
-        Ok(Arc::new(Self {
+        let traffic = Arc::new(Self {
             dir,
             addr: addr.to_string(),
             db: Mutex::new(conn),
             wmu: Mutex::new(()),
             seq: AtomicI64::new(0),
             fts,
+            ftsq: OnceLock::new(),
             incremental_vacuum: mode == AUTO_VACUUM_INCREMENTAL,
             reclaiming: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -257,7 +254,13 @@ impl ApexTraffic {
             rewrite_rules: RwLock::new(None),
             tamper_hooks: RwLock::new(None),
             pass: Mutex::new(HashMap::new()),
-        }))
+        });
+        if traffic.fts {
+            let q = FtsQueue::new(Arc::downgrade(&traffic));
+            let _ = traffic.ftsq.set(Arc::clone(&q));
+            q.resume();
+        }
+        Ok(traffic)
     }
 
     pub fn set_upstream_proxy(&self, proxy_url: Option<String>) {
@@ -284,8 +287,15 @@ impl ApexTraffic {
         self.tamper_hooks.read().clone()
     }
 
+    pub fn fts_queue(&self) -> Option<Arc<FtsQueue>> {
+        self.ftsq.get().cloned()
+    }
+
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        if let Some(q) = self.ftsq.get() {
+            q.close();
+        }
     }
 
     pub fn spill(&self, body: &[u8], content_type: &str) -> StoredBody {
@@ -401,14 +411,30 @@ impl ApexTraffic {
                 )?;
             }
         }
+        let mut fts_job = None;
         if self.fts {
             let idx = format!("{raw_url}\n{req_head}\n{}\n{resp_head}\n{}", req_b.index, resp_b.index);
-            tx.execute(
-                "INSERT INTO ex_fts(rowid,content) VALUES(?,?)",
-                params![rowid, idx],
-            )?;
+            if self.ftsq.get().is_some() {
+                tx.execute(
+                    "INSERT OR REPLACE INTO ex_fts_pending(rowid,id,content) VALUES(?,?,?)",
+                    params![rowid, id, idx],
+                )?;
+                fts_job = Some(FtsJob {
+                    rowid,
+                    id: id.to_string(),
+                });
+            } else {
+                tx.execute(
+                    "INSERT INTO ex_fts(rowid,content) VALUES(?,?)",
+                    params![rowid, idx],
+                )?;
+            }
         }
         tx.commit()?;
+        drop(conn);
+        if let (Some(job), Some(q)) = (fts_job, self.ftsq.get()) {
+            q.add(job);
+        }
         Ok(())
     }
 
@@ -485,6 +511,14 @@ impl ApexTraffic {
     }
 
     pub fn filter(&self, opts: &FilterOptions) -> anyhow::Result<(Vec<ExchangeSummary>, i64)> {
+        if !opts.body_contains.is_empty()
+            && self.fts
+            && opts.body_contains.chars().count() >= MIN_TRIGRAM
+        {
+            if let Some(q) = self.ftsq.get() {
+                q.wait();
+            }
+        }
         let conn = self.db.lock();
         let mut conds = Vec::new();
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
@@ -629,6 +663,7 @@ impl ApexTraffic {
         for (id, rowid) in &ids {
             if self.fts {
                 let _ = tx.execute("DELETE FROM ex_fts WHERE rowid=?", [rowid]);
+                let _ = tx.execute("DELETE FROM ex_fts_pending WHERE rowid=?", [rowid]);
             }
             tx.execute("DELETE FROM exchange_bodies WHERE id=?", [id])?;
             tx.execute("DELETE FROM exchange_rewrites WHERE exchange_id=?", [id])?;
@@ -638,6 +673,12 @@ impl ApexTraffic {
         }
         tx.commit()?;
         Ok(ids.len())
+    }
+}
+
+impl Drop for ApexTraffic {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

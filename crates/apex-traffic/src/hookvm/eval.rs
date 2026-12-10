@@ -1258,7 +1258,11 @@ impl<'a> Vm<'a> {
                         "Split" => {
                             let a = self.as_str(&args[0])?;
                             let sep = self.as_str(&args[1])?;
-                            let parts: Vec<Val> = a.split(&sep).map(|p| Val::Str(p.to_string())).collect();
+                            let parts: Vec<Val> = if sep.is_empty() {
+                                a.chars().map(|c| Val::Str(c.to_string())).collect()
+                            } else {
+                                a.split(&sep).map(|p| Val::Str(p.to_string())).collect()
+                            };
                             self.alloc(a.len() + parts.len() * 16)?;
                             Ok(Val::Slice(Arc::new(Mutex::new(parts))))
                         }
@@ -1354,14 +1358,36 @@ impl<'a> Vm<'a> {
                     let b = self.as_bytes(&args[0])?;
                     let old = self.as_bytes(&args[1])?;
                     let repl = self.as_bytes(&args[2])?;
-                    let mut out = Vec::new();
+                    let count = if old.is_empty() {
+                        b.len() + 1
+                    } else {
+                        let mut c = 0usize;
+                        let mut i = 0usize;
+                        while i + old.len() <= b.len() {
+                            if &b[i..i + old.len()] == old.as_slice() {
+                                c += 1;
+                                i += old.len();
+                            } else {
+                                i += 1;
+                            }
+                        }
+                        c
+                    };
+                    let est = (b.len() as isize
+                        + (count as isize) * (repl.len() as isize - old.len() as isize))
+                        .max(0) as usize;
+                    self.alloc(est)?;
+                    let mut out = Vec::with_capacity(est);
                     if old.is_empty() {
-                        out.extend_from_slice(&b);
+                        out.extend_from_slice(&repl);
+                        for &byte in &b {
+                            out.push(byte);
+                            out.extend_from_slice(&repl);
+                        }
                     } else {
                         let mut i = 0usize;
                         while i < b.len() {
                             if b[i..].starts_with(&old) {
-                                self.alloc(repl.len())?;
                                 out.extend_from_slice(&repl);
                                 i += old.len();
                             } else {
@@ -1463,12 +1489,13 @@ impl<'a> Vm<'a> {
                     }
                     "QueryUnescape" => {
                         let s = self.as_str(&args[0])?;
-                        let out: String = url::form_urlencoded::parse(s.as_bytes())
-                            .map(|(k, v)| if v.is_empty() { k.to_string() } else { format!("{k}={v}") })
-                            .collect::<Vec<_>>()
-                            .join("&");
-                        self.alloc(out.len())?;
-                        Ok(Val::Multi(vec![Val::Str(out), Val::Nil]))
+                        match query_unescape(&s) {
+                            Ok(out) => {
+                                self.alloc(out.len())?;
+                                Ok(Val::Multi(vec![Val::Str(out), Val::Nil]))
+                            }
+                            Err(e) => Ok(Val::Multi(vec![Val::Str(String::new()), Val::Err(e)])),
+                        }
                     }
                     "ParseQuery" => {
                         let s = self.as_str(&args[0])?;
@@ -1814,4 +1841,48 @@ fn is_allowed_builtin(name: &str) -> bool {
         "len" | "cap" | "append" | "make" | "delete" | "string" | "int" | "int64" | "float64"
             | "byte" | "panic"
     )
+}
+
+fn query_unescape(s: &str) -> Result<String, String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return Err(format!("invalid URL escape {:?}", &s[i..]));
+                }
+                let hi = from_hex_digit(bytes[i + 1]);
+                let lo = from_hex_digit(bytes[i + 2]);
+                match (hi, lo) {
+                    (Some(h), Some(l)) => {
+                        out.push((h << 4) | l);
+                        i += 3;
+                    }
+                    _ => {
+                        return Err(format!("invalid URL escape {:?}", &s[i..i + 3]));
+                    }
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn from_hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }

@@ -5,7 +5,7 @@ use super::ast::*;
 
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
 
-static ALLOWED_IMPORTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+pub static ALLOWED_IMPORTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     [
         "strings",
         "bytes",

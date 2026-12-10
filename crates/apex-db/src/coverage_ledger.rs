@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
 use crate::assets::AssetStore;
+use crate::coverage_frontier::{norm_coverage_actor, sync_frontier_from_entry_tx};
 use crate::error::{DbError, Result};
 
 pub const OUTCOME_REPORTED: &str = "reported";
@@ -21,8 +22,8 @@ pub const GAP_MISSING_REASON: &str = "missing_reason";
 
 pub const END_REASON_BUDGET: &str = "budget";
 
-const MAX_COVERAGE_SURFACE: usize = 200;
-const MAX_COVERAGE_RISK_AREA: usize = 64;
+pub(crate) const MAX_COVERAGE_SURFACE: usize = 200;
+pub(crate) const MAX_COVERAGE_RISK_AREA: usize = 64;
 const MAX_COVERAGE_EVIDENCE: usize = 500;
 const MAX_COVERAGE_REASON: usize = 500;
 pub const MAX_COVERAGE_ROWS_PER_TASK: i64 = 2000;
@@ -42,6 +43,8 @@ pub fn valid_coverage_outcome(o: &str) -> bool {
 pub struct CoverageEntry {
     pub surface: String,
     pub risk_area: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub actor: String,
     pub outcome: String,
     pub evidence: String,
     pub reason: String,
@@ -90,7 +93,7 @@ pub struct CoverageLedger {
     pub completeness: Option<CoverageCompleteness>,
 }
 
-fn norm_risk_area(s: &str) -> String {
+pub(crate) fn norm_risk_area(s: &str) -> String {
     normalize_coverage_field(s).to_lowercase()
 }
 
@@ -113,6 +116,7 @@ pub fn normalize_coverage_entry(mut e: CoverageEntry) -> Result<CoverageEntry> {
     e.risk_area = norm_risk_area(&e.risk_area);
     e.evidence = normalize_coverage_field(&e.evidence);
     e.reason = normalize_coverage_field(&e.reason);
+    e.actor = norm_coverage_actor(&e.actor)?;
 
     if e.surface.is_empty() || e.risk_area.is_empty() {
         return Err(DbError::InvalidArgument(
@@ -270,12 +274,13 @@ impl<'a> AssetStore<'a> {
 
         let intent_id = (e.intent_id > 0).then_some(e.intent_id);
         sqlx::query(
-            "INSERT INTO coverage_ledger_history(task_id, surface, risk_area, outcome, evidence, reason, worker, intent_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+            "INSERT INTO coverage_ledger_history(task_id, surface, risk_area, actor, outcome, evidence, reason, worker, intent_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
         )
         .bind(task_id)
         .bind(&e.surface)
         .bind(&e.risk_area)
+        .bind(&e.actor)
         .bind(&e.outcome)
         .bind(&e.evidence)
         .bind(&e.reason)
@@ -285,14 +290,15 @@ impl<'a> AssetStore<'a> {
         .await?;
 
         sqlx::query(
-            "INSERT INTO coverage_ledger(task_id, surface, risk_area, outcome, evidence, reason, worker, intent_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-             ON CONFLICT (task_id, surface, risk_area) DO UPDATE SET outcome=EXCLUDED.outcome, evidence=EXCLUDED.evidence,
+            "INSERT INTO coverage_ledger(task_id, surface, risk_area, actor, outcome, evidence, reason, worker, intent_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+             ON CONFLICT (task_id, surface, risk_area) DO UPDATE SET actor=EXCLUDED.actor, outcome=EXCLUDED.outcome, evidence=EXCLUDED.evidence,
                reason=EXCLUDED.reason, worker=EXCLUDED.worker, intent_id=EXCLUDED.intent_id, updated_at=now()",
         )
         .bind(task_id)
         .bind(&e.surface)
         .bind(&e.risk_area)
+        .bind(&e.actor)
         .bind(&e.outcome)
         .bind(&e.evidence)
         .bind(&e.reason)
@@ -301,6 +307,7 @@ impl<'a> AssetStore<'a> {
         .execute(&mut *tx)
         .await?;
 
+        sync_frontier_from_entry_tx(&mut tx, task_id, &e).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -315,7 +322,7 @@ impl<'a> AssetStore<'a> {
 
     pub async fn coverage_ledger(&self, task_id: i64) -> Result<CoverageLedger> {
         let rows = sqlx::query(
-            "SELECT surface, risk_area, outcome, evidence, reason, worker, COALESCE(intent_id,0), updated_at
+            "SELECT surface, risk_area, COALESCE(actor,''), outcome, evidence, reason, worker, COALESCE(intent_id,0), updated_at
              FROM coverage_ledger WHERE task_id=$1 ORDER BY risk_area, surface",
         )
         .bind(task_id)
@@ -327,12 +334,13 @@ impl<'a> AssetStore<'a> {
             entries.push(CoverageEntry {
                 surface: r.try_get(0)?,
                 risk_area: r.try_get(1)?,
-                outcome: r.try_get(2)?,
-                evidence: r.try_get(3)?,
-                reason: r.try_get(4)?,
-                worker: r.try_get(5)?,
-                intent_id: r.try_get(6)?,
-                updated_at: r.try_get(7)?,
+                actor: r.try_get(2)?,
+                outcome: r.try_get(3)?,
+                evidence: r.try_get(4)?,
+                reason: r.try_get(5)?,
+                worker: r.try_get(6)?,
+                intent_id: r.try_get(7)?,
+                updated_at: r.try_get(8)?,
             });
         }
 

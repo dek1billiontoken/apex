@@ -430,28 +430,111 @@ pub async fn refresh_mcp(
     ok_json(json!({ "ok": true, "id": id }))
 }
 
-fn skill_dir_path(srv: &Server, name: &str) -> ApiResult<PathBuf> {
+pub fn validate_skill_name(name: &str) -> ApiResult<()> {
     if name.is_empty()
+        || name == "."
+        || name == ".."
         || name.contains("..")
         || name.contains('/')
         || name.contains('\\')
+        || name.contains('\0')
     {
         return Err(ApiError::bad_request("invalid skill name"));
     }
-    Ok(srv.skill_dir.join(name))
+    Ok(())
 }
 
-fn skill_file_path(srv: &Server, name: &str, file: &str) -> ApiResult<PathBuf> {
-    let base = skill_dir_path(srv, name)?;
-    let mut out = base;
-    for comp in std::path::Path::new(file.trim_start_matches('/')).components() {
+/// Validates and confines a relative skill file path under `skill_root/<name>/`.
+/// Rejects path traversal (`..`), absolute paths, NUL bytes, backslashes, and
+/// symlink escapes outside the canonical skill directory.
+pub fn resolve_confined_skill_path(
+    skill_root: &std::path::Path,
+    name: &str,
+    file: &str,
+    must_exist: bool,
+) -> ApiResult<PathBuf> {
+    validate_skill_name(name)?;
+    if file.is_empty()
+        || file.contains('\0')
+        || file.contains('\\')
+        || file.starts_with('/')
+    {
+        return Err(ApiError::bad_request("invalid skill file path"));
+    }
+
+    let mut rel = PathBuf::new();
+    for comp in std::path::Path::new(file).components() {
         match comp {
-            Component::Normal(seg) => out.push(seg),
+            Component::Normal(seg) => rel.push(seg),
             Component::CurDir => {}
             _ => return Err(ApiError::bad_request("invalid skill file path")),
         }
     }
-    Ok(out)
+    if rel.as_os_str().is_empty() {
+        return Err(ApiError::bad_request("invalid skill file path"));
+    }
+
+    let root_canon = std::fs::canonicalize(skill_root)
+        .map_err(|_| ApiError::not_found("skill root not found"))?;
+    let skill_dir = root_canon.join(name);
+
+    // If the skill directory exists, ensure it does not escape skill_root via symlink.
+    let skill_dir_canon = if skill_dir.exists() {
+        let c = std::fs::canonicalize(&skill_dir)
+            .map_err(|_| ApiError::bad_request("invalid path"))?;
+        if !c.starts_with(&root_canon) || c == root_canon {
+            return Err(ApiError::bad_request("invalid path"));
+        }
+        c
+    } else if must_exist {
+        return Err(ApiError::not_found("file not found"));
+    } else {
+        skill_dir
+    };
+
+    let candidate = skill_dir_canon.join(&rel);
+    if must_exist {
+        if !candidate.exists() {
+            return Err(ApiError::not_found("file not found"));
+        }
+        let real = std::fs::canonicalize(&candidate)
+            .map_err(|_| ApiError::bad_request("invalid path"))?;
+        if !real.starts_with(&skill_dir_canon) || real == skill_dir_canon {
+            return Err(ApiError::bad_request("invalid path"));
+        }
+        if real.is_dir() {
+            return Err(ApiError::bad_request("path is a directory"));
+        }
+        return Ok(real);
+    }
+
+    // For write/create/delete, verify every existing ancestor stays confined
+    // within skill_dir_canon and reject symlink targets that escape.
+    let mut cur = skill_dir_canon.clone();
+    for comp in rel.components() {
+        if let Component::Normal(seg) = comp {
+            cur.push(seg);
+            if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+                if meta.file_type().is_symlink() {
+                    let target = std::fs::canonicalize(&cur)
+                        .map_err(|_| ApiError::bad_request("invalid path"))?;
+                    if !target.starts_with(&skill_dir_canon) {
+                        return Err(ApiError::bad_request("invalid path"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(candidate)
+}
+
+fn skill_dir_path(srv: &Server, name: &str) -> ApiResult<PathBuf> {
+    validate_skill_name(name)?;
+    Ok(srv.skill_dir.join(name))
+}
+
+fn skill_file_path(srv: &Server, name: &str, file: &str, must_exist: bool) -> ApiResult<PathBuf> {
+    resolve_confined_skill_path(&srv.skill_dir, name, file, must_exist)
 }
 
 pub async fn list_skills(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
@@ -541,7 +624,7 @@ pub async fn create_skill_dir(
     Path(name): Path<String>,
     Json(body): Json<CreateDirBody>,
 ) -> ApiResult<Json<Value>> {
-    let target = skill_file_path(&srv, &name, &body.path)?;
+    let target = skill_file_path(&srv, &name, &body.path, false)?;
     tokio::fs::create_dir_all(&target)
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -566,7 +649,7 @@ pub async fn read_skill_file(
     State(srv): State<Arc<Server>>,
     Path((name, file)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    let path = skill_file_path(&srv, &name, &file)?;
+    let path = skill_file_path(&srv, &name, &file, true)?;
     let content = tokio::fs::read_to_string(&path)
         .await
         .map_err(|e| ApiError::not_found(e.to_string()))?;
@@ -583,7 +666,7 @@ pub async fn write_skill_file(
     Path((name, file)): Path<(String, String)>,
     Json(body): Json<WriteSkillFileBody>,
 ) -> ApiResult<Json<Value>> {
-    let path = skill_file_path(&srv, &name, &file)?;
+    let path = skill_file_path(&srv, &name, &file, false)?;
     if let Some(p) = path.parent() {
         tokio::fs::create_dir_all(p)
             .await
@@ -599,7 +682,7 @@ pub async fn delete_skill_path(
     State(srv): State<Arc<Server>>,
     Path((name, file)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    let path = skill_file_path(&srv, &name, &file)?;
+    let path = skill_file_path(&srv, &name, &file, false)?;
     if path.is_dir() {
         tokio::fs::remove_dir_all(&path)
             .await
@@ -676,4 +759,64 @@ pub async fn tool_stats(
         .tool_stats(q.task, q.q.as_deref().unwrap_or(""))
         .await?;
     ok_json(stats)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+
+    #[test]
+    fn skill_file_path_confinement_allows_nested_and_blocks_escapes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let skills_root = tmp.path().join("skills");
+        let skill_dir = skills_root.join("recon");
+        let sub_dir = skill_dir.join("scripts");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let script = sub_dir.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
+
+        let outside = tmp.path().join("secret.txt");
+        std::fs::write(&outside, "top-secret").unwrap();
+
+        // Valid nested file read resolves inside skill_dir.
+        let ok = resolve_confined_skill_path(&skills_root, "recon", "scripts/run.sh", true).unwrap();
+        assert_eq!(ok, std::fs::canonicalize(&script).unwrap());
+
+        // Traversal via .. rejected.
+        let err = resolve_confined_skill_path(&skills_root, "recon", "../secret.txt", true).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+
+        // Absolute path rejected.
+        let err = resolve_confined_skill_path(&skills_root, "recon", "/etc/passwd", true).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+
+        // NUL byte and backslash rejected.
+        let err = resolve_confined_skill_path(&skills_root, "recon", "a\0b", true).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        let err = resolve_confined_skill_path(&skills_root, "recon", "scripts\\run.sh", true).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+
+        // Invalid skill name rejected.
+        let err = resolve_confined_skill_path(&skills_root, "../etc", "passwd", true).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+
+        // Directory cannot be read as file.
+        let err = resolve_confined_skill_path(&skills_root, "recon", "scripts", true).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+
+        // Missing file returns 404.
+        let err = resolve_confined_skill_path(&skills_root, "recon", "missing.md", true).unwrap_err();
+        assert_eq!(err.status, StatusCode::NOT_FOUND);
+
+        // Symlink escaping skill dir is blocked.
+        #[cfg(unix)]
+        {
+            let link = skill_dir.join("escape.txt");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            let err = resolve_confined_skill_path(&skills_root, "recon", "escape.txt", true).unwrap_err();
+            assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        }
+    }
 }

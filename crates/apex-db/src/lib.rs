@@ -15,6 +15,7 @@ pub mod constants;
 pub mod constraints;
 pub mod conversation;
 pub mod cors_verification;
+pub mod coverage_frontier;
 pub mod coverage_ledger;
 pub mod db;
 pub mod digest;

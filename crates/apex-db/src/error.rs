@@ -70,6 +70,14 @@ pub enum DbError {
     IntentStateConflict(String),
     #[error("intent claim lost: {0}")]
     IntentClaimLost(String),
+    #[error("invalid task_mode: must be goal or coverage")]
+    TaskModeInvalid,
+    #[error("unknown coverage_profile: {0}")]
+    CoverageProfileInvalid(String),
+    #[error("waiver reason is required")]
+    WaiverReasonRequired,
+    #[error("invalid coverage frontier input: {0}")]
+    FrontierInvalidInput(String),
     #[error("{0}")]
     Other(String),
 }

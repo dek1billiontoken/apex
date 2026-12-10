@@ -7,6 +7,7 @@ pub mod crypto_util;
 pub mod encoding;
 pub mod evidence;
 pub mod external;
+pub mod fts_queue;
 pub mod har;
 pub mod hookvm;
 pub mod pace;
@@ -22,6 +23,7 @@ pub mod store;
 pub mod stream;
 pub mod transparent;
 
+pub use fts_queue::{FtsJob, FtsQueue, FTS_PENDING_SCHEMA, FTS_WAIT_LIMIT};
 pub use store::{
     ApexTraffic, ExchangeDetail, ExchangeSummary, FilterOptions, StoredBody,
     TRAFFIC_GET_DESCRIPTION, TRAFFIC_SEARCH_DESCRIPTION,

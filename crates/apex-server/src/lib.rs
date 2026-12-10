@@ -1,17 +1,24 @@
 pub mod auth;
 pub mod broadcast;
 pub mod buildinfo;
+pub mod chatbridge;
 pub mod egress_guard_export;
 pub mod engine;
 pub mod error;
 pub mod execpriv;
 pub mod handlers;
+pub mod login_limit;
 pub mod logsink;
 pub mod manager;
 pub mod middleware;
+pub mod notifier;
+pub mod orchestration;
 pub mod perm;
 pub mod ready;
+pub mod retarget;
 pub mod router;
+pub mod scheduler;
+pub mod task_archives;
 pub mod webui;
 
 use axum::Router;
@@ -22,11 +29,16 @@ use std::time::Duration;
 
 use crate::auth::AuthState;
 use crate::broadcast::Broadcaster;
+use crate::chatbridge::ChatBridgeRunner;
 use crate::engine::Engine;
 use crate::execpriv::{ExecPrivilege, IsolationStatus};
 use crate::manager::Manager;
+use crate::notifier::Notifier;
+use crate::orchestration::Orchestrator;
 use crate::perm::RoutePerms;
 use crate::ready::ReadyCache;
+use crate::scheduler::Scheduler;
+use crate::task_archives::TaskArchiveManager;
 
 pub struct ServerOptions {
     pub trusted_proxies: Vec<IpNet>,
@@ -57,6 +69,11 @@ pub struct Server {
     pub engine: Arc<Engine>,
     pub auth: Arc<AuthState>,
     pub broadcaster: Arc<Broadcaster>,
+    pub orchestrator: Arc<Orchestrator>,
+    pub scheduler: Arc<Scheduler>,
+    pub notifier: Arc<Notifier>,
+    pub chatbridge: Arc<ChatBridgeRunner>,
+    pub task_archives: Arc<TaskArchiveManager>,
     pub ready_pg: ReadyCache,
     pub skill_dir: PathBuf,
     pub data_dir: PathBuf,
@@ -88,12 +105,22 @@ impl Server {
 
         let engine = Engine::new(mgr.clone());
         let broadcaster = Arc::new(Broadcaster::new());
+        let orchestrator = Orchestrator::new(mgr.clone(), engine.clone(), broadcaster.clone());
+        let scheduler = Scheduler::new();
+        let notifier = Notifier::new(mgr.db.clone());
+        let chatbridge = ChatBridgeRunner::new(mgr.db.clone());
+        let task_archives = TaskArchiveManager::from_env();
 
         Ok(Arc::new(Self {
             mgr,
             engine,
             auth,
             broadcaster,
+            orchestrator,
+            scheduler,
+            notifier,
+            chatbridge,
+            task_archives,
             ready_pg: ReadyCache::new(),
             skill_dir,
             data_dir,
@@ -121,7 +148,24 @@ impl Server {
         router::build_router(self.clone())
     }
 
+    /// Starts the background scheduler, notifier, chatbridge, and task archive workers.
+    pub fn start_background_services(self: &Arc<Self>) {
+        let _ = self.scheduler.start(self.clone());
+        let _ = self.notifier.start();
+        let _ = self.chatbridge.start();
+        let _ = self.task_archives.start(self.clone());
+    }
+
+    /// Signals all background workers to stop cleanly.
+    pub fn stop_background_services(&self) {
+        self.scheduler.stop();
+        self.notifier.stop();
+        self.chatbridge.stop();
+        self.task_archives.stop();
+    }
+
     pub async fn wait(&self, timeout: Duration) -> Result<(), String> {
+        self.stop_background_services();
         self.engine.wait(timeout).await
     }
 

@@ -61,7 +61,15 @@ impl From<apex_db::DbError> for ApiError {
     fn from(err: apex_db::DbError) -> Self {
         match err {
             apex_db::DbError::NotFound(m) => Self::not_found(m),
+            apex_db::DbError::TaskArchiveNotFound
+            | apex_db::DbError::FindingNotFound
+            | apex_db::DbError::EvidenceNotFound
+            | apex_db::DbError::TaskCategoryNotFound
+            | apex_db::DbError::TaskCategoryTaskNotFound
+            | apex_db::DbError::TaskTemplateNotFound => Self::not_found(err.to_string()),
             apex_db::DbError::InvalidArgument(m) => Self::bad_request(m),
+            apex_db::DbError::WaiverReasonRequired
+            | apex_db::DbError::FrontierInvalidInput(_) => Self::bad_request(err.to_string()),
             apex_db::DbError::Conflict(m) => Self::conflict(m),
             other => Self::internal(other.to_string()),
         }

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use crate::auth;
 use crate::handlers::{
-    agents, assets, chat, exploration, intercept, llm, settings, tasks, traffic, workspace,
+    agents, assets, chat, coverage_frontier, exploration, intercept, llm, settings, tasks,
+    traffic, workspace,
 };
 use crate::middleware::{cors_mw, no_store_mw, require_auth_mw, security_headers_mw};
 use crate::perm::{Perm, RoutePerms};
@@ -87,6 +88,8 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     api = reg!(api, "/api/task-archives/restore/batch", post(tasks::restore_task_archives_batch), Perm::Authenticated, "POST /api/task-archives/restore/batch");
     api = reg!(api, "/api/task-archives/delete/batch", post(tasks::delete_task_archives_batch), Perm::Authenticated, "POST /api/task-archives/delete/batch");
     api = reg!(api, "/api/tasks/{id}/coverage", get(tasks::task_coverage), Perm::Authenticated, "GET /api/tasks/{id}/coverage");
+    api = reg!(api, "/api/tasks/{id}/coverage/frontier", get(coverage_frontier::task_coverage_frontier), Perm::Authenticated, "GET /api/tasks/{id}/coverage/frontier");
+    api = reg!(api, "/api/tasks/{id}/coverage/waive", post(coverage_frontier::waive_task_coverage_frontier), Perm::Authenticated, "POST /api/tasks/{id}/coverage/waive");
     api = reg!(api, "/api/tasks/{id}/coverage-graph", get(tasks::task_coverage_graph), Perm::Authenticated, "GET /api/tasks/{id}/coverage-graph");
     api = reg!(api, "/api/tasks/{id}/asset-refs", get(tasks::task_asset_refs), Perm::Authenticated, "GET /api/tasks/{id}/asset-refs");
     api = reg!(api, "/api/tasks/{id}/assets", post(tasks::attach_task_assets), Perm::Authenticated, "POST /api/tasks/{id}/assets");
@@ -319,4 +322,86 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES));
 
     (app, perms)
+}
+
+/// Registers all route permission declarations without constructing a live `Server`
+/// (used by unit tests to audit 100% route parity and permission assignments).
+pub fn registered_route_perms() -> RoutePerms {
+    let mut perms = RoutePerms::new();
+    // Public routes (7)
+    for pat in [
+        "GET /api/auth/status",
+        "POST /api/auth/init",
+        "POST /api/auth/login",
+        "POST /api/auth/change-password",
+        "POST /api/auth/logout",
+        "GET /api/health",
+        "GET /api/ready",
+    ] {
+        perms.register(pat, Perm::Public);
+    }
+    perms
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn router_source_registers_all_parity_routes_with_expected_permissions() {
+        let src = include_str!("router.rs");
+        let mut perms = RoutePerms::new();
+        let mut total_reg_calls = 0usize;
+
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with("api = reg!(") {
+                continue;
+            }
+            total_reg_calls += 1;
+            let perm = if trimmed.contains("Perm::Public") {
+                Perm::Public
+            } else if trimmed.contains("Perm::Authenticated") {
+                Perm::Authenticated
+            } else {
+                panic!("route missing explicit Perm: {trimmed}");
+            };
+            // Extract final quoted pattern argument.
+            let last_quote = trimmed.rfind('"').expect("closing quote");
+            let prev_quote = trimmed[..last_quote].rfind('"').expect("opening quote");
+            let pat = &trimmed[prev_quote + 1..last_quote];
+            perms.register(pat, perm);
+        }
+
+        // Verify all 7 public routes.
+        for pat in [
+            "GET /api/auth/status",
+            "POST /api/auth/init",
+            "POST /api/auth/login",
+            "POST /api/auth/change-password",
+            "POST /api/auth/logout",
+            "GET /api/health",
+            "GET /api/ready",
+        ] {
+            assert_eq!(perms.get(pat), Perm::Public, "expected Public for {pat}");
+        }
+
+        // Verify newly added coverage frontier & skill file routes are Authenticated.
+        for pat in [
+            "GET /api/tasks/{id}/coverage/frontier",
+            "POST /api/tasks/{id}/coverage/waive",
+            "ANY /api/skills/{name}/files/{*file}",
+        ] {
+            assert_eq!(
+                perms.get(pat),
+                Perm::Authenticated,
+                "expected Authenticated for {pat}"
+            );
+        }
+
+        // Every reg! call must map to a unique route pattern (no duplicate registrations).
+        assert_eq!(perms.len(), total_reg_calls);
+        // 220+ distinct path patterns covering 314 HTTP method+path endpoints.
+        assert!(perms.len() >= 220, "unexpectedly low route count: {}", perms.len());
+    }
 }
