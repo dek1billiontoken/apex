@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="web/public/logo.svg" width="84" alt="apex logo" />
+<img src="docs/assets/apex-logo.png" width="128" alt="apex logo" />
 
 # `apex`
 
