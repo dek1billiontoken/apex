@@ -867,11 +867,10 @@ DELETE FROM assets a USING deletable d WHERE a.id=d.id",
             result.findings_deleted = res.rows_affected() as i64;
         }
         if delete_llm_records {
-            let res =
-                sqlx::query("DELETE FROM llm_records WHERE COALESCE(task_id,'')=$1")
-                    .bind(id.to_string())
-                    .execute(&mut *tx)
-                    .await?;
+            let res = sqlx::query("DELETE FROM llm_records WHERE COALESCE(task_id,'')=$1")
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await?;
             result.llm_records_deleted = res.rows_affected() as i64;
         }
 

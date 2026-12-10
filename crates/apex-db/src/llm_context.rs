@@ -218,7 +218,10 @@ impl DB {
         let mut args: Vec<CtxArg> = Vec::new();
         if q.days > 0 {
             args.push(CtxArg::I32(q.days));
-            conds.push(format!("ts >= now() - make_interval(days => ${})", args.len()));
+            conds.push(format!(
+                "ts >= now() - make_interval(days => ${})",
+                args.len()
+            ));
         }
         let tid = q.task_id.trim();
         if !tid.is_empty() {

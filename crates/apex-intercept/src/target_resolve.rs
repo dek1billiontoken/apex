@@ -75,11 +75,10 @@ impl ResolveCache {
     ) -> Result<ResolveAnswer, String> {
         if !fresh {
             let g = self.cache.lock().unwrap();
-            if let Some(entry) = g.get(host) {
-                if Instant::now() < entry.expires_at {
+            if let Some(entry) = g.get(host)
+                && Instant::now() < entry.expires_at {
                     return Ok(entry.answer.clone());
                 }
-            }
         }
         let addrs = self.resolver.lookup_ip(ctx, host).await?;
         let mut ips: Vec<String> = addrs.into_iter().map(|ip| ip.to_string()).collect();

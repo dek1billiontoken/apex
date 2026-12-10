@@ -80,10 +80,12 @@ pub fn merge_archived_skill_stats(
         };
 
         for cold in cold_stats {
-            let current = by_name.entry(cold.skill.clone()).or_insert_with(|| SkillStat {
-                skill: cold.skill.clone(),
-                ..Default::default()
-            });
+            let current = by_name
+                .entry(cold.skill.clone())
+                .or_insert_with(|| SkillStat {
+                    skill: cold.skill.clone(),
+                    ..Default::default()
+                });
             current.calls += cold.calls;
             current.tasks += cold.tasks;
             current.agents = merge_agent_keys(&current.agents, &cold.agents);

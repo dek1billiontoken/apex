@@ -160,8 +160,8 @@ impl Interceptor {
             }
 
             let rx = self.pending.add(pending_id);
-            if let Ok(Some(saved)) = self.db.get_intercept_detail(pending_id).await {
-                if saved.row.status != "pending" {
+            if let Ok(Some(saved)) = self.db.get_intercept_detail(pending_id).await
+                && saved.row.status != "pending" {
                     self.pending.remove(pending_id);
                     if saved.row.status == "allowed"
                         || saved
@@ -179,7 +179,6 @@ impl Interceptor {
                         ..Default::default()
                     };
                 }
-            }
 
             match tokio::time::timeout(wait_bound, rx).await {
                 Ok(Ok(true)) => continue,

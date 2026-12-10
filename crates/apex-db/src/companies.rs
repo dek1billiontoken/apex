@@ -3,9 +3,7 @@ use std::net::IpAddr;
 use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Postgres, Row, Transaction};
 
-use crate::company_scope::{
-    ParsedScope, ScopeInput, normalize_icp, parse_scope_input,
-};
+use crate::company_scope::{ParsedScope, ScopeInput, normalize_icp, parse_scope_input};
 use crate::db::DB;
 use crate::error::{DbError, Result};
 
@@ -117,11 +115,10 @@ async fn ensure_company_exists_tx(
     tx: &mut Transaction<'_, Postgres>,
     company_id: i64,
 ) -> Result<()> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM companies WHERE id = $1)")
-            .bind(company_id)
-            .fetch_one(&mut **tx)
-            .await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM companies WHERE id = $1)")
+        .bind(company_id)
+        .fetch_one(&mut **tx)
+        .await?;
     if !exists {
         return Err(DbError::NotFound("company not found".into()));
     }
@@ -229,9 +226,7 @@ async fn insert_scope_rules_tx(
     Ok((added, skipped, needs_attribution))
 }
 
-pub(crate) async fn recompute_attribution_tx(
-    tx: &mut Transaction<'_, Postgres>,
-) -> Result<String> {
+pub(crate) async fn recompute_attribution_tx(tx: &mut Transaction<'_, Postgres>) -> Result<String> {
     sqlx::query(
         "UPDATE assets
          SET company_id = NULL, company_source = 'scope'
@@ -672,9 +667,9 @@ impl<'a> CompanyStore<'a> {
             .await?;
         let (added, skipped, _) =
             insert_scope_rules_tx(&mut tx, company_id, &rules, reason, approved).await?;
-        let _warning = recompute_attribution_tx(&mut tx).await.map_err(|e| {
-            DbError::Other(format!("failed to recompute company attribution: {e}"))
-        })?;
+        let _warning = recompute_attribution_tx(&mut tx)
+            .await
+            .map_err(|e| DbError::Other(format!("failed to recompute company attribution: {e}")))?;
         tx.commit().await?;
         Ok(ScopeMutationReport {
             added,
@@ -704,8 +699,7 @@ pub(crate) async fn resolve_company_with_icp(
     root_domain: &str,
     ip_str: &str,
     icp: &str,
-) -> Result<Option<i64>>
-{
+) -> Result<Option<i64>> {
     if !root_domain.is_empty() {
         let cid: Option<i64> = sqlx::query_scalar(
             "SELECT company_id FROM company_scope

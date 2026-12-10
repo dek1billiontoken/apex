@@ -7,9 +7,7 @@ use serde_json::Value;
 use sqlx::{Executor, Postgres, Row, Transaction};
 use url::Url;
 
-use crate::companies::{
-    COMPANY_SCOPE_MUTATION_LOCK, CompanyStore, resolve_company_with_icp,
-};
+use crate::companies::{COMPANY_SCOPE_MUTATION_LOCK, CompanyStore, resolve_company_with_icp};
 use crate::db::DB;
 use crate::error::{DbError, Result};
 use crate::nkey::{default_port, domain_key, root_domain};
@@ -253,11 +251,7 @@ fn task_ids_param(task_id: i64) -> Vec<i64> {
 }
 
 fn nullable_int(v: i32) -> Option<i32> {
-    if v == 0 {
-        None
-    } else {
-        Some(v)
-    }
+    if v == 0 { None } else { Some(v) }
 }
 
 pub fn validate_asset_ip(value: &str) -> Result<()> {
@@ -848,18 +842,14 @@ impl<'a> AssetStore<'a> {
         req: UpsertOtherServiceReq,
     ) -> Result<i64> {
         if req.domain.is_empty() && req.ip.is_empty() {
-            return Err(DbError::InvalidArgument(
-                "domain or ip is required".into(),
-            ));
+            return Err(DbError::InvalidArgument("domain or ip is required".into()));
         }
         validate_asset_ip(&req.ip)?;
         if req.port == 0 {
             return Err(DbError::InvalidArgument("port is required".into()));
         }
         if req.service_name.is_empty() {
-            return Err(DbError::InvalidArgument(
-                "service_name is required".into(),
-            ));
+            return Err(DbError::InvalidArgument("service_name is required".into()));
         }
         let service_name = req.service_name.trim().to_lowercase();
         let domain = domain_key(&req.domain);
@@ -980,10 +970,7 @@ impl<'a> AssetStore<'a> {
                 )
                 .await;
         }
-        if !domain.is_empty()
-            && domain != root_domain_str
-            && domain.parse::<IpAddr>().is_err()
-        {
+        if !domain.is_empty() && domain != root_domain_str && domain.parse::<IpAddr>().is_err() {
             let _ = self
                 .upsert_subdomain_tx(
                     tx,
@@ -1120,12 +1107,7 @@ impl<'a> AssetStore<'a> {
     // Query helpers
     // =====================================================================
 
-    pub async fn query_by_type(
-        &self,
-        typ: &str,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<Asset>> {
+    pub async fn query_by_type(&self, typ: &str, limit: i64, offset: i64) -> Result<Vec<Asset>> {
         let limit = if limit <= 0 { 50 } else { limit };
         let offset = if offset < 0 { 0 } else { offset };
         let q = format!(
@@ -1326,9 +1308,7 @@ impl<'a> AssetStore<'a> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let q = format!(
-            "{ASSET_SELECT_COLS} WHERE id = ANY($1::bigint[]) ORDER BY last_seen DESC"
-        );
+        let q = format!("{ASSET_SELECT_COLS} WHERE id = ANY($1::bigint[]) ORDER BY last_seen DESC");
         let rows = sqlx::query(&q).bind(ids).fetch_all(&self.db.pool).await?;
         scan_assets(&rows)
     }

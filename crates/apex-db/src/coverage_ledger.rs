@@ -22,7 +22,7 @@ pub const GAP_MISSING_REASON: &str = "missing_reason";
 pub const END_REASON_BUDGET: &str = "budget";
 
 const MAX_COVERAGE_SURFACE: usize = 200;
-const MAX_COVERAGE_RISK_AREA: usize = 64;
+pub(crate) const MAX_COVERAGE_RISK_AREA: usize = 64;
 const MAX_COVERAGE_EVIDENCE: usize = 500;
 const MAX_COVERAGE_REASON: usize = 500;
 pub const MAX_COVERAGE_ROWS_PER_TASK: i64 = 2000;
@@ -90,7 +90,7 @@ pub struct CoverageLedger {
     pub completeness: Option<CoverageCompleteness>,
 }
 
-fn norm_risk_area(s: &str) -> String {
+pub(crate) fn norm_risk_area(s: &str) -> String {
     normalize_coverage_field(s).to_lowercase()
 }
 

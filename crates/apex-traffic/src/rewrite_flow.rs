@@ -67,7 +67,7 @@ impl ApexTraffic {
                     request: req.clone(),
                     response: rewrite::Response::default(),
                     stream,
-                    is_binary: Some(Box::new(|ct, b| is_binary_body(ct, b))),
+                    is_binary: Some(Box::new(is_binary_body)),
                 },
             );
             if res.changed {
@@ -106,7 +106,7 @@ impl ApexTraffic {
                     request: sent_req.clone(),
                     response: resp.clone(),
                     stream,
-                    is_binary: Some(Box::new(|ct, b| is_binary_body(ct, b))),
+                    is_binary: Some(Box::new(is_binary_body)),
                 },
             );
             if res.changed {

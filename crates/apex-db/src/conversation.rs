@@ -239,12 +239,11 @@ impl DB {
             return Ok(Vec::new());
         }
         let mut tx = self.pool.begin().await?;
-        let deleted: Vec<i64> = sqlx::query_scalar(
-            "DELETE FROM conversations WHERE id=ANY($1::bigint[]) RETURNING id",
-        )
-        .bind(ids)
-        .fetch_all(&mut *tx)
-        .await?;
+        let deleted: Vec<i64> =
+            sqlx::query_scalar("DELETE FROM conversations WHERE id=ANY($1::bigint[]) RETURNING id")
+                .bind(ids)
+                .fetch_all(&mut *tx)
+                .await?;
         revoke_conversation_pins_tx(&mut tx, &deleted).await?;
         tx.commit().await?;
         Ok(deleted)

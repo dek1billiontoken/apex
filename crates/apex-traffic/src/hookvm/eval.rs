@@ -588,7 +588,7 @@ impl<'a> Vm<'a> {
                 vals.len()
             )));
         }
-        for (l, v) in lhs.iter().zip(vals.into_iter()) {
+        for (l, v) in lhs.iter().zip(vals) {
             match op {
                 AssignOp::Define => match l {
                     Expr::Ident(name) => sc.define(name, v),

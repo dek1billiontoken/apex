@@ -170,7 +170,7 @@ impl ApexTraffic {
                     }
                 }
             }
-            hasher.update(&inline.unwrap_or_default());
+            hasher.update(inline.unwrap_or_default());
         }
         Ok(Some((status, length, hex::encode(hasher.finalize()))))
     }

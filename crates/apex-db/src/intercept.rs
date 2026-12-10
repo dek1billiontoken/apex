@@ -170,7 +170,8 @@ fn scan_approval_row(r: &sqlx::postgres::PgRow) -> Result<InterceptApprovalRow> 
 
 impl DB {
     pub async fn list_intercept_rules(&self) -> Result<Vec<InterceptRule>> {
-        let sql = format!("SELECT {INTERCEPT_RULE_COLS} FROM intercept_rules ORDER BY priority DESC, id");
+        let sql =
+            format!("SELECT {INTERCEPT_RULE_COLS} FROM intercept_rules ORDER BY priority DESC, id");
         let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
         rows.iter().map(scan_intercept_rule).collect()
     }
@@ -395,9 +396,7 @@ impl DB {
         };
         let approval_row = scan_approval_row(&row)?;
         let raw_audit: Option<Value> = row.try_get(16)?;
-        let audit: Option<InterceptAudit> = raw_audit
-            .map(serde_json::from_value)
-            .transpose()?;
+        let audit: Option<InterceptAudit> = raw_audit.map(serde_json::from_value).transpose()?;
         Ok(Some(InterceptApprovalDetail {
             row: approval_row,
             audit,
@@ -406,7 +405,8 @@ impl DB {
 
     pub async fn list_all_intercepts(&self, limit: i64) -> Result<Vec<InterceptApprovalRow>> {
         let cols = approval_row_columns();
-        let sql = format!("SELECT {cols} {APPROVAL_ROW_JOINS} ORDER BY ip.created_at DESC LIMIT $1");
+        let sql =
+            format!("SELECT {cols} {APPROVAL_ROW_JOINS} ORDER BY ip.created_at DESC LIMIT $1");
         let rows = sqlx::query(&sql).bind(limit).fetch_all(&self.pool).await?;
         rows.iter().map(scan_approval_row).collect()
     }
@@ -425,7 +425,10 @@ impl DB {
         let sql = format!(
             "SELECT {cols} {APPROVAL_ROW_JOINS} WHERE ip.task_id=$1 ORDER BY ip.created_at DESC"
         );
-        let rows = sqlx::query(&sql).bind(task_id).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(&sql)
+            .bind(task_id)
+            .fetch_all(&self.pool)
+            .await?;
         rows.iter().map(scan_approval_row).collect()
     }
 

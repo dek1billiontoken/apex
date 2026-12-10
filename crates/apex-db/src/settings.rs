@@ -73,9 +73,9 @@ impl DB {
         .fetch_one(&mut *tx)
         .await?;
 
-        let n: i64 = raw.parse().map_err(|e| {
-            crate::error::DbError::Other(format!("parse password version: {e}"))
-        })?;
+        let n: i64 = raw
+            .parse()
+            .map_err(|e| crate::error::DbError::Other(format!("parse password version: {e}")))?;
         revoke_sessions_of(&mut tx, revoke_user).await?;
         tx.commit().await?;
         Ok(n)
@@ -112,9 +112,9 @@ impl DB {
         .fetch_one(&mut *tx)
         .await?;
 
-        let version: i64 = raw.parse().map_err(|e| {
-            crate::error::DbError::Other(format!("parse password version: {e}"))
-        })?;
+        let version: i64 = raw
+            .parse()
+            .map_err(|e| crate::error::DbError::Other(format!("parse password version: {e}")))?;
         revoke_sessions_of(&mut tx, revoke_user).await?;
         tx.commit().await?;
         Ok((version, true))
@@ -128,7 +128,8 @@ impl DB {
     }
 
     pub async fn set_bool(&self, key: &str, val: bool) -> Result<()> {
-        self.set_setting(key, if val { "true" } else { "false" }).await
+        self.set_setting(key, if val { "true" } else { "false" })
+            .await
     }
 }
 

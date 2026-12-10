@@ -73,11 +73,10 @@ pub fn validate_allow_rule(r: &InterceptRule) -> Result<(), String> {
 pub fn can_persist_always_allow_bash(cmd: &str) -> Result<Vec<String>, String> {
     let prefix = argv_prefix(cmd)?;
     check_argv_allow(&prefix)?;
-    if let Some(first) = prefix.first() {
-        if is_denylisted_command(first) {
+    if let Some(first) = prefix.first()
+        && is_denylisted_command(first) {
             return Err(format!("command {:?} is on the always-allow denylist", first));
         }
-    }
     Ok(prefix)
 }
 

@@ -193,11 +193,10 @@ impl<'a> Parser<'a> {
             if self.eof() {
                 break;
             }
-            if let Some(c) = self.peek() {
-                if stop_tokens.contains(&c) {
+            if let Some(c) = self.peek()
+                && stop_tokens.contains(&c) {
                     break;
                 }
-            }
             if self.peek() == Some(b';') {
                 self.pos += 1;
                 continue;
@@ -307,15 +306,14 @@ impl<'a> Parser<'a> {
         if self.eof() {
             return Ok(None);
         }
-        if let Some(c) = self.peek() {
-            if stop_tokens.contains(&c) || matches!(c, b'\n' | b'\r' | b';' | b'&' | b'|') {
+        if let Some(c) = self.peek()
+            && (stop_tokens.contains(&c) || matches!(c, b'\n' | b'\r' | b';' | b'&' | b'|')) {
                 return Ok(None);
             }
-        }
 
         if self.peek() == Some(b'(') {
             self.pos += 1;
-            let inner = self.parse_stmts(&[b')'])?;
+            let inner = self.parse_stmts(b")")?;
             if self.peek() == Some(b')') {
                 self.pos += 1;
             } else {
@@ -334,7 +332,7 @@ impl<'a> Parser<'a> {
                 .is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
         {
             self.pos += 1;
-            let inner = self.parse_stmts(&[b'}'])?;
+            let inner = self.parse_stmts(b"}")?;
             if self.peek() == Some(b'}') {
                 self.pos += 1;
             } else {
@@ -481,7 +479,7 @@ impl<'a> Parser<'a> {
         let hdoc_info = if matches!(op, RedirOp::Hdoc | RedirOp::DashHdoc) {
             let delim = word
                 .as_ref()
-                .map(|w| unquote_delim(w))
+                .map(unquote_delim)
                 .unwrap_or_default();
             Some((op == RedirOp::DashHdoc, delim))
         } else {
@@ -565,7 +563,7 @@ impl<'a> Parser<'a> {
                     ProcOp::CmdOut
                 };
                 self.pos += 2;
-                let stmts = self.parse_stmts(&[b')'])?;
+                let stmts = self.parse_stmts(b")")?;
                 if self.peek() != Some(b')') {
                     return Err("unclosed process substitution".to_string());
                 }
@@ -691,14 +689,13 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 return Ok(parts);
             }
-            if c == b'\\' {
-                if let Some(next) = self.peek_at(1) {
+            if c == b'\\'
+                && let Some(next) = self.peek_at(1) {
                     buf.push('\\');
                     buf.push(next as char);
                     self.pos += 2;
                     continue;
                 }
-            }
             if c == b'$' {
                 if !buf.is_empty() {
                     parts.push(WordPart::Lit(std::mem::take(&mut buf)));

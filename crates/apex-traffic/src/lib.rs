@@ -3,10 +3,13 @@
 
 pub mod archive;
 pub mod ca;
+#[cfg(unix)]
+pub mod cakey;
 pub mod crypto_util;
 pub mod encoding;
 pub mod evidence;
 pub mod external;
+pub mod fts_queue;
 pub mod har;
 pub mod hookvm;
 pub mod pace;

@@ -319,11 +319,10 @@ fn compile_action(phase: Phase, a: &Action) -> Result<CompiledAction, String> {
                 return Err("request-phase action".to_string());
             }
         }
-        ACTION_SET_STATUS => {
-            if phase != Phase::Response {
+        ACTION_SET_STATUS
+            if phase != Phase::Response => {
                 return Err("response-phase action".to_string());
             }
-        }
         _ => {}
     }
     match a.typ.as_str() {

@@ -159,8 +159,8 @@ impl StatefulTargetGuard {
         let now = Self::clock_now(&g);
         let ttl = stateful_lease_ttl();
 
-        if let Some(entry) = g.leases.get_mut(&key) {
-            if entry.intent_id != 0 {
+        if let Some(entry) = g.leases.get_mut(&key)
+            && entry.intent_id != 0 {
                 if entry.intent_id == intent_id {
                     entry.last_beat = now;
                     let st = build_lease_status(&chost, entry, now, ttl);
@@ -183,7 +183,6 @@ impl StatefulTargetGuard {
                     "[stateful-guard] taking over stale mutation lease"
                 );
             }
-        }
 
         let entry = MutationLease {
             intent_id,
@@ -436,11 +435,10 @@ pub fn classify_http_action(
             add_host(&t.host);
         }
         for m in SCRIPT_URL_RE.find_iter(rendered_text).take(16) {
-            if let Ok(u) = Url::parse(m.as_str()) {
-                if let Some(h) = u.host_str() {
+            if let Ok(u) = Url::parse(m.as_str())
+                && let Some(h) = u.host_str() {
                     add_host(h);
                 }
-            }
         }
     }
 

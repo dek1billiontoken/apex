@@ -25,6 +25,7 @@ members = [
     "crates/apex-llmpool",
     "crates/apex-llmrec",
     "crates/apex-mcp-bridge",
+    "crates/apex-mcp-server",
     "crates/apex-mcphttp",
     "crates/apex-nmap",
     "crates/apex-norma",

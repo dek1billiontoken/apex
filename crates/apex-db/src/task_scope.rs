@@ -5,11 +5,11 @@ use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, Row};
 
-use crate::assets::{AssetStore, parse_url, normalize_url};
+use crate::assets::{AssetStore, normalize_url, parse_url};
 use crate::companies::CompanyStore;
 use crate::company_scope::{ScopeInput, parse_scope_input};
-use crate::nkey::{domain_key, root_domain};
 use crate::error::{DbError, Result};
+use crate::nkey::{domain_key, root_domain};
 use crate::task_scope_egress::snapshot_company_egress;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -557,14 +557,13 @@ impl<'a> AssetStore<'a> {
             ts.expanded = expanded;
         }
         upsert_task_scope_result_conn(exec, &ts).await?;
-        if approved_by_operator && ts.kind == "company"
+        if approved_by_operator
+            && ts.kind == "company"
             && let Some(cid) = ts.company_id
         {
             snapshot_company_egress(exec, task_id, &[cid])
                 .await
-                .map_err(|e| {
-                    DbError::Other(format!("record company egress snapshot: {e}"))
-                })?;
+                .map_err(|e| DbError::Other(format!("record company egress snapshot: {e}")))?;
         }
         Ok(ts)
     }
@@ -679,12 +678,11 @@ WHERE ts.task_id=$1 ORDER BY ts.id",
             by_type: Vec::new(),
             ..Default::default()
         };
-        if let Ok(cnt) = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM task_scope WHERE task_id=$1",
-        )
-        .bind(task_id)
-        .fetch_one(&self.db.pool)
-        .await
+        if let Ok(cnt) =
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM task_scope WHERE task_id=$1")
+                .bind(task_id)
+                .fetch_one(&self.db.pool)
+                .await
         {
             cov.scope_rows = cnt;
         }
@@ -732,7 +730,10 @@ FROM assets a JOIN target t ON t.id = a.id
 ORDER BY a.id",
             crate::task_assets_context::context_coverage_cte()
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(&q)
+            .bind(task_id)
+            .fetch_all(&self.db.pool)
+            .await?;
 
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut root_by_domain: HashMap<String, String> = HashMap::new();

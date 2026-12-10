@@ -203,11 +203,10 @@ fn walk_stmt(
     for r in &s.redirs {
         if let Some(word) = &r.word {
             for p in &word.parts {
-                if let WordPart::ProcSubst { stmts, .. } = p {
-                    if walk_stmts(w, stmts, depth, effective_feed.as_ref()) {
+                if let WordPart::ProcSubst { stmts, .. } = p
+                    && walk_stmts(w, stmts, depth, effective_feed.as_ref()) {
                         return true;
                     }
-                }
             }
         }
     }
@@ -235,11 +234,10 @@ fn walk_stmt(
             // Also check any ProcSubst inside args
             for arg in &call.args {
                 for p in &arg.parts {
-                    if let WordPart::ProcSubst { stmts, .. } = p {
-                        if walk_stmts(w, stmts, depth, effective_feed.as_ref()) {
+                    if let WordPart::ProcSubst { stmts, .. } = p
+                        && walk_stmts(w, stmts, depth, effective_feed.as_ref()) {
                             return true;
                         }
-                    }
                 }
             }
             let words: Vec<CallWord> = call
@@ -975,11 +973,10 @@ fn redirect_feed(redirs: &[Redirect]) -> (Option<ArgvFeed>, bool) {
     let mut feed = None;
     let mut own = false;
     for r in redirs {
-        if let Some(n) = &r.n {
-            if n != "0" {
+        if let Some(n) = &r.n
+            && n != "0" {
                 continue;
             }
-        }
         match r.op {
             RedirOp::WordHdoc => {
                 if let Some(w) = &r.word {
@@ -1151,11 +1148,10 @@ fn producer_feed(s: &Stmt) -> ArgvFeed {
         "cat" => {
             if args.is_empty() || (args.len() == 1 && args[0] == "-") {
                 let (feed, own) = redirect_feed(&s.redirs);
-                if own {
-                    if let Some(f) = feed {
+                if own
+                    && let Some(f) = feed {
                         return f;
                     }
-                }
             }
             runtime
         }

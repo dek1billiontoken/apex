@@ -35,11 +35,9 @@ impl DB {
     }
 
     pub async fn tool_usage_counts(&self) -> Result<HashMap<String, i64>> {
-        let rows = sqlx::query(
-            "SELECT tool_key, COUNT(*) FROM tool_usage GROUP BY tool_key",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows = sqlx::query("SELECT tool_key, COUNT(*) FROM tool_usage GROUP BY tool_key")
+            .fetch_all(&self.pool)
+            .await?;
 
         let mut out: HashMap<String, i64> = HashMap::with_capacity(rows.len());
         for r in rows {

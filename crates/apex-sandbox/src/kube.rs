@@ -1550,13 +1550,12 @@ impl Backend for KubernetesBackend {
 
         let mut svc_ip = HashMap::new();
         for s in svcs.items {
-            if let Some(h) = s.metadata.labels.get(LABEL_TASK_HASH) {
-                if s.metadata.name == format!("apex-p-{h}")
+            if let Some(h) = s.metadata.labels.get(LABEL_TASK_HASH)
+                && s.metadata.name == format!("apex-p-{h}")
                     && s.spec.cluster_ip.parse::<IpAddr>().is_ok()
                 {
                     svc_ip.insert(h.clone(), s.spec.cluster_ip);
                 }
-            }
         }
 
         let mut st = self.state.lock().unwrap();

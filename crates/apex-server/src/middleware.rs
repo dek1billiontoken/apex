@@ -141,12 +141,16 @@ pub async fn security_headers_mw(
     req: Request<Body>,
     next: Next,
 ) -> Response<Body> {
+    // isHTTPS: X-Forwarded-Proto is only believed when the peer is a trusted proxy.
     let is_https = req
         .headers()
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
         == Some("https")
-        && !srv.trusted_proxies.is_empty();
+        && req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|ci| crate::auth::is_trusted_ip(ci.0.ip(), &srv.trusted_proxies));
 
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();

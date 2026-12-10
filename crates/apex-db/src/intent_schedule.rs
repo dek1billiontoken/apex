@@ -106,7 +106,10 @@ mod tests {
             .timestamp();
         assert_eq!(out["not_before_unix"].as_i64(), Some(ts + 1));
 
-        m.insert("not_before".to_string(), Value::String("not-a-date".to_string()));
+        m.insert(
+            "not_before".to_string(),
+            Value::String("not-a-date".to_string()),
+        );
         assert!(normalize_intent_schedule(&m).is_err());
     }
 }

@@ -5,7 +5,9 @@ use url::Url;
 
 use crate::assets::AssetStore;
 use crate::error::Result;
-use crate::task_scope::{Coverage, CoverageAsset, CoverageByType, DECLARED_SCOPE_FILTER, TaskScope};
+use crate::task_scope::{
+    Coverage, CoverageAsset, CoverageByType, DECLARED_SCOPE_FILTER, TaskScope,
+};
 
 pub const DIRECT_TASK_CONTEXT_CTE: &str = "
 context_tasks AS (
@@ -96,7 +98,10 @@ LEFT JOIN companies c ON c.id=ts.company_id
 ORDER BY CASE WHEN ts.task_id=$1 THEN 0 ELSE 1 END, ts.id",
             DIRECT_TASK_CONTEXT_CTE
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(&q)
+            .bind(task_id)
+            .fetch_all(&self.db.pool)
+            .await?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             let cid: i64 = r.try_get(3)?;
@@ -142,7 +147,10 @@ SELECT target.type, count(*) AS total,
 FROM target GROUP BY target.type ORDER BY target.type",
             context_coverage_cte()
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(&q)
+            .bind(task_id)
+            .fetch_all(&self.db.pool)
+            .await?;
         for r in rows {
             let bt = CoverageByType {
                 r#type: r.try_get(0)?,
@@ -260,7 +268,10 @@ SELECT COALESCE(a.domain,''), COALESCE(a.ip,''), COALESCE(a.url,'')
 FROM assets a JOIN context_assets ctx ON ctx.id=a.id",
             DIRECT_TASK_CONTEXT_CTE
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(&q)
+            .bind(task_id)
+            .fetch_all(&self.db.pool)
+            .await?;
         let mut hosts = BTreeSet::new();
         let mut add = |host: &str| {
             let h = host.trim().to_lowercase();

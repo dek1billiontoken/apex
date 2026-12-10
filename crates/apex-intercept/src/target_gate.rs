@@ -789,15 +789,14 @@ impl Interceptor {
         fresh: bool,
         preresolved: &Option<PreresolvedTarget>,
     ) {
-        if let Some(p) = preresolved {
-            if p.host == ct.target.host && p.port == ct.target.port {
+        if let Some(p) = preresolved
+            && p.host == ct.target.host && p.port == ct.target.port {
                 ct.ips = p.ips.clone();
                 ct.resolver = "sandbox-policy".to_string();
                 ct.resolved_at = Utc::now();
                 ct.err = None;
                 return;
             }
-        }
         ct.resolver = self.resolve.name().to_string();
         match self.resolve.lookup(ctx, &ct.target.host, fresh).await {
             Ok(ans) => {
@@ -824,11 +823,10 @@ impl Interceptor {
             ct.target.host,
             ct.err.as_deref().unwrap_or("unknown error")
         );
-        if pins_cache.is_none() {
-            if let Ok(p) = self.targets.scope_pins(ref_).await {
+        if pins_cache.is_none()
+            && let Ok(p) = self.targets.scope_pins(ref_).await {
                 *pins_cache = Some(p);
             }
-        }
         if let Some(pins) = pins_cache {
             let matching = pins_for(pins, &ct.target.host, ct.target.port);
             if let Some(p) = matching.first() {

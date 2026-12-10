@@ -18,8 +18,8 @@ pub fn assess_risk(tool_name: &str, input: &[u8]) -> RiskAssessment {
         "Bash" | "shell_open" | "shell_send" | "Monitor" => {
             let cmd = extract_command_text(input, &raw);
             let lower_cmd = cmd.to_ascii_lowercase();
-            if let Ok(prefix) = argv_prefix(&cmd) {
-                if let Some(prog) = prefix.first() {
+            if let Ok(prefix) = argv_prefix(&cmd)
+                && let Some(prog) = prefix.first() {
                     let base = Path::new(prog).file_name().and_then(|s| s.to_str()).unwrap_or(prog);
                     if matches!(base, "rm" | "dd" | "mkfs" | "shred" | "fdisk" | "parted" | "wipefs") {
                         reasons.push(format!("destructive command ({})", base));
@@ -29,7 +29,6 @@ pub fn assess_risk(tool_name: &str, input: &[u8]) -> RiskAssessment {
                         reasons.push(format!("network transfer or remote shell ({})", base));
                     }
                 }
-            }
             if lower_cmd.contains("rm -rf") || lower_cmd.contains("rm -fr") {
                 reasons.push("recursive forced deletion".to_string());
             }

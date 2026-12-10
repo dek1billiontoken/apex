@@ -52,7 +52,7 @@ pub fn run_exec_shim_if_requested(args: &[String]) {
 }
 
 pub fn seal_process_env() {
-    // Scrub sensitive env vars from child inheritance if configured.
+    crate::envseal::seal_process_env();
 }
 
 pub fn resolve_exec_privilege(

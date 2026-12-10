@@ -989,13 +989,12 @@ impl Backend for DockerBackend {
                         proxies.push(c.id);
                     }
                     Some(COMPONENT_MCP) => {
-                        if let Some(name) = c.labels.get(LABEL_MCP_NAME) {
-                            if MCP_NAME_RE.is_match(name) {
+                        if let Some(name) = c.labels.get(LABEL_MCP_NAME)
+                            && MCP_NAME_RE.is_match(name) {
                                 let fp = c.labels.get(LABEL_MCP_CONFIG).cloned().unwrap_or_default();
                                 tc.mcps
                                     .insert(name.clone(), Arc::new(MCPContainer::with_id(c.id, fp)));
                             }
-                        }
                     }
                     _ => {}
                 }

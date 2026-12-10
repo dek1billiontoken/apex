@@ -461,14 +461,7 @@ fn try_parse_field_expr(s: &str, pos: usize) -> Option<(Expr, usize)> {
     if end == i {
         return None;
     }
-    Some((
-        Expr {
-            field,
-            op,
-            value,
-        },
-        end,
-    ))
+    Some((Expr { field, op, value }, end))
 }
 
 fn read_token(s: &str, pos: usize) -> (String, usize) {

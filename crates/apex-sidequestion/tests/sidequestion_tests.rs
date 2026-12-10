@@ -1,21 +1,27 @@
 use apex_sidequestion::{
-    attach, bind, finish, with_publisher, ContextOptions, Exchange, Memory, Model, Parent, Replay,
-    SideQuestionError, SideQuestionService, Snapshot,
+    ContextOptions, Exchange, Memory, Model, Parent, Replay, SideQuestionError,
+    SideQuestionService, Snapshot, attach, bind, finish, with_publisher,
 };
 use apex_support::harness::QueryDeps;
 use apex_support::llm::{
-    assistant_text, user_text, BlockType, CompletionRequest, ContentBlock, Context, LlmError,
-    Message, Provider, Role, StreamEvent, StreamEventType, StreamResult, Usage,
+    BlockType, CompletionRequest, ContentBlock, Context, LlmError, Message, Provider, Role,
+    StreamEvent, StreamEventType, StreamResult, Usage, assistant_text, user_text,
 };
 use async_trait::async_trait;
 use futures::stream::StreamExt;
 use parking_lot::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct ScriptedProvider {
-    stream_fn: Box<dyn Fn(&Context, CompletionRequest) -> Vec<Result<StreamEvent, LlmError>> + Send + Sync>,
-    complete_fn: Box<dyn Fn(&Context, CompletionRequest) -> Result<(Message, String, Usage), LlmError> + Send + Sync>,
+    stream_fn: Box<
+        dyn Fn(&Context, CompletionRequest) -> Vec<Result<StreamEvent, LlmError>> + Send + Sync,
+    >,
+    complete_fn: Box<
+        dyn Fn(&Context, CompletionRequest) -> Result<(Message, String, Usage), LlmError>
+            + Send
+            + Sync,
+    >,
 }
 
 #[async_trait]
@@ -37,21 +43,66 @@ async fn test_answer_stream_usage_echo_counted_once() {
     let cases = [
         (
             "full_echo",
-            Usage { input_tokens: 23, output_tokens: 0, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 },
-            Usage { input_tokens: 23, output_tokens: 5, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 },
-            Usage { input_tokens: 23, output_tokens: 5, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 },
+            Usage {
+                input_tokens: 23,
+                output_tokens: 0,
+                cache_read_input_tokens: 5,
+                cache_creation_input_tokens: 3,
+            },
+            Usage {
+                input_tokens: 23,
+                output_tokens: 5,
+                cache_read_input_tokens: 5,
+                cache_creation_input_tokens: 3,
+            },
+            Usage {
+                input_tokens: 23,
+                output_tokens: 5,
+                cache_read_input_tokens: 5,
+                cache_creation_input_tokens: 3,
+            },
         ),
         (
             "partial_echo",
-            Usage { input_tokens: 740, output_tokens: 0, cache_read_input_tokens: 200, cache_creation_input_tokens: 40 },
-            Usage { input_tokens: 500, output_tokens: 77, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-            Usage { input_tokens: 740, output_tokens: 77, cache_read_input_tokens: 200, cache_creation_input_tokens: 40 },
+            Usage {
+                input_tokens: 740,
+                output_tokens: 0,
+                cache_read_input_tokens: 200,
+                cache_creation_input_tokens: 40,
+            },
+            Usage {
+                input_tokens: 500,
+                output_tokens: 77,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+            },
+            Usage {
+                input_tokens: 740,
+                output_tokens: 77,
+                cache_read_input_tokens: 200,
+                cache_creation_input_tokens: 40,
+            },
         ),
         (
             "no_echo",
-            Usage { input_tokens: 23, output_tokens: 0, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 },
-            Usage { input_tokens: 0, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-            Usage { input_tokens: 23, output_tokens: 5, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 },
+            Usage {
+                input_tokens: 23,
+                output_tokens: 0,
+                cache_read_input_tokens: 5,
+                cache_creation_input_tokens: 3,
+            },
+            Usage {
+                input_tokens: 0,
+                output_tokens: 5,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+            },
+            Usage {
+                input_tokens: 23,
+                output_tokens: 5,
+                cache_read_input_tokens: 5,
+                cache_creation_input_tokens: 3,
+            },
         ),
     ];
 
@@ -59,16 +110,37 @@ async fn test_answer_stream_usage_echo_counted_once() {
         let p = Arc::new(ScriptedProvider {
             stream_fn: Box::new(move |_, _| {
                 vec![
-                    Ok(StreamEvent { event_type: StreamEventType::MessageStart, usage: Some(start), ..Default::default() }),
-                    Ok(StreamEvent { event_type: StreamEventType::TextDelta, text: "answer".to_string(), ..Default::default() }),
-                    Ok(StreamEvent { event_type: StreamEventType::MessageDelta, stop_reason: "end_turn".to_string(), usage: Some(delta), ..Default::default() }),
-                    Ok(StreamEvent { event_type: StreamEventType::MessageStop, ..Default::default() }),
+                    Ok(StreamEvent {
+                        event_type: StreamEventType::MessageStart,
+                        usage: Some(start),
+                        ..Default::default()
+                    }),
+                    Ok(StreamEvent {
+                        event_type: StreamEventType::TextDelta,
+                        text: "answer".to_string(),
+                        ..Default::default()
+                    }),
+                    Ok(StreamEvent {
+                        event_type: StreamEventType::MessageDelta,
+                        stop_reason: "end_turn".to_string(),
+                        usage: Some(delta),
+                        ..Default::default()
+                    }),
+                    Ok(StreamEvent {
+                        event_type: StreamEventType::MessageStop,
+                        ..Default::default()
+                    }),
                 ]
             }),
             complete_fn: Box::new(|_, _| unreachable!()),
         });
         let out = SideQuestionService::new(p)
-            .answer(&Context::background(), CompletionRequest::default(), true, None::<fn(_)>)
+            .answer(
+                &Context::background(),
+                CompletionRequest::default(),
+                true,
+                None::<fn(_)>,
+            )
             .await
             .unwrap();
         assert_eq!(out.text, "answer", "{}", name);
@@ -87,11 +159,24 @@ async fn test_capture_and_finish_publishes_snapshots() {
     let inner = Arc::new(ScriptedProvider {
         stream_fn: Box::new(|_, _| {
             vec![
-                Ok(StreamEvent { event_type: StreamEventType::TextDelta, text: "hi".to_string(), ..Default::default() }),
-                Ok(StreamEvent { event_type: StreamEventType::MessageStop, ..Default::default() }),
+                Ok(StreamEvent {
+                    event_type: StreamEventType::TextDelta,
+                    text: "hi".to_string(),
+                    ..Default::default()
+                }),
+                Ok(StreamEvent {
+                    event_type: StreamEventType::MessageStop,
+                    ..Default::default()
+                }),
             ]
         }),
-        complete_fn: Box::new(|_, _| Ok((assistant_text("hi"), "end_turn".to_string(), Usage::default()))),
+        complete_fn: Box::new(|_, _| {
+            Ok((
+                assistant_text("hi"),
+                "end_turn".to_string(),
+                Usage::default(),
+            ))
+        }),
     });
 
     let model = Model {
@@ -104,7 +189,10 @@ async fn test_capture_and_finish_publishes_snapshots() {
     let bound = bind(inner, model);
     let (cap, deps) = with_publisher(pub_fn, async move {
         attach(
-            Parent { conversation_id: 42, ..Default::default() },
+            Parent {
+                conversation_id: 42,
+                ..Default::default()
+            },
             QueryDeps::default(),
             bound,
             None,
@@ -113,7 +201,10 @@ async fn test_capture_and_finish_publishes_snapshots() {
     .await;
 
     let req = CompletionRequest {
-        messages: vec![user_text("<system-reminder>stay focused</system-reminder>"), user_text("hello")],
+        messages: vec![
+            user_text("<system-reminder>stay focused</system-reminder>"),
+            user_text("hello"),
+        ],
         ..Default::default()
     };
     let mut s = (deps.call_model.unwrap())(Context::background(), req).await;
@@ -125,7 +216,11 @@ async fn test_capture_and_finish_publishes_snapshots() {
     assert_eq!(list.len(), 3);
     assert_eq!(list[0].parent.key(), "conv-42");
     assert_eq!(list[2].request.messages.len(), 3);
-    assert!(list[2].request.messages[0].text().starts_with("<system-reminder>"));
+    assert!(
+        list[2].request.messages[0]
+            .text()
+            .starts_with("<system-reminder>")
+    );
 }
 
 #[tokio::test]
@@ -136,11 +231,20 @@ async fn test_respond_folds_history_and_recovers_overflow() {
         stream_fn: Box::new(|_, _| unreachable!()),
         complete_fn: Box::new(move |_, req| {
             let n = calls_c.fetch_add(1, Ordering::SeqCst);
-            if req.system.first().map(|s| s.contains("short summary")).unwrap_or(false) {
+            if req
+                .system
+                .first()
+                .map(|s| s.contains("short summary"))
+                .unwrap_or(false)
+            {
                 return Ok((
                     assistant_text("compact summary"),
                     "end_turn".to_string(),
-                    Usage { input_tokens: 10, output_tokens: 5, ..Default::default() },
+                    Usage {
+                        input_tokens: 10,
+                        output_tokens: 5,
+                        ..Default::default()
+                    },
                 ));
             }
             if n == 0 {
@@ -153,17 +257,29 @@ async fn test_respond_folds_history_and_recovers_overflow() {
             Ok((
                 assistant_text("final answer"),
                 "end_turn".to_string(),
-                Usage { input_tokens: 20, output_tokens: 10, ..Default::default() },
+                Usage {
+                    input_tokens: 20,
+                    output_tokens: 10,
+                    ..Default::default()
+                },
             ))
         }),
     });
 
     let snap = Snapshot {
-        parent: Parent { task_id: 1, exploration_id: 2, ..Default::default() },
+        parent: Parent {
+            task_id: 1,
+            exploration_id: 2,
+            ..Default::default()
+        },
         run_id: 1,
         version: 1,
         captured_at: chrono::Utc::now(),
-        model: Model { window_tokens: 50_000, streaming: false, ..Default::default() },
+        model: Model {
+            window_tokens: 50_000,
+            streaming: false,
+            ..Default::default()
+        },
         request: CompletionRequest {
             messages: vec![
                 user_text("a".repeat(2000)),
@@ -235,28 +351,53 @@ async fn test_tool_only_answer_returns_guidance() {
     let p = Arc::new(ScriptedProvider {
         stream_fn: Box::new(|_, _| {
             vec![
-                Ok(StreamEvent { event_type: StreamEventType::ToolUseStart, tool_name: "bash".to_string(), ..Default::default() }),
-                Ok(StreamEvent { event_type: StreamEventType::MessageStop, ..Default::default() }),
+                Ok(StreamEvent {
+                    event_type: StreamEventType::ToolUseStart,
+                    tool_name: "bash".to_string(),
+                    ..Default::default()
+                }),
+                Ok(StreamEvent {
+                    event_type: StreamEventType::MessageStop,
+                    ..Default::default()
+                }),
             ]
         }),
         complete_fn: Box::new(|_, _| unreachable!()),
     });
     let out = SideQuestionService::new(p)
-        .answer(&Context::background(), CompletionRequest::default(), true, None::<fn(_)>)
+        .answer(
+            &Context::background(),
+            CompletionRequest::default(),
+            true,
+            None::<fn(_)>,
+        )
         .await
         .unwrap();
     assert!(out.tool_use);
-    assert!(out.text.contains("Side questions cannot execute tool operations"));
+    assert!(
+        out.text
+            .contains("Side questions cannot execute tool operations")
+    );
 }
 
 #[tokio::test]
 async fn test_empty_answer_errors() {
     let p = Arc::new(ScriptedProvider {
-        stream_fn: Box::new(|_, _| vec![Ok(StreamEvent { event_type: StreamEventType::MessageStop, ..Default::default() })]),
+        stream_fn: Box::new(|_, _| {
+            vec![Ok(StreamEvent {
+                event_type: StreamEventType::MessageStop,
+                ..Default::default()
+            })]
+        }),
         complete_fn: Box::new(|_, _| unreachable!()),
     });
     let err = SideQuestionService::new(p)
-        .answer(&Context::background(), CompletionRequest::default(), true, None::<fn(_)>)
+        .answer(
+            &Context::background(),
+            CompletionRequest::default(),
+            true,
+            None::<fn(_)>,
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, SideQuestionError::EmptyAnswer));

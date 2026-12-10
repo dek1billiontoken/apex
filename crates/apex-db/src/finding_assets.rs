@@ -277,10 +277,7 @@ pub fn truncate_finding_asset_tree(tree: &mut FindingAssetTree, max_nodes: usize
 }
 
 impl DB {
-    pub async fn build_finding_asset_tree(
-        &self,
-        f: FindingFilter,
-    ) -> Result<FindingAssetTree> {
+    pub async fn build_finding_asset_tree(&self, f: FindingFilter) -> Result<FindingAssetTree> {
         let resolved = self.resolve_company(f).await?;
         self.build_finding_asset_tree_inner(resolved, FINDING_ASSET_TREE_MAX_NODES)
             .await
@@ -340,7 +337,8 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
 
         let by_id = self.load_finding_asset_rows(&asset_ids).await?;
         let (mut nodes, mut parent_of) = assemble_finding_asset_nodes(&by_id);
-        self.attach_company_nodes(&mut nodes, &mut parent_of).await?;
+        self.attach_company_nodes(&mut nodes, &mut parent_of)
+            .await?;
 
         let mut unassigned = FindingAssetNode {
             key: FINDING_UNASSIGNED_ASSET.to_string(),
@@ -394,10 +392,7 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
         Ok(tree)
     }
 
-    async fn load_finding_asset_rows(
-        &self,
-        ids: &HashSet<i64>,
-    ) -> Result<HashMap<i64, AssetRow>> {
+    async fn load_finding_asset_rows(&self, ids: &HashSet<i64>) -> Result<HashMap<i64, AssetRow>> {
         let mut by_id = HashMap::new();
         if ids.is_empty() {
             return Ok(by_id);
@@ -548,10 +543,7 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
         Ok(())
     }
 
-    pub(crate) async fn apply_asset_scope(
-        &self,
-        mut f: FindingFilter,
-    ) -> Result<FindingFilter> {
+    pub(crate) async fn apply_asset_scope(&self, mut f: FindingFilter) -> Result<FindingFilter> {
         let scope = f.asset_scope.trim().to_string();
         f.asset_ids.clear();
         f.asset_none = false;
@@ -581,7 +573,10 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
         let mut children: HashMap<String, Vec<FindingAssetNode>> = HashMap::new();
         let mut by_key: HashMap<String, FindingAssetNode> = HashMap::new();
         for n in tree.nodes {
-            children.entry(n.parent.clone()).or_default().push(n.clone());
+            children
+                .entry(n.parent.clone())
+                .or_default()
+                .push(n.clone());
             by_key.insert(n.key.clone(), n);
         }
         if !by_key.contains_key(&scope) {
@@ -639,11 +634,10 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
             f.company_miss = true;
             return Ok(f);
         }
-        let asset_ids: Vec<i64> =
-            sqlx::query_scalar("SELECT id FROM assets WHERE company_id = $1")
-                .bind(id)
-                .fetch_all(&self.pool)
-                .await?;
+        let asset_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM assets WHERE company_id = $1")
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await?;
         f.company_id = id;
         f.company_asset_ids = asset_ids;
         Ok(f)
@@ -715,14 +709,15 @@ fn assemble_finding_asset_nodes(
         root_by_domain.insert(a.root_domain.clone(), key);
     }
 
-    let first_of = |keys: &[Option<&String>], nodes: &HashMap<String, FindingAssetNode>| -> String {
-        for k in keys.iter().flatten() {
-            if !k.is_empty() && nodes.contains_key(*k) {
-                return (*k).clone();
+    let first_of =
+        |keys: &[Option<&String>], nodes: &HashMap<String, FindingAssetNode>| -> String {
+            for k in keys.iter().flatten() {
+                if !k.is_empty() && nodes.contains_key(*k) {
+                    return (*k).clone();
+                }
             }
-        }
-        String::new()
-    };
+            String::new()
+        };
 
     for a in by_id.values() {
         let key = asset_key(a.id);

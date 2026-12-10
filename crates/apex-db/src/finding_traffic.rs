@@ -323,12 +323,11 @@ pub async fn finding_traffic_tx(
     conn: &mut PgConnection,
     finding_id: i64,
 ) -> Result<FindingTraffic> {
-    let row = sqlx::query(
-        "SELECT evidence_version,report_evidence_version FROM findings WHERE id=$1",
-    )
-    .bind(finding_id)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row =
+        sqlx::query("SELECT evidence_version,report_evidence_version FROM findings WHERE id=$1")
+            .bind(finding_id)
+            .fetch_optional(&mut *conn)
+            .await?;
     let Some(row) = row else {
         return Err(DbError::FindingNotFound);
     };
@@ -395,11 +394,10 @@ pub async fn record_finding_tx(
 ) -> Result<RecordedFinding> {
     lock_task_evidence_tx(conn, input.task_id).await?;
     if input.task_id > 0 {
-        let exp_id: i64 =
-            sqlx::query_scalar("SELECT exploration_id FROM tasks WHERE id=$1")
-                .bind(input.task_id)
-                .fetch_one(&mut *conn)
-                .await?;
+        let exp_id: i64 = sqlx::query_scalar("SELECT exploration_id FROM tasks WHERE id=$1")
+            .bind(input.task_id)
+            .fetch_one(&mut *conn)
+            .await?;
         if exp_id != input.exploration_id {
             return Err(DbError::InvalidArgument(
                 "the finding's task does not match the exploration record".to_string(),
@@ -829,11 +827,14 @@ mod tests {
         assert_eq!(norm[0].role, "supporting");
         assert_eq!(norm[1].role, "proof");
 
-        assert!(normalize_traffic_refs(&[TrafficRef {
-            traffic_id: "   ".to_string(),
-            role: "proof".to_string(),
-            note: "".to_string(),
-        }]).is_err());
+        assert!(
+            normalize_traffic_refs(&[TrafficRef {
+                traffic_id: "   ".to_string(),
+                role: "proof".to_string(),
+                note: "".to_string(),
+            }])
+            .is_err()
+        );
     }
 
     #[test]

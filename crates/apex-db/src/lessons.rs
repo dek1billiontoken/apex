@@ -80,12 +80,11 @@ async fn task_company_ids_q(conn: &mut PgConnection, task_id: i64) -> Result<Vec
 }
 
 async fn task_lesson_scope_q(conn: &mut PgConnection, task_id: i64) -> Result<(i64, Vec<i64>)> {
-    let cat: Option<i64> = sqlx::query_scalar(
-        "SELECT category_id FROM tasks WHERE id=$1 AND deleted_at IS NULL",
-    )
-    .bind(task_id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let cat: Option<i64> =
+        sqlx::query_scalar("SELECT category_id FROM tasks WHERE id=$1 AND deleted_at IS NULL")
+            .bind(task_id)
+            .fetch_one(&mut *conn)
+            .await?;
     let company_ids = task_company_ids_q(&mut *conn, task_id).await?;
     Ok((cat.unwrap_or(0), company_ids))
 }
@@ -316,9 +315,7 @@ async fn extract_lessons_for_task_q(conn: &mut PgConnection, task_id: i64) -> Re
                         )
                         .await?;
                     }
-                    if fr.retest_id > 0
-                        && (fr.verdict == "fixed" || fr.verdict == "inconclusive")
-                    {
+                    if fr.retest_id > 0 && (fr.verdict == "fixed" || fr.verdict == "inconclusive") {
                         add_lesson_evidence(
                             &mut *conn,
                             &mut touched,
@@ -468,7 +465,11 @@ async fn retract_lesson_evidence_q(
     .fetch_all(&mut *conn)
     .await?;
 
-    let unique: Vec<i64> = ids.into_iter().collect::<HashSet<_>>().into_iter().collect();
+    let unique: Vec<i64> = ids
+        .into_iter()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
     retire_lessons_if_empty_q(conn, &unique).await
 }
 
@@ -494,7 +495,11 @@ async fn retract_finding_retest_evidence_q(
     .fetch_all(&mut *conn)
     .await?;
 
-    let unique: Vec<i64> = ids.into_iter().collect::<HashSet<_>>().into_iter().collect();
+    let unique: Vec<i64> = ids
+        .into_iter()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
     retire_lessons_if_empty_q(conn, &unique).await
 }
 

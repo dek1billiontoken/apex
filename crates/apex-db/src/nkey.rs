@@ -6,7 +6,10 @@ use std::sync::LazyLock;
 use url::Url;
 
 pub fn domain_key(fqdn: &str) -> String {
-    fqdn.trim().to_ascii_lowercase().trim_end_matches('.').to_string()
+    fqdn.trim()
+        .to_ascii_lowercase()
+        .trim_end_matches('.')
+        .to_string()
 }
 
 pub fn ip_key(ip: &str) -> String {
@@ -90,7 +93,10 @@ pub fn template_path(path: &str) -> String {
         .join("/")
 }
 
-pub fn split_url(raw: &str, _method: &str) -> Result<(String, String, i32, String, Vec<String>), url::ParseError> {
+pub fn split_url(
+    raw: &str,
+    _method: &str,
+) -> Result<(String, String, i32, String, Vec<String>), url::ParseError> {
     let u = Url::parse(raw)?;
     let scheme = u.scheme().to_ascii_lowercase();
     let host = u

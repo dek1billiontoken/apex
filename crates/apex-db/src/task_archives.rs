@@ -100,7 +100,8 @@ JOIN tasks child ON child.id=relation.task_id AND child.deleted_at IS NULL
 LEFT JOIN task_archives pending ON pending.task_id=child.id
 WHERE (pending.id IS NULL OR pending.state NOT IN ('archive_queued','archiving'))";
 
-pub(crate) const TASK_ARCHIVE_COLS: &str = "id, task_id, state, phase, progress, COALESCE(error,''), warnings,
+pub(crate) const TASK_ARCHIVE_COLS: &str =
+    "id, task_id, state, phase, progress, COALESCE(error,''), warnings,
 format_version, COALESCE(archive_path,''), COALESCE(sha256,''), original_size,
 compressed_size, COALESCE(task_name,''), COALESCE(task_description,''),
 COALESCE(task_goal,''), COALESCE(original_status,''), category_id_snapshot,
@@ -203,7 +204,13 @@ async fn query_archive_rows_i64(
 ) -> Result<(Value, i64)> {
     let q = format!("SELECT row_to_json(row_data)::text FROM ({inner}) row_data");
     let rows: Vec<String> = match bind_b {
-        Some(b) => sqlx::query_scalar(&q).bind(bind_a).bind(b).fetch_all(exec).await?,
+        Some(b) => {
+            sqlx::query_scalar(&q)
+                .bind(bind_a)
+                .bind(b)
+                .fetch_all(exec)
+                .await?
+        }
         None => sqlx::query_scalar(&q).bind(bind_a).fetch_all(exec).await?,
     };
     let count = rows.len() as i64;
@@ -222,7 +229,13 @@ async fn query_archive_rows_str_i64(
 ) -> Result<(Value, i64)> {
     let q = format!("SELECT row_to_json(row_data)::text FROM ({inner}) row_data");
     let rows: Vec<String> = match bind_b {
-        Some(b) => sqlx::query_scalar(&q).bind(bind_a).bind(b).fetch_all(exec).await?,
+        Some(b) => {
+            sqlx::query_scalar(&q)
+                .bind(bind_a)
+                .bind(b)
+                .fetch_all(exec)
+                .await?
+        }
         None => sqlx::query_scalar(&q).bind(bind_a).fetch_all(exec).await?,
     };
     let count = rows.len() as i64;
@@ -568,9 +581,7 @@ LIMIT 1",
         .fetch_all(&mut *tx)
         .await?;
 
-        let remaining = if paused
-            && let Some(dl) = deadline
-        {
+        let remaining = if paused && let Some(dl) = deadline {
             (dl - Utc::now()).num_seconds().max(0)
         } else {
             0
@@ -840,27 +851,111 @@ FROM task_archives archive JOIN tasks task ON task.id=archive.task_id WHERE arch
         }
 
         let queries: Vec<(&str, &str, QueryBind<'_>)> = vec![
-            ("tasks", "SELECT * FROM tasks WHERE id=$1", QueryBind::OneI64(task_id)),
-            ("explorations", "SELECT * FROM explorations WHERE id=$1", QueryBind::OneI64(exp_id)),
-            ("exploration_nodes", "SELECT * FROM exploration_nodes WHERE exploration_id=$1 ORDER BY id", QueryBind::OneI64(exp_id)),
-            ("exploration_edges", "SELECT * FROM exploration_edges WHERE exploration_id=$1 ORDER BY src_id,dst_id", QueryBind::OneI64(exp_id)),
-            ("exploration_anchors", "SELECT anchor.* FROM exploration_anchors anchor JOIN exploration_nodes node ON node.id=anchor.node_id WHERE node.exploration_id=$1 ORDER BY node_id,asset_id", QueryBind::OneI64(exp_id)),
-            ("task_constraints", "SELECT * FROM task_constraints WHERE exploration_id=$1 ORDER BY id", QueryBind::OneI64(exp_id)),
-            ("activity", "SELECT * FROM activity WHERE exploration_id=$1 ORDER BY id", QueryBind::OneI64(exp_id)),
-            ("task_relations", "SELECT * FROM task_relations WHERE task_id=$1 ORDER BY created_at,source_task_id", QueryBind::OneI64(task_id)),
-            ("task_asset_links", "SELECT * FROM task_asset_links WHERE task_id=$1 ORDER BY asset_id", QueryBind::OneI64(task_id)),
-            ("task_llm_profiles", "SELECT * FROM task_llm_profiles WHERE task_id=$1 ORDER BY position", QueryBind::OneI64(task_id)),
-            ("task_scope", "SELECT * FROM task_scope WHERE task_id=$1 ORDER BY id", QueryBind::OneI64(task_id)),
-            ("findings", "SELECT * FROM findings WHERE task_id=$1 ORDER BY id", QueryBind::OneI64(task_id)),
-            ("finding_traffic_bindings", "SELECT b.* FROM finding_traffic_bindings b JOIN findings f ON f.id=b.finding_id WHERE f.task_id=$1 ORDER BY b.finding_id,b.position,b.id", QueryBind::OneI64(task_id)),
-            ("traffic_evidence_snapshots", "SELECT s.* FROM traffic_evidence_snapshots s WHERE EXISTS(SELECT 1 FROM finding_traffic_bindings b JOIN findings f ON f.id=b.finding_id WHERE b.snapshot_id=s.id AND f.task_id=$1) ORDER BY s.id", QueryBind::OneI64(task_id)),
-            ("llm_records", "SELECT * FROM llm_records WHERE COALESCE(task_id,'')=$1 ORDER BY id", QueryBind::OneStr(&task_id_str)),
-            ("llm_usage", "SELECT * FROM llm_usage WHERE COALESCE(task_id,'')=$1 OR exploration_id=$2 ORDER BY id", QueryBind::StrAndI64(&task_id_str, exp_id)),
-            ("skill_usage", "SELECT * FROM skill_usage WHERE task_id=$1 OR exploration_id=$2 ORDER BY id", QueryBind::TwoI64(task_id, exp_id)),
-            ("tool_usage", "SELECT * FROM tool_usage WHERE task_id=$1 OR exploration_id=$2 ORDER BY id", QueryBind::TwoI64(task_id, exp_id)),
-            ("intercept_pending", "SELECT * FROM intercept_pending WHERE COALESCE(task_id,'')=$1 ORDER BY id", QueryBind::OneStr(&task_id_str)),
-            ("side_question_sessions", "SELECT * FROM side_question_sessions WHERE task_id=$1 ORDER BY session_key", QueryBind::OneI64(task_id)),
-            ("side_question_requests", "SELECT r.* FROM side_question_requests r JOIN side_question_sessions s ON s.session_key=r.session_key WHERE s.task_id=$1 ORDER BY r.ordinal", QueryBind::OneI64(task_id)),
+            (
+                "tasks",
+                "SELECT * FROM tasks WHERE id=$1",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "explorations",
+                "SELECT * FROM explorations WHERE id=$1",
+                QueryBind::OneI64(exp_id),
+            ),
+            (
+                "exploration_nodes",
+                "SELECT * FROM exploration_nodes WHERE exploration_id=$1 ORDER BY id",
+                QueryBind::OneI64(exp_id),
+            ),
+            (
+                "exploration_edges",
+                "SELECT * FROM exploration_edges WHERE exploration_id=$1 ORDER BY src_id,dst_id",
+                QueryBind::OneI64(exp_id),
+            ),
+            (
+                "exploration_anchors",
+                "SELECT anchor.* FROM exploration_anchors anchor JOIN exploration_nodes node ON node.id=anchor.node_id WHERE node.exploration_id=$1 ORDER BY node_id,asset_id",
+                QueryBind::OneI64(exp_id),
+            ),
+            (
+                "task_constraints",
+                "SELECT * FROM task_constraints WHERE exploration_id=$1 ORDER BY id",
+                QueryBind::OneI64(exp_id),
+            ),
+            (
+                "activity",
+                "SELECT * FROM activity WHERE exploration_id=$1 ORDER BY id",
+                QueryBind::OneI64(exp_id),
+            ),
+            (
+                "task_relations",
+                "SELECT * FROM task_relations WHERE task_id=$1 ORDER BY created_at,source_task_id",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "task_asset_links",
+                "SELECT * FROM task_asset_links WHERE task_id=$1 ORDER BY asset_id",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "task_llm_profiles",
+                "SELECT * FROM task_llm_profiles WHERE task_id=$1 ORDER BY position",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "task_scope",
+                "SELECT * FROM task_scope WHERE task_id=$1 ORDER BY id",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "findings",
+                "SELECT * FROM findings WHERE task_id=$1 ORDER BY id",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "finding_traffic_bindings",
+                "SELECT b.* FROM finding_traffic_bindings b JOIN findings f ON f.id=b.finding_id WHERE f.task_id=$1 ORDER BY b.finding_id,b.position,b.id",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "traffic_evidence_snapshots",
+                "SELECT s.* FROM traffic_evidence_snapshots s WHERE EXISTS(SELECT 1 FROM finding_traffic_bindings b JOIN findings f ON f.id=b.finding_id WHERE b.snapshot_id=s.id AND f.task_id=$1) ORDER BY s.id",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "llm_records",
+                "SELECT * FROM llm_records WHERE COALESCE(task_id,'')=$1 ORDER BY id",
+                QueryBind::OneStr(&task_id_str),
+            ),
+            (
+                "llm_usage",
+                "SELECT * FROM llm_usage WHERE COALESCE(task_id,'')=$1 OR exploration_id=$2 ORDER BY id",
+                QueryBind::StrAndI64(&task_id_str, exp_id),
+            ),
+            (
+                "skill_usage",
+                "SELECT * FROM skill_usage WHERE task_id=$1 OR exploration_id=$2 ORDER BY id",
+                QueryBind::TwoI64(task_id, exp_id),
+            ),
+            (
+                "tool_usage",
+                "SELECT * FROM tool_usage WHERE task_id=$1 OR exploration_id=$2 ORDER BY id",
+                QueryBind::TwoI64(task_id, exp_id),
+            ),
+            (
+                "intercept_pending",
+                "SELECT * FROM intercept_pending WHERE COALESCE(task_id,'')=$1 ORDER BY id",
+                QueryBind::OneStr(&task_id_str),
+            ),
+            (
+                "side_question_sessions",
+                "SELECT * FROM side_question_sessions WHERE task_id=$1 ORDER BY session_key",
+                QueryBind::OneI64(task_id),
+            ),
+            (
+                "side_question_requests",
+                "SELECT r.* FROM side_question_requests r JOIN side_question_sessions s ON s.session_key=r.session_key WHERE s.task_id=$1 ORDER BY r.ordinal",
+                QueryBind::OneI64(task_id),
+            ),
             ("assets", &assets_q, QueryBind::TwoI64(task_id, exp_id)),
         ];
 
@@ -875,15 +970,14 @@ FROM task_archives archive JOIN tasks task ON task.id=archive.task_id WHERE arch
                 let count = stream_archive_rows_str(&mut tx, w, query, &task_id_str).await?;
                 tables.insert(name.to_string(), serde_json::json!([]));
                 counts.insert(name.to_string(), count);
-                streamed_tables.insert(
-                    name.to_string(),
-                    TASK_ARCHIVE_LLM_RECORDS_PATH.to_string(),
-                );
+                streamed_tables.insert(name.to_string(), TASK_ARCHIVE_LLM_RECORDS_PATH.to_string());
                 continue;
             }
             let (raw, count) = match bind {
                 QueryBind::OneI64(a) => query_archive_rows_i64(&mut tx, query, a, None).await?,
-                QueryBind::TwoI64(a, b) => query_archive_rows_i64(&mut tx, query, a, Some(b)).await?,
+                QueryBind::TwoI64(a, b) => {
+                    query_archive_rows_i64(&mut tx, query, a, Some(b)).await?
+                }
                 QueryBind::OneStr(a) => query_archive_rows_str_i64(&mut tx, query, a, None).await?,
                 QueryBind::StrAndI64(a, b) => {
                     query_archive_rows_str_i64(&mut tx, query, a, Some(b)).await?
@@ -893,7 +987,10 @@ FROM task_archives archive JOIN tasks task ON task.id=archive.task_id WHERE arch
             counts.insert(name.to_string(), count);
         }
 
-        let assets_val = tables.get("assets").cloned().unwrap_or_else(|| serde_json::json!([]));
+        let assets_val = tables
+            .get("assets")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]));
         let (_asset_ids, exclusive_asset_ids, hosts, exclusive_hosts) =
             archive_asset_metadata(&mut tx, task_id, exp_id, &assets_val).await?;
         let sources: Vec<i64> = sqlx::query_scalar(

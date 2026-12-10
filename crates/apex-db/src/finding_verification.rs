@@ -57,7 +57,13 @@ mod tests {
 
     #[test]
     fn test_valid_verification_status() {
-        for s in [VERIFICATION_VERIFIED, VERIFICATION_UNVERIFIED, VERIFICATION_BLOCKED, VERIFICATION_NOT_ASSESSED, VERIFICATION_FALSE_POSITIVE] {
+        for s in [
+            VERIFICATION_VERIFIED,
+            VERIFICATION_UNVERIFIED,
+            VERIFICATION_BLOCKED,
+            VERIFICATION_NOT_ASSESSED,
+            VERIFICATION_FALSE_POSITIVE,
+        ] {
             assert!(valid_verification_status(s), "expected {s} to be valid");
         }
         assert!(!valid_verification_status(""));

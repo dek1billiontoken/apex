@@ -407,11 +407,7 @@ WHERE id=$1",
         reason: &str,
     ) -> Result<TaskLLMTransition> {
         self.mark_task_llm_profile_quota_exhausted_internal(
-            task_id,
-            profile_id,
-            revision,
-            true,
-            reason,
+            task_id, profile_id, revision, true, reason,
         )
         .await
     }

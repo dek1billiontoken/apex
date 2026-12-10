@@ -49,8 +49,7 @@ pub fn whole_host_matches(text: &str, host: &str) -> Vec<(usize, usize)> {
         }
         let rest = &bytes[end..];
         if !rest.is_empty()
-            && (in_host(rest[0])
-                || (rest[0] == b'.' && rest.len() > 1 && host_label_byte(rest[1])))
+            && (in_host(rest[0]) || (rest[0] == b'.' && rest.len() > 1 && host_label_byte(rest[1])))
         {
             continue;
         }
@@ -97,8 +96,9 @@ impl DB {
         new_base_url: &str,
     ) -> Result<RetargetResult> {
         let trimmed_new = new_base_url.trim();
-        let u = Url::parse(trimmed_new)
-            .map_err(|_| DbError::InvalidArgument(format!("invalid new base URL {:?}", new_base_url)))?;
+        let u = Url::parse(trimmed_new).map_err(|_| {
+            DbError::InvalidArgument(format!("invalid new base URL {:?}", new_base_url))
+        })?;
         let Some(u_host) = u.host_str() else {
             return Err(DbError::InvalidArgument(format!(
                 "invalid new base URL {:?}",

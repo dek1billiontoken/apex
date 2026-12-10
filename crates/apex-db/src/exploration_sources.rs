@@ -198,10 +198,7 @@ impl<'a> ExplorationStore<'a> {
                 .store
                 .activity_list_for_terminal_intent(node_id, since_id, limit)
                 .await?;
-            return Ok((
-                mark_inherited_activities(acts, source.task.task_id),
-                cursor,
-            ));
+            return Ok((mark_inherited_activities(acts, source.task.task_id), cursor));
         }
         Ok((Vec::new(), since_id))
     }
@@ -212,7 +209,11 @@ impl<'a> ExplorationStore<'a> {
             return Ok(detail);
         }
         let acts = self.activity_by_ids_with_sources(&[id]).await?;
-        Ok(acts.into_iter().next().map(|a| a.detail).unwrap_or_default())
+        Ok(acts
+            .into_iter()
+            .next()
+            .map(|a| a.detail)
+            .unwrap_or_default())
     }
 
     pub async fn activity_trace_search_with_sources(

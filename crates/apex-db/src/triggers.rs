@@ -146,9 +146,8 @@ impl DB {
     }
 
     pub async fn list_triggers_for(&self, agent_key: &str) -> Result<Vec<AgentTrigger>> {
-        let sql = format!(
-            "SELECT {TRIGGER_COLS} FROM agent_triggers WHERE agent_key=$1 ORDER BY id"
-        );
+        let sql =
+            format!("SELECT {TRIGGER_COLS} FROM agent_triggers WHERE agent_key=$1 ORDER BY id");
         let rows = sqlx::query(&sql)
             .bind(agent_key)
             .fetch_all(&self.pool)

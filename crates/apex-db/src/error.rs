@@ -24,7 +24,9 @@ pub enum DbError {
     Migration(String),
     #[error("the target gate was disabled before the target approval was decided")]
     TargetGateDisabled,
-    #[error("the target request lists no resolved address; an approval never pins an empty address list")]
+    #[error(
+        "the target request lists no resolved address; an approval never pins an empty address list"
+    )]
     TargetPinEmpty,
     #[error("invalid task category: {0}")]
     TaskCategoryInvalid(String),
@@ -64,7 +66,9 @@ pub enum DbError {
     EvidenceNotFound,
     #[error("finding origin is no longer available")]
     FindingOriginUnavailable,
-    #[error("this retest has ended or has not started; please start a new retest from the finding details")]
+    #[error(
+        "this retest has ended or has not started; please start a new retest from the finding details"
+    )]
     RetestNotRunning,
     #[error("intent state changed concurrently: {0}")]
     IntentStateConflict(String),

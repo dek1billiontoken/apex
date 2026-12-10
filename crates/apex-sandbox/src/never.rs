@@ -61,11 +61,10 @@ pub fn with_nat64_never(
 ) -> (Vec<IpNet>, Vec<IpNet>) {
     let mut denied = must_parse_prefixes(DEFAULT_PROXY_DENIED_CIDRS);
     for p in never.iter().copied().chain(extra_denied.iter().copied()) {
-        if let IpNet::V4(_) = p {
-            if !denied.iter().any(|&d| prefix_contains_prefix(d, p)) {
+        if let IpNet::V4(_) = p
+            && !denied.iter().any(|&d| prefix_contains_prefix(d, p)) {
                 denied.push(p.trunc());
             }
-        }
     }
     for &p in &denied {
         if let IpNet::V4(v4) = p {

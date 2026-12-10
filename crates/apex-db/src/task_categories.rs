@@ -139,10 +139,11 @@ FROM updated";
         category_id: Option<i64>,
     ) -> Result<Option<TaskCategory>> {
         let Some(cat_id) = category_id else {
-            let res = sqlx::query("UPDATE tasks SET category_id=NULL WHERE id=$1 AND deleted_at IS NULL")
-                .bind(task_id)
-                .execute(&self.pool)
-                .await?;
+            let res =
+                sqlx::query("UPDATE tasks SET category_id=NULL WHERE id=$1 AND deleted_at IS NULL")
+                    .bind(task_id)
+                    .execute(&self.pool)
+                    .await?;
             if res.rows_affected() == 0 {
                 return Err(DbError::TaskCategoryTaskNotFound);
             }

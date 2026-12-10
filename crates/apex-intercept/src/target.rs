@@ -35,9 +35,9 @@ pub fn normalize_target(raw: &str) -> Option<Target> {
         return None;
     }
 
-    if let Some(scheme_idx) = s.find("://") {
-        if scheme_idx > 0 && s[..scheme_idx].chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) {
-            if let Ok(u) = Url::parse(s) {
+    if let Some(scheme_idx) = s.find("://")
+        && scheme_idx > 0 && s[..scheme_idx].chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+            && let Ok(u) = Url::parse(s) {
                 let host = u.host_str()?;
                 let port = u.port().map(|p| p as i32).unwrap_or(0);
                 let (kind, norm_host) = normalize_host(host, true)?;
@@ -47,11 +47,9 @@ pub fn normalize_target(raw: &str) -> Option<Target> {
                     port,
                 });
             }
-        }
-    }
 
-    if s.contains('/') {
-        if let Ok(net) = s.parse::<IpNet>() {
+    if s.contains('/')
+        && let Ok(net) = s.parse::<IpNet>() {
             let masked = net.trunc();
             return Some(Target {
                 kind: TARGET_CIDR.to_string(),
@@ -59,11 +57,10 @@ pub fn normalize_target(raw: &str) -> Option<Target> {
                 port: 0,
             });
         }
-    }
 
     // [IPv6] or [IPv6]:port
-    if s.starts_with('[') {
-        if let Some(close) = s.find(']') {
+    if s.starts_with('[')
+        && let Some(close) = s.find(']') {
             let inner = &s[1..close];
             let rest = &s[close + 1..];
             let port = if let Some(p_str) = rest.strip_prefix(':') {
@@ -80,7 +77,6 @@ pub fn normalize_target(raw: &str) -> Option<Target> {
                 port,
             });
         }
-    }
 
     // Check bare IP first (including IPv6)
     if let Ok(ip) = s.parse::<IpAddr>() {
@@ -96,8 +92,8 @@ pub fn normalize_target(raw: &str) -> Option<Target> {
         let host_part = &s[..colon];
         let port_part = &s[colon + 1..];
         if !host_part.contains(':') {
-            if let Ok(p) = port_part.parse::<u16>() {
-                if p > 0 {
+            if let Ok(p) = port_part.parse::<u16>()
+                && p > 0 {
                     let (kind, norm_host) = normalize_host(host_part, true)?;
                     return Some(Target {
                         kind,
@@ -105,7 +101,6 @@ pub fn normalize_target(raw: &str) -> Option<Target> {
                         port: p as i32,
                     });
                 }
-            }
             return None;
         }
     }
@@ -132,11 +127,10 @@ pub fn normalize_host(raw: &str, allow_ipv4_forms: bool) -> Option<(String, Stri
     if let Ok(ip) = h.parse::<IpAddr>() {
         return Some((TARGET_IP.to_string(), unmap_ip(ip).to_string()));
     }
-    if allow_ipv4_forms {
-        if let Some(ip4) = parse_inet_aton(h) {
+    if allow_ipv4_forms
+        && let Some(ip4) = parse_inet_aton(h) {
             return Some((TARGET_IP.to_string(), ip4.to_string()));
         }
-    }
     let clean = h.trim_end_matches('.');
     if clean.is_empty() || clean.contains('/') || clean.contains(':') || clean.contains(char::is_whitespace) {
         return None;

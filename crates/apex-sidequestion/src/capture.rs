@@ -1,7 +1,7 @@
 use apex_support::harness::QueryDeps;
 use apex_support::llm::{
-    messages_for_api, new_accumulator, CompletionRequest, Context, LlmError, Message, Provider,
-    StreamEventType, StreamResult, Usage,
+    CompletionRequest, Context, LlmError, Message, Provider, StreamEventType, StreamResult, Usage,
+    messages_for_api, new_accumulator,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};

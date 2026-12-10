@@ -195,7 +195,10 @@ pub struct ActivitySessionFilter {
 impl ActivitySessionFilter {
     fn cond(&self, arg_start: usize) -> (String, Vec<FilterArg>) {
         if let Some(nid) = self.node_id {
-            (format!(" AND node_id=${arg_start}"), vec![FilterArg::I64(nid)])
+            (
+                format!(" AND node_id=${arg_start}"),
+                vec![FilterArg::I64(nid)],
+            )
         } else if self.main {
             let seg = self.main_seg.unwrap_or(0);
             if seg == 0 {
@@ -320,7 +323,10 @@ impl DB {
     }
 
     pub fn exploration(&self, id: i64) -> ExplorationStore<'_> {
-        ExplorationStore { db: self, exp_id: id }
+        ExplorationStore {
+            db: self,
+            exp_id: id,
+        }
     }
 
     pub async fn exploration_diag(&self, exp_id: i64) -> Result<(bool, i64, i64)> {
@@ -511,10 +517,11 @@ impl<'a> ExplorationStore<'a> {
     }
 
     pub async fn root(&self) -> Result<(String, String)> {
-        let row = sqlx::query("SELECT COALESCE(description,''), goal FROM explorations WHERE id=$1")
-            .bind(self.exp_id)
-            .fetch_one(&self.db.pool)
-            .await?;
+        let row =
+            sqlx::query("SELECT COALESCE(description,''), goal FROM explorations WHERE id=$1")
+                .bind(self.exp_id)
+                .fetch_one(&self.db.pool)
+                .await?;
         Ok((row.try_get(0)?, row.try_get(1)?))
     }
 
@@ -640,7 +647,10 @@ impl<'a> ExplorationStore<'a> {
         let mut payload = serde_json::Map::new();
         payload.insert("text".to_string(), Value::String(text.to_string()));
         if !vulnclass.is_empty() {
-            payload.insert("vulnclass".to_string(), Value::String(vulnclass.to_string()));
+            payload.insert(
+                "vulnclass".to_string(),
+                Value::String(vulnclass.to_string()),
+            );
         }
         let res = sqlx::query(
             "UPDATE exploration_nodes SET payload=$1 WHERE id=$2 AND exploration_id=$3 AND kind='goal'",
@@ -812,12 +822,11 @@ impl<'a> ExplorationStore<'a> {
 
         let mut kind_map: HashMap<i64, String> = HashMap::new();
         let mut protected: HashSet<i64> = HashSet::new();
-        let nrows = sqlx::query(
-            "SELECT id, kind, state FROM exploration_nodes WHERE exploration_id=$1",
-        )
-        .bind(self.exp_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let nrows =
+            sqlx::query("SELECT id, kind, state FROM exploration_nodes WHERE exploration_id=$1")
+                .bind(self.exp_id)
+                .fetch_all(&mut *tx)
+                .await?;
         for r in nrows {
             let nid: i64 = r.try_get(0)?;
             let k: String = r.try_get(1)?;
@@ -941,13 +950,12 @@ impl<'a> ExplorationStore<'a> {
 
         let mut removed = 0usize;
         for nid in &ids {
-            let res = sqlx::query(
-                "DELETE FROM exploration_nodes WHERE id=$1 AND exploration_id=$2",
-            )
-            .bind(*nid)
-            .bind(self.exp_id)
-            .execute(&mut *tx)
-            .await?;
+            let res =
+                sqlx::query("DELETE FROM exploration_nodes WHERE id=$1 AND exploration_id=$2")
+                    .bind(*nid)
+                    .bind(self.exp_id)
+                    .execute(&mut *tx)
+                    .await?;
             removed += res.rows_affected() as usize;
         }
         if removed != ids.len() {
@@ -1104,9 +1112,8 @@ impl<'a> ExplorationStore<'a> {
     }
 
     pub async fn get_node(&self, id: i64) -> Result<Option<Node>> {
-        let sql = format!(
-            "SELECT {NODE_COLS} FROM exploration_nodes WHERE id=$1 AND exploration_id=$2"
-        );
+        let sql =
+            format!("SELECT {NODE_COLS} FROM exploration_nodes WHERE id=$1 AND exploration_id=$2");
         let row = sqlx::query(&sql)
             .bind(id)
             .bind(self.exp_id)
@@ -1209,7 +1216,11 @@ impl<'a> ExplorationStore<'a> {
                 FilterArg::Text(s) => data_q.bind(s.as_str()),
             };
         }
-        let rows = data_q.bind(size).bind(offset).fetch_all(&self.db.pool).await?;
+        let rows = data_q
+            .bind(size)
+            .bind(offset)
+            .fetch_all(&self.db.pool)
+            .await?;
         Ok((scan_nodes(&rows)?, total))
     }
 
@@ -2060,7 +2071,11 @@ impl<'a> ExplorationStore<'a> {
                 FilterArg::Text(s) => q.bind(s),
             };
         }
-        let rows = q.bind(before).bind(limit + 1).fetch_all(&self.db.pool).await?;
+        let rows = q
+            .bind(before)
+            .bind(limit + 1)
+            .fetch_all(&self.db.pool)
+            .await?;
         let has_more = rows.len() as i64 > limit;
         let take = if has_more { limit as usize } else { rows.len() };
         let mut out = Vec::with_capacity(take);
@@ -2178,13 +2193,12 @@ impl<'a> ExplorationStore<'a> {
     }
 
     pub async fn activity_detail(&self, id: i64) -> Result<String> {
-        let d: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT detail FROM activity WHERE id=$1 AND exploration_id=$2",
-        )
-        .bind(id)
-        .bind(self.exp_id)
-        .fetch_optional(&self.db.pool)
-        .await?;
+        let d: Option<Option<String>> =
+            sqlx::query_scalar("SELECT detail FROM activity WHERE id=$1 AND exploration_id=$2")
+                .bind(id)
+                .bind(self.exp_id)
+                .fetch_optional(&self.db.pool)
+                .await?;
         Ok(d.flatten().unwrap_or_default())
     }
 
@@ -2423,10 +2437,7 @@ impl<'a> ExplorationStore<'a> {
         Ok(out)
     }
 
-    pub async fn activity_by_ids_for_terminal_intents(
-        &self,
-        ids: &[i64],
-    ) -> Result<Vec<Activity>> {
+    pub async fn activity_by_ids_for_terminal_intents(&self, ids: &[i64]) -> Result<Vec<Activity>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -2500,13 +2511,18 @@ impl<'a> ExplorationStore<'a> {
 }
 
 async fn check_fact_anchor_assets(tx: &mut PgConnection, ids: &[i64]) -> Result<()> {
-    let found: Vec<i64> =
-        sqlx::query_scalar("SELECT id FROM assets WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE")
-            .bind(ids)
-            .fetch_all(tx)
-            .await?;
+    let found: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM assets WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE",
+    )
+    .bind(ids)
+    .fetch_all(tx)
+    .await?;
     let found_set: HashSet<i64> = found.into_iter().collect();
-    let missing: Vec<i64> = ids.iter().copied().filter(|id| !found_set.contains(id)).collect();
+    let missing: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| !found_set.contains(id))
+        .collect();
     if !missing.is_empty() {
         return Err(DbError::InvalidArgument(format!(
             "asset IDs do not exist: {missing:?}; use existing IDs or register the assets first"
@@ -2639,8 +2655,7 @@ fn scan_activity_list_row(r: &PgRow) -> Result<Activity> {
     })
 }
 
-const TRACE_COLS: &str =
-    "id, node_id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''), is_error, COALESCE(summary,'')";
+const TRACE_COLS: &str = "id, node_id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''), is_error, COALESCE(summary,'')";
 
 fn scan_trace(rows: &[PgRow]) -> Result<Vec<Activity>> {
     let mut out = Vec::with_capacity(rows.len());

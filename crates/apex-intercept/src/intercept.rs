@@ -585,11 +585,9 @@ impl Interceptor {
                 &audit,
             )
             .await
-        {
-            if let Some(binder) = &ctx.trace_binder {
+            && let Some(binder) = &ctx.trace_binder {
                 binder.bind_intercept_result(id, &audit);
             }
-        }
     }
 
     pub async fn handle_ask(
@@ -624,8 +622,8 @@ impl Interceptor {
         }
         let rx = self.pending.add(pending_id);
 
-        if let Ok(Some(saved)) = self.db.get_intercept_detail(pending_id).await {
-            if saved.row.status != "pending" {
+        if let Ok(Some(saved)) = self.db.get_intercept_detail(pending_id).await
+            && saved.row.status != "pending" {
                 self.pending.remove(pending_id);
                 return saved.row.status == "allowed"
                     || saved
@@ -633,7 +631,6 @@ impl Interceptor {
                         .as_ref()
                         .is_some_and(|a| a.effective_action == "allow");
             }
-        }
 
         let input_val: serde_json::Value =
             serde_json::from_slice(input).unwrap_or(serde_json::Value::Null);
@@ -1276,11 +1273,10 @@ fn rule_matches_state(r: &CompiledRule, ms: &mut MatchState<'_>) -> bool {
 fn text_rule_matches_fast(r: &CompiledRule, subject: &str, lower: Option<&str>) -> bool {
     if r.rule.match_type == "regex" {
         let Some(re) = &r.re else { return false };
-        if let Some(l) = lower {
-            if !r.re_needles.is_empty() && !needles_may_match(l, &r.re_needles) {
+        if let Some(l) = lower
+            && !r.re_needles.is_empty() && !needles_may_match(l, &r.re_needles) {
                 return false;
             }
-        }
         return re.is_match(subject);
     }
     subject.contains(&r.rule.pattern)

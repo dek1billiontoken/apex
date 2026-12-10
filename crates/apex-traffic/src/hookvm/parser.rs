@@ -589,7 +589,7 @@ impl Parser {
         if names.len() != vals.len() {
             return Err("const declarations must have explicit values".to_string());
         }
-        for (n, v) in names.into_iter().zip(vals.into_iter()) {
+        for (n, v) in names.into_iter().zip(vals) {
             consts.insert(n, v);
         }
         Ok(())

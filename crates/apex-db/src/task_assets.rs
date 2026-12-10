@@ -1,6 +1,6 @@
-use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, Row};
+use std::collections::HashSet;
 
 use crate::assets::{AssetStore, UpsertIPReq, UpsertRootDomainReq};
 use crate::companies::{validate_company_scope_input_bounds, validate_parsed_scope_bounds};
@@ -135,8 +135,15 @@ impl<'a> AssetStore<'a> {
         source_node_id: Option<i64>,
     ) -> Result<()> {
         let mut conn = self.db.pool.acquire().await?;
-        set_task_asset_source_conn(&mut conn, task_id, asset_id, source, summary, source_node_id)
-            .await
+        set_task_asset_source_conn(
+            &mut conn,
+            task_id,
+            asset_id,
+            source,
+            summary,
+            source_node_id,
+        )
+        .await
     }
 
     pub async fn register_task_asset_scopes(
@@ -203,7 +210,14 @@ impl<'a> AssetStore<'a> {
                         false
                     };
                     asset_id = self
-                        .upsert_root_domain_tx(&mut tx, UpsertRootDomainReq { domain: rule.domain.clone(), task_id, ..Default::default() })
+                        .upsert_root_domain_tx(
+                            &mut tx,
+                            UpsertRootDomainReq {
+                                domain: rule.domain.clone(),
+                                task_id,
+                                ..Default::default()
+                            },
+                        )
                         .await?;
                     if already_linked {
                         mutation.assets_existing += 1;
@@ -231,7 +245,14 @@ impl<'a> AssetStore<'a> {
                         false
                     };
                     asset_id = self
-                        .upsert_ip_tx(&mut tx, UpsertIPReq { ip: ip_value, task_id, ..Default::default() })
+                        .upsert_ip_tx(
+                            &mut tx,
+                            UpsertIPReq {
+                                ip: ip_value,
+                                task_id,
+                                ..Default::default()
+                            },
+                        )
                         .await?;
                     if already_linked {
                         mutation.assets_existing += 1;

@@ -469,11 +469,10 @@ fn canonical_intercept_domain_inner(s: &str) -> (String, bool) {
     if d.is_empty() {
         return (String::new(), false);
     }
-    if let Ok(ascii) = idna::domain_to_ascii(&d) {
-        if !ascii.is_empty() {
+    if let Ok(ascii) = idna::domain_to_ascii(&d)
+        && !ascii.is_empty() {
             return (ascii, true);
         }
-    }
     (d, false)
 }
 

@@ -111,18 +111,20 @@ fn seal_tamper_hook(h: &TrafficTamperHook) -> Result<(String, String)> {
 }
 
 fn seal_tamper_hook_version(h: &TrafficTamperHook) -> Result<(String, String)> {
-    let matchers = seal_secret(&COL_HOOK_VER_MATCHERS, &normalize_matchers_json(&h.matchers))?;
+    let matchers = seal_secret(
+        &COL_HOOK_VER_MATCHERS,
+        &normalize_matchers_json(&h.matchers),
+    )?;
     let source = seal_secret(&COL_HOOK_VER_SOURCE, &h.source)?;
     Ok((matchers, source))
 }
 
 async fn tamper_hook_enabled_room(conn: &mut PgConnection, id: i64) -> Result<()> {
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM traffic_tamper_hooks WHERE enabled AND id<>$1",
-    )
-    .bind(id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM traffic_tamper_hooks WHERE enabled AND id<>$1")
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
     if n >= MAX_ENABLED_TRAFFIC_TAMPER_HOOKS {
         return Err(DbError::Conflict(
             "the limit of 20 enabled tampering hooks is reached".to_string(),
@@ -167,9 +169,8 @@ async fn record_tamper_hook_version_tx(
 
 impl DB {
     pub async fn list_traffic_tamper_hooks(&self) -> Result<Vec<TrafficTamperHook>> {
-        let sql = format!(
-            "SELECT {TAMPER_HOOK_COLS} FROM traffic_tamper_hooks ORDER BY priority, id"
-        );
+        let sql =
+            format!("SELECT {TAMPER_HOOK_COLS} FROM traffic_tamper_hooks ORDER BY priority, id");
         let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
         rows.iter().map(scan_tamper_hook).collect()
     }
@@ -224,11 +225,7 @@ impl DB {
         Ok(out)
     }
 
-    pub async fn update_traffic_tamper_hook<F>(
-        &self,
-        id: i64,
-        edit: F,
-    ) -> Result<TrafficTamperHook>
+    pub async fn update_traffic_tamper_hook<F>(&self, id: i64, edit: F) -> Result<TrafficTamperHook>
     where
         F: FnOnce(TrafficTamperHook) -> Result<TrafficTamperHook>,
     {
@@ -332,7 +329,12 @@ impl DB {
             .await?;
 
         let get_sql = format!("SELECT {TAMPER_HOOK_COLS} FROM traffic_tamper_hooks WHERE id=$1");
-        let stored = scan_tamper_hook(&sqlx::query(&get_sql).bind(hook_id).fetch_one(&mut *tx).await?)?;
+        let stored = scan_tamper_hook(
+            &sqlx::query(&get_sql)
+                .bind(hook_id)
+                .fetch_one(&mut *tx)
+                .await?,
+        )?;
 
         let ver_sql = format!(
             "SELECT {TAMPER_HOOK_VER_COLS} FROM traffic_tamper_hook_versions WHERE hook_id=$1 AND version=$2"

@@ -105,6 +105,7 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 
+#[derive(Default)]
 pub struct Input {
     pub request: Request,
     pub response: Response,
@@ -112,16 +113,6 @@ pub struct Input {
     pub is_binary: Option<Box<dyn Fn(&str, &[u8]) -> bool + Send + Sync>>,
 }
 
-impl Default for Input {
-    fn default() -> Self {
-        Self {
-            request: Request::default(),
-            response: Response::default(),
-            stream: false,
-            is_binary: None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct Result {

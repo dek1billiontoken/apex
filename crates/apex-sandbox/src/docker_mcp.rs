@@ -28,6 +28,12 @@ pub struct MCPContainerState {
     pub fingerprint: String,
 }
 
+impl Default for MCPContainer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MCPContainer {
     pub fn new() -> Self {
         Self {

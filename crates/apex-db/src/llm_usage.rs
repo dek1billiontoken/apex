@@ -185,12 +185,13 @@ impl DB {
         let archived = self.archived_task_aggregates().await?;
         for aggregate in archived {
             for cold in aggregate.token_profiles {
-                let current = by_name
-                    .entry(cold.profile_name.clone())
-                    .or_insert_with(|| ProfileUsage {
-                        profile_name: cold.profile_name.clone(),
-                        ..Default::default()
-                    });
+                let current =
+                    by_name
+                        .entry(cold.profile_name.clone())
+                        .or_insert_with(|| ProfileUsage {
+                            profile_name: cold.profile_name.clone(),
+                            ..Default::default()
+                        });
                 current.calls += cold.calls;
                 current.tasks += cold.tasks;
                 current.input_tokens += cold.input_tokens;

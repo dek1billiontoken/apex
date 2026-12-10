@@ -1,7 +1,7 @@
 use crate::capture::{Model, Snapshot};
 use crate::context::ContextInfo;
 use apex_support::compaction;
-use apex_support::llm::{assistant_text, user_text, CompletionRequest, Message, Usage};
+use apex_support::llm::{CompletionRequest, Message, Usage, assistant_text, user_text};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -12,9 +12,13 @@ pub const MAX_RECENT_EXCHANGES: usize = 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SideQuestionError {
-    #[error("side question context still exceeds the model budget after compression; narrow the question scope or adjust the model context configuration")]
+    #[error(
+        "side question context still exceeds the model budget after compression; narrow the question scope or adjust the model context configuration"
+    )]
     ContextBudget,
-    #[error("side question context preparation has reached this request's processing limit; narrow the question scope and retry")]
+    #[error(
+        "side question context preparation has reached this request's processing limit; narrow the question scope and retry"
+    )]
     ProcessingLimit,
     #[error("invalid side question history cursor")]
     InvalidHistoryCursor,

@@ -3,7 +3,12 @@ use crate::error::{DbError, Result};
 
 impl DB {
     pub(crate) async fn seed_persistence_approval_rules(&self) -> Result<()> {
-        if self.get_setting("intercept_persistence_rules_v1").await?.as_deref() == Some("done") {
+        if self
+            .get_setting("intercept_persistence_rules_v1")
+            .await?
+            .as_deref()
+            == Some("done")
+        {
             return Ok(());
         }
         let rules = [
@@ -37,6 +42,7 @@ impl DB {
             .await
             .map_err(|e| DbError::Other(format!("rule {name:?}: {e}")))?;
         }
-        self.set_setting("intercept_persistence_rules_v1", "done").await
+        self.set_setting("intercept_persistence_rules_v1", "done")
+            .await
     }
 }

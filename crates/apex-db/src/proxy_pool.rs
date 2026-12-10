@@ -79,11 +79,17 @@ fn default_port_for_scheme(scheme: &str) -> Option<u16> {
 
 pub fn normalize_proxy_address(raw: &str) -> Result<String> {
     let raw = raw.trim();
-    let u = Url::parse(raw)
-        .map_err(|_| DbError::InvalidArgument("invalid proxy pool entry: the address does not parse as a URL".into()))?;
+    let u = Url::parse(raw).map_err(|_| {
+        DbError::InvalidArgument(
+            "invalid proxy pool entry: the address does not parse as a URL".into(),
+        )
+    })?;
     let scheme = u.scheme().to_ascii_lowercase();
-    let def_port = default_port_for_scheme(&scheme)
-        .ok_or_else(|| DbError::InvalidArgument("invalid proxy pool entry: use an http://, https:// or socks5:// address".into()))?;
+    let def_port = default_port_for_scheme(&scheme).ok_or_else(|| {
+        DbError::InvalidArgument(
+            "invalid proxy pool entry: use an http://, https:// or socks5:// address".into(),
+        )
+    })?;
     if u.cannot_be_a_base()
         || (!u.path().is_empty() && u.path() != "/")
         || u.query().is_some()
@@ -95,9 +101,15 @@ pub fn normalize_proxy_address(raw: &str) -> Result<String> {
     }
     let host = u
         .host_str()
-        .map(|h| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase())
+        .map(|h| {
+            h.trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_ascii_lowercase()
+        })
         .filter(|h| !h.is_empty())
-        .ok_or_else(|| DbError::InvalidArgument("invalid proxy pool entry: the address has no host".into()))?;
+        .ok_or_else(|| {
+            DbError::InvalidArgument("invalid proxy pool entry: the address has no host".into())
+        })?;
 
     let port = match u.port() {
         Some(p) => p,
@@ -148,7 +160,10 @@ fn normalize_proxy_pool_label(label: &str) -> Result<String> {
 }
 
 pub(crate) fn proxy_address_hash(box_inst: &SecretBox, normalized: &str) -> String {
-    hex::encode(hmac_sha256(&box_inst.proxy_pool_hash_key, normalized.as_bytes()))
+    hex::encode(hmac_sha256(
+        &box_inst.proxy_pool_hash_key,
+        normalized.as_bytes(),
+    ))
 }
 
 pub(crate) async fn rehash_proxy_pool(
@@ -305,9 +320,7 @@ impl DB {
             ));
         }
 
-        let moved = normalized
-            .as_deref()
-            .is_some_and(|n| n != stored.address);
+        let moved = normalized.as_deref().is_some_and(|n| n != stored.address);
         let (sealed, hash) = if let Some(ref n) = normalized.as_ref().filter(|_| moved) {
             let (s, h) = seal_proxy_address(n)?;
             (Some(s), Some(h))
@@ -336,7 +349,10 @@ impl DB {
             .await
             .map_err(map_proxy_pool_err)?;
         let out = scan_proxy_pool_entry(&row)?;
-        if moved && stored.active && let Some(ref n) = normalized {
+        if moved
+            && stored.active
+            && let Some(ref n) = normalized
+        {
             write_global_proxy(&mut tx, n).await?;
         }
         tx.commit().await.map_err(map_proxy_pool_err)?;
@@ -369,11 +385,7 @@ impl DB {
         Ok(())
     }
 
-    pub async fn activate_proxy_pool_entry<F>(
-        &self,
-        id: i64,
-        check: F,
-    ) -> Result<ProxyPoolEntry>
+    pub async fn activate_proxy_pool_entry<F>(&self, id: i64, check: F) -> Result<ProxyPoolEntry>
     where
         F: FnOnce(&str) -> Result<()>,
     {
@@ -396,9 +408,8 @@ impl DB {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let upd = format!(
-            "UPDATE proxy_pool SET active=true WHERE id=$1 RETURNING {PROXY_POOL_COLS}"
-        );
+        let upd =
+            format!("UPDATE proxy_pool SET active=true WHERE id=$1 RETURNING {PROXY_POOL_COLS}");
         let row = sqlx::query(&upd).bind(id).fetch_one(&mut *tx).await?;
         let out = scan_proxy_pool_entry(&row)?;
         write_global_proxy(&mut tx, &out.address).await?;

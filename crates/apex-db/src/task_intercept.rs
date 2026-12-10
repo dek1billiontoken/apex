@@ -37,11 +37,7 @@ fn scan_task_intercept_rule(row: &sqlx::postgres::PgRow) -> Result<AssetIntercep
 }
 
 pub fn normalize_rule_action(action: &str) -> &'static str {
-    if action == "allow" {
-        "allow"
-    } else {
-        "block"
-    }
+    if action == "allow" { "allow" } else { "block" }
 }
 
 impl<'a> AssetStore<'a> {
@@ -52,7 +48,10 @@ impl<'a> AssetStore<'a> {
         let q = format!(
             "SELECT {TASK_INTERCEPT_RULE_COLS} FROM task_intercept_rules WHERE task_id=$1 ORDER BY action, id"
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(&q)
+            .bind(task_id)
+            .fetch_all(&self.db.pool)
+            .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
             out.push(scan_task_intercept_rule(row)?);

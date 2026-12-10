@@ -26,7 +26,7 @@ use apex_sandbox::types::{
     ExecRequest, ExecResponse, MAX_ENV_VALUE_BYTES, SandboxError,
 };
 use apex_sandbox::validate::{
-    MAX_SCOPE_BYTES, MAX_SCOPE_ENTRIES, canon_scope_cidr, canon_scope_domain, filter_panel_env,
+    MAX_SCOPE_ENTRIES, canon_scope_cidr, canon_scope_domain, filter_panel_env,
     is_forbidden_env_name, is_reserved_env_name, is_valid_env_name, is_valid_task_id, validate_env,
     validate_exec_request, validate_task_id,
 };

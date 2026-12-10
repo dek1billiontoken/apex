@@ -7,8 +7,8 @@ use sqlx::{PgConnection, Row};
 use crate::constants::{KIND_FACT, KIND_FINDING, KIND_GOAL, REL_PROVES};
 use crate::db::DB;
 use crate::error::{DbError, Result};
-use crate::findings::{FINDING_DUPLICATE, FINDING_FALSE_POSITIVE, FINDING_IGNORED};
 use crate::finding_traffic::with_evidence_tx;
+use crate::findings::{FINDING_DUPLICATE, FINDING_FALSE_POSITIVE, FINDING_IGNORED};
 use crate::lessons::{sync_lessons_for_finding_tx, sync_lessons_for_findings_tx};
 use crate::notify_types::{EVENT_FINDING_STATUS_CHANGED, Snapshot, match_filter, parse_filter};
 use crate::secrets::{COL_NOTIF_CONFIG, open_secret, seal_secret};
@@ -115,17 +115,20 @@ pub async fn record_notification_event_tx(
     let Ok(val) = serde_json::to_value(snap) else {
         return false;
     };
-    if sqlx::query("SAVEPOINT notify_event").execute(&mut *tx).await.is_err() {
+    if sqlx::query("SAVEPOINT notify_event")
+        .execute(&mut *tx)
+        .await
+        .is_err()
+    {
         return false;
     }
-    let res = sqlx::query(
-        "INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3)",
-    )
-    .bind(kind)
-    .bind(finding_id)
-    .bind(val)
-    .execute(&mut *tx)
-    .await;
+    let res =
+        sqlx::query("INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3)")
+            .bind(kind)
+            .bind(finding_id)
+            .bind(val)
+            .execute(&mut *tx)
+            .await;
     if res.is_err() {
         let _ = sqlx::query("ROLLBACK TO SAVEPOINT notify_event")
             .execute(&mut *tx)
@@ -319,9 +322,8 @@ impl DB {
     }
 
     pub async fn notification_channel_by_id(&self, id: i64) -> Result<NotificationChannel> {
-        let sql = format!(
-            "SELECT {NOTIFICATION_CHANNEL_COLS} FROM notification_channels WHERE id=$1"
-        );
+        let sql =
+            format!("SELECT {NOTIFICATION_CHANNEL_COLS} FROM notification_channels WHERE id=$1");
         let row = sqlx::query(&sql)
             .bind(id)
             .fetch_optional(&self.pool)

@@ -138,13 +138,11 @@ impl<'a> ExplorationStore<'a> {
             .upsert_planning_progress(snapshot, "retrying", reason, None)
             .await?;
         if let Some(delay) = planning_retry_delay(failures) {
-            sqlx::query(
-                "UPDATE planner_progress SET next_check_at=$2 WHERE exploration_id=$1",
-            )
-            .bind(self.exp_id)
-            .bind(now + delay)
-            .execute(&self.db.pool)
-            .await?;
+            sqlx::query("UPDATE planner_progress SET next_check_at=$2 WHERE exploration_id=$1")
+                .bind(self.exp_id)
+                .bind(now + delay)
+                .execute(&self.db.pool)
+                .await?;
         } else {
             sqlx::query(
                 "UPDATE planner_progress SET state='needs_attention',next_check_at=NULL WHERE exploration_id=$1",
@@ -246,9 +244,7 @@ impl<'a> ExplorationStore<'a> {
                 let not_before_unix = payload.get("not_before_unix").and_then(|v| v.as_i64());
                 let due = DateTime::parse_from_rfc3339(not_before)
                     .map_err(|_| {
-                        DbError::InvalidArgument(format!(
-                            "intent {id} is not valid future work"
-                        ))
+                        DbError::InvalidArgument(format!("intent {id} is not valid future work"))
                     })?
                     .with_timezone(&Utc);
                 let mut expected = due.timestamp();
@@ -272,7 +268,10 @@ impl<'a> ExplorationStore<'a> {
                 continue;
             }
             if kind == KIND_FACT && state == "confirmed" {
-                let outcome = payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+                let outcome = payload
+                    .get("outcome")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let revisit = payload
                     .get("revisit_condition")
                     .and_then(|v| v.as_str())
@@ -281,9 +280,7 @@ impl<'a> ExplorationStore<'a> {
                     .get("evidence")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
-                if outcome == "blocked"
-                    && !revisit.trim().is_empty()
-                    && !evidence.trim().is_empty()
+                if outcome == "blocked" && !revisit.trim().is_empty() && !evidence.trim().is_empty()
                 {
                     continue;
                 }

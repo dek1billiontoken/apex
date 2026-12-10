@@ -80,7 +80,7 @@ impl EgressLogger {
             OpenOptions::new()
                 .create(true)
                 .append(true)
-                .write(true)
+                
                 .open(log_path)
                 .ok()
         } else {
@@ -153,17 +153,15 @@ pub struct EgressPolicy {
 pub fn is_never_allowed_ip(addr: IpAddr) -> bool {
     let addr = unmap_ip(addr);
     for prefix in NEVER_CIDRS {
-        if let Ok(net) = prefix.parse::<IpNet>() {
-            if net.contains(&addr) {
+        if let Ok(net) = prefix.parse::<IpNet>()
+            && net.contains(&addr) {
                 return true;
             }
-        }
     }
-    if let IpAddr::V6(v6) = addr {
-        if let Some(v4) = nat64_embedded_v4(v6) {
+    if let IpAddr::V6(v6) = addr
+        && let Some(v4) = nat64_embedded_v4(v6) {
             return is_default_denied_addr(IpAddr::V4(v4));
         }
-    }
     false
 }
 
@@ -334,14 +332,13 @@ impl EgressPolicy {
         if self.in_never(addr) {
             return false;
         }
-        if let IpAddr::V6(v6) = addr {
-            if let Some(v4) = nat64_embedded_v4(v6) {
+        if let IpAddr::V6(v6) = addr
+            && let Some(v4) = nat64_embedded_v4(v6) {
                 let v4_ip = IpAddr::V4(v4);
                 if self.in_never(v4_ip) || is_default_denied_addr(v4_ip) {
                     return false;
                 }
             }
-        }
         self.cidrs.iter().any(|pfx| pfx.contains(&addr))
     }
 

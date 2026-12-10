@@ -48,15 +48,15 @@ impl DB {
         Self::open_with_migrations(dsn, EMBEDDED_MIGRATIONS).await
     }
 
-    pub async fn open_with_migrations(
-        dsn: &str,
-        migrations: &[(&str, &str)],
-    ) -> Result<Self> {
+    pub async fn open_with_migrations(dsn: &str, migrations: &[(&str, &str)]) -> Result<Self> {
         ensure_database(dsn).await?;
 
-        let opts: PgConnectOptions = dsn
-            .parse()
-            .map_err(|e| DbError::InvalidArgument(format!("invalid postgres DSN ({}): {e}", apex_config::redact(dsn))))?;
+        let opts: PgConnectOptions = dsn.parse().map_err(|e| {
+            DbError::InvalidArgument(format!(
+                "invalid postgres DSN ({}): {e}",
+                apex_config::redact(dsn)
+            ))
+        })?;
 
         let pool = PgPoolOptions::new()
             .max_connections(MAX_OPEN_CONNS)
@@ -78,9 +78,9 @@ impl DB {
             .map_err(|e| DbError::Other(format!("advisory lock: {e}")))?;
 
         let init_res: Result<()> = async {
-            apply_schema_with_retry(&mut conn).await.map_err(|e| {
-                DbError::Other(format!("apply schema: {e}"))
-            })?;
+            apply_schema_with_retry(&mut conn)
+                .await
+                .map_err(|e| DbError::Other(format!("apply schema: {e}")))?;
             apply_migrations(&mut conn, migrations)
                 .await
                 .map_err(|e| DbError::Other(format!("apply migrations: {e}")))?;
@@ -154,7 +154,11 @@ async fn ensure_database(dsn: &str) -> Result<()> {
     let Ok(opts) = u.as_str().parse::<PgConnectOptions>() else {
         return Ok(());
     };
-    let Ok(admin) = PgPoolOptions::new().max_connections(1).connect_with(opts).await else {
+    let Ok(admin) = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts)
+        .await
+    else {
         return Ok(());
     };
     let exists: bool = sqlx::query_scalar("SELECT true FROM pg_database WHERE datname=$1")
@@ -308,7 +312,8 @@ pub const KILL_ALL_PROCESSES_PATTERN: &str = r"\bkill\s+(?i:-(?:9|KILL|SIGKILL)|
 pub const OLD_KILL_ALL_PROCESSES_PATTERN: &str = r"\bkill\s+-9\s+-1\b|\bkillall\s+-9\b";
 
 pub const FLUSH_FIREWALL_PATTERN: &str = r#"\biptables(?:\s+-[^\s|&;"\\]*(?:\s+[^-\s|&;"\\][^\s|&;"\\]*)?){0,8}?\s+(?:-F|--flush)\b|\bnft\s+flush\s+ruleset\b"#;
-pub const OLD_FLUSH_FIREWALL_PATTERN: &str = r"\biptables\s+(?:-F|--flush)\b|\bnft\s+flush\s+ruleset\b";
+pub const OLD_FLUSH_FIREWALL_PATTERN: &str =
+    r"\biptables\s+(?:-F|--flush)\b|\bnft\s+flush\s+ruleset\b";
 
 pub const CURL_DELETE_PATTERN: &str = r#"(?i)\bcurl\b[^|\n&;"]{0,300}(?:(?-i:-[0-46BGIJLMNORSVZafgijklnpqsv#]*X)\s*DELETE\b|--request[=\s]+DELETE)|\bwget\b[^|\n&;"]{0,300}--method[=\s]+DELETE"#;
 pub const OLD_CURL_DELETE_PATTERN: &str = r#"(?i)\bcurl\b[^|\n&;"]{0,300}(?:-X\s*DELETE|--request\s+DELETE|-XDELETE)|\bwget\b[^|\n&;"]{0,300}--method[=\s]+DELETE"#;
@@ -316,14 +321,18 @@ pub const OLD_CURL_DELETE_PATTERN: &str = r#"(?i)\bcurl\b[^|\n&;"]{0,300}(?:-X\s
 pub const PYTHON_HTTP_DELETE_PATTERN: &str = r#"(?i)\b(?:requests|httpx|aiohttp|urllib\.request)\.delete\s*\(|session\.delete\s*\(|client\.delete\s*\(|\brequest\s*\((?:\s|\\[nrt])*\\?['"]DELETE\\?['"]"#;
 pub const OLD_PYTHON_HTTP_DELETE_PATTERN: &str = r"(?i)\b(?:requests|httpx|aiohttp|urllib\.request)\.delete\s*\(|session\.delete\s*\(|client\.delete\s*\(";
 
-pub const JS_DELETE_METHOD_PATTERN: &str = r#"(?i)axios\.delete\s*\(|method\\?['"]?\s*[:=]\s*\\?['"]DELETE\\?['"]"#;
-pub const OLD_JS_DELETE_METHOD_PATTERN: &str = r#"(?i)axios\.delete\s*\(|method\s*[:=]\s*['"]DELETE['"]"#;
+pub const JS_DELETE_METHOD_PATTERN: &str =
+    r#"(?i)axios\.delete\s*\(|method\\?['"]?\s*[:=]\s*\\?['"]DELETE\\?['"]"#;
+pub const OLD_JS_DELETE_METHOD_PATTERN: &str =
+    r#"(?i)axios\.delete\s*\(|method\s*[:=]\s*['"]DELETE['"]"#;
 
 pub const DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN: &str = r#"(?i)\b(?:rm\s+(?:-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*|-[a-z]*r[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*f[a-z]*|-[a-z]*f[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*r[a-z]*)\s+/|mkfs|dd\s+if=|shutdown|reboot)|:\(\)\s*\{|>[|&]?\s*(?:\\?"|')?/dev/(?:(?:sd[a-z]{1,3}|x?vd[a-z]{1,2}|hd[a-z])\d*\b|nvme\d|mmcblk\d)"#;
 pub const V4_DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN: &str = r"(?i)\b(?:rm\s+(?:-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*|-[a-z]*r[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*f[a-z]*|-[a-z]*f[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*r[a-z]*)\s+/|mkfs|dd\s+if=|:\(\)\s*\{|shutdown|reboot|>\s*/dev/sd)";
-pub const OLD_DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN: &str = r"(?i)\b(rm\s+-rf\s+/|mkfs|dd\s+if=|:\(\)\s*\{|shutdown|reboot|>\s*/dev/sd)";
+pub const OLD_DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN: &str =
+    r"(?i)\b(rm\s+-rf\s+/|mkfs|dd\s+if=|:\(\)\s*\{|shutdown|reboot|>\s*/dev/sd)";
 
-pub const DELETE_ENDPOINT_PATH_PATTERN: &str = r#"(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)"#;
+pub const DELETE_ENDPOINT_PATH_PATTERN: &str =
+    r#"(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)"#;
 
 pub static PIPE_INTO_SHELL_PATTERN: LazyLock<String> = LazyLock::new(pipe_into_shell_regex);
 
@@ -336,9 +345,7 @@ pub fn pipe_into_shell_regex() -> String {
     let dir = r#"(?:[^\s"\\;|&()<>]*/)?"#;
     let dash = format!("-{word}");
     let assign = format!(r"[a-z_]\w*={word}?");
-    let opts = |alts: &[&str]| -> String {
-        format!("(?:{sp}(?:{}))*", alts.join("|"))
-    };
+    let opts = |alts: &[&str]| -> String { format!("(?:{sp}(?:{}))*", alts.join("|")) };
     let valued = |flags: &str| -> String { format!("{flags}{sp}{word}") };
 
     let w_sudo = format!(
@@ -493,10 +500,26 @@ impl DB {
             return Ok(());
         }
         let rules = [
-            ("fuzzy_domain", ".gov", "[built-in] Government websites (.gov)"),
-            ("fuzzy_domain", ".gov.cn", "[built-in] Government websites (.gov.cn)"),
-            ("fuzzy_domain", ".edu", "[built-in] Education websites (.edu)"),
-            ("fuzzy_domain", ".edu.cn", "[built-in] Education websites (.edu.cn)"),
+            (
+                "fuzzy_domain",
+                ".gov",
+                "[built-in] Government websites (.gov)",
+            ),
+            (
+                "fuzzy_domain",
+                ".gov.cn",
+                "[built-in] Government websites (.gov.cn)",
+            ),
+            (
+                "fuzzy_domain",
+                ".edu",
+                "[built-in] Education websites (.edu)",
+            ),
+            (
+                "fuzzy_domain",
+                ".edu.cn",
+                "[built-in] Education websites (.edu.cn)",
+            ),
         ];
         for (kind, pattern, note) in rules {
             sqlx::query(
@@ -511,7 +534,8 @@ impl DB {
             .await
             .map_err(|e| DbError::Other(format!("asset rule {pattern:?}: {e}")))?;
         }
-        self.set_setting("asset_intercept_default_rules_v1", "done").await
+        self.set_setting("asset_intercept_default_rules_v1", "done")
+            .await
     }
 
     async fn seed_builtin_skill_visibility(&self) -> Result<()> {
@@ -545,23 +569,159 @@ impl DB {
             return Ok(());
         }
         let rules = [
-            ("[built-in] Recursive force delete rm -rf", "tool_input", "regex", RECURSIVE_FORCE_DELETE_PATTERN, "deny", "Recursive force delete is forbidden (rm -rf / rm --recursive); it can permanently damage the system or the target machine environment", 100),
-            ("[built-in] Delete critical system directories", "tool_input", "regex", r#"\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)"#, "deny", "Deleting critical system paths is forbidden", 100),
-            ("[built-in] Disk formatting mkfs", "tool_input", "regex", r"\bmkfs\b", "deny", "Formatting disks is forbidden (mkfs)", 100),
-            ("[built-in] Overwrite disk device dd", "tool_input", "regex", r"\bdd\b[^|\n]{0,100}\bof=\s*/dev/[a-zA-Z]", "deny", "Using dd to overwrite disk devices is forbidden", 100),
-            ("[built-in] Fork bomb", "tool_input", "regex", r":\(\)\s*\{[^}]*:\|:", "deny", "Executing a fork bomb is forbidden", 100),
-            ("[built-in] Shutdown / reboot", "tool_input", "regex", r"\b(?:shutdown|reboot|halt|poweroff|init\s+[06])\b", "deny", "Executing shutdown or reboot commands is forbidden", 100),
-            ("[built-in] Kill all processes", "tool_input", "regex", KILL_ALL_PROCESSES_PATTERN, "deny", "kill -9 -1 or killall -9 is forbidden (kills all processes)", 100),
-            ("[built-in] Disk wipe shred / wipe", "tool_input", "regex", r"\b(?:shred|wipe)\b[^|\n]{0,80}/dev/[a-zA-Z]", "deny", "Running shred/wipe erasure against disk devices is forbidden", 100),
-            ("[built-in] Flush firewall rules", "tool_input", "regex", FLUSH_FIREWALL_PATTERN, "deny", "Flushing firewall rules is forbidden (iptables -F / nft flush)", 100),
-            ("[built-in] SQL DROP DATABASE / TABLE / SCHEMA", "tool_input", "regex", r"(?i)\bDROP\s+(?:DATABASE|TABLE|SCHEMA|INDEX|VIEW|TABLESPACE|USER|ROLE)\b", "deny", "DROP operations are forbidden; they can irreversibly destroy database objects", 90),
-            ("[built-in] SQL TRUNCATE", "tool_input", "regex", r"(?i)\bTRUNCATE\s+(?:TABLE\s+)?\w", "deny", "TRUNCATE is forbidden; it can wipe all data in a table", 90),
-            ("[built-in] MongoDB drop / dropDatabase", "tool_input", "regex", r"(?i)\.(?:dropDatabase|dropCollection|drop)\s*\(", "deny", "MongoDB drop operations are forbidden", 90),
-            ("[built-in] Redis FLUSHALL / FLUSHDB", "tool_input", "regex", r"(?i)\b(?:FLUSHALL|FLUSHDB)\b", "deny", "Redis FLUSHALL / FLUSHDB is forbidden; it can wipe all cached data", 90),
-            ("[built-in] curl / wget sending DELETE requests", "tool_input", "regex", CURL_DELETE_PATTERN, "deny", "Sending HTTP DELETE requests via curl/wget is forbidden; it may delete data on the target system", 80),
-            ("[built-in] Python HTTP client DELETE (requests/httpx/aiohttp)", "tool_input", "regex", PYTHON_HTTP_DELETE_PATTERN, "deny", "Sending DELETE requests with Python HTTP clients is forbidden", 80),
-            ("[built-in] Declaring the HTTP DELETE method in scripts (JS/generic)", "tool_input", "regex", JS_DELETE_METHOD_PATTERN, "deny", "Declaring and sending HTTP DELETE requests in scripts is forbidden", 80),
-            ("[built-in] Bulk clear / wipe endpoint paths", "tool_input", "regex", r#"(?i)/(?:clear|wipe|flush|purge|truncate|drop|destroy|factory[-_]reset|reset[-_]all)(?:[/?#"'\s]|$)"#, "deny", "Calling bulk-clear or destroy-style endpoints is forbidden (/clear /wipe /flush /purge etc.)", 80),
+            (
+                "[built-in] Recursive force delete rm -rf",
+                "tool_input",
+                "regex",
+                RECURSIVE_FORCE_DELETE_PATTERN,
+                "deny",
+                "Recursive force delete is forbidden (rm -rf / rm --recursive); it can permanently damage the system or the target machine environment",
+                100,
+            ),
+            (
+                "[built-in] Delete critical system directories",
+                "tool_input",
+                "regex",
+                r#"\brm\b[^"'\n]{0,60}["'\s](/|/etc|/bin|/usr|/boot|/var|/lib|/sys|/proc|/dev|/sbin|/root)"#,
+                "deny",
+                "Deleting critical system paths is forbidden",
+                100,
+            ),
+            (
+                "[built-in] Disk formatting mkfs",
+                "tool_input",
+                "regex",
+                r"\bmkfs\b",
+                "deny",
+                "Formatting disks is forbidden (mkfs)",
+                100,
+            ),
+            (
+                "[built-in] Overwrite disk device dd",
+                "tool_input",
+                "regex",
+                r"\bdd\b[^|\n]{0,100}\bof=\s*/dev/[a-zA-Z]",
+                "deny",
+                "Using dd to overwrite disk devices is forbidden",
+                100,
+            ),
+            (
+                "[built-in] Fork bomb",
+                "tool_input",
+                "regex",
+                r":\(\)\s*\{[^}]*:\|:",
+                "deny",
+                "Executing a fork bomb is forbidden",
+                100,
+            ),
+            (
+                "[built-in] Shutdown / reboot",
+                "tool_input",
+                "regex",
+                r"\b(?:shutdown|reboot|halt|poweroff|init\s+[06])\b",
+                "deny",
+                "Executing shutdown or reboot commands is forbidden",
+                100,
+            ),
+            (
+                "[built-in] Kill all processes",
+                "tool_input",
+                "regex",
+                KILL_ALL_PROCESSES_PATTERN,
+                "deny",
+                "kill -9 -1 or killall -9 is forbidden (kills all processes)",
+                100,
+            ),
+            (
+                "[built-in] Disk wipe shred / wipe",
+                "tool_input",
+                "regex",
+                r"\b(?:shred|wipe)\b[^|\n]{0,80}/dev/[a-zA-Z]",
+                "deny",
+                "Running shred/wipe erasure against disk devices is forbidden",
+                100,
+            ),
+            (
+                "[built-in] Flush firewall rules",
+                "tool_input",
+                "regex",
+                FLUSH_FIREWALL_PATTERN,
+                "deny",
+                "Flushing firewall rules is forbidden (iptables -F / nft flush)",
+                100,
+            ),
+            (
+                "[built-in] SQL DROP DATABASE / TABLE / SCHEMA",
+                "tool_input",
+                "regex",
+                r"(?i)\bDROP\s+(?:DATABASE|TABLE|SCHEMA|INDEX|VIEW|TABLESPACE|USER|ROLE)\b",
+                "deny",
+                "DROP operations are forbidden; they can irreversibly destroy database objects",
+                90,
+            ),
+            (
+                "[built-in] SQL TRUNCATE",
+                "tool_input",
+                "regex",
+                r"(?i)\bTRUNCATE\s+(?:TABLE\s+)?\w",
+                "deny",
+                "TRUNCATE is forbidden; it can wipe all data in a table",
+                90,
+            ),
+            (
+                "[built-in] MongoDB drop / dropDatabase",
+                "tool_input",
+                "regex",
+                r"(?i)\.(?:dropDatabase|dropCollection|drop)\s*\(",
+                "deny",
+                "MongoDB drop operations are forbidden",
+                90,
+            ),
+            (
+                "[built-in] Redis FLUSHALL / FLUSHDB",
+                "tool_input",
+                "regex",
+                r"(?i)\b(?:FLUSHALL|FLUSHDB)\b",
+                "deny",
+                "Redis FLUSHALL / FLUSHDB is forbidden; it can wipe all cached data",
+                90,
+            ),
+            (
+                "[built-in] curl / wget sending DELETE requests",
+                "tool_input",
+                "regex",
+                CURL_DELETE_PATTERN,
+                "deny",
+                "Sending HTTP DELETE requests via curl/wget is forbidden; it may delete data on the target system",
+                80,
+            ),
+            (
+                "[built-in] Python HTTP client DELETE (requests/httpx/aiohttp)",
+                "tool_input",
+                "regex",
+                PYTHON_HTTP_DELETE_PATTERN,
+                "deny",
+                "Sending DELETE requests with Python HTTP clients is forbidden",
+                80,
+            ),
+            (
+                "[built-in] Declaring the HTTP DELETE method in scripts (JS/generic)",
+                "tool_input",
+                "regex",
+                JS_DELETE_METHOD_PATTERN,
+                "deny",
+                "Declaring and sending HTTP DELETE requests in scripts is forbidden",
+                80,
+            ),
+            (
+                "[built-in] Bulk clear / wipe endpoint paths",
+                "tool_input",
+                "regex",
+                r#"(?i)/(?:clear|wipe|flush|purge|truncate|drop|destroy|factory[-_]reset|reset[-_]all)(?:[/?#"'\s]|$)"#,
+                "deny",
+                "Calling bulk-clear or destroy-style endpoints is forbidden (/clear /wipe /flush /purge etc.)",
+                80,
+            ),
         ];
         for (name, target, typ, pattern, action, message, priority) in rules {
             sqlx::query(
@@ -595,8 +755,22 @@ impl DB {
             return Ok(());
         }
         let rules = [
-            ("[built-in] Destructive system commands", DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN, "deny", "Destructive command rejected (rm -rf / / mkfs / dd / fork bomb / shutdown-reboot / overwriting disk devices)", true, 100),
-            ("[built-in] Data exfiltration pipe", r"(?i)(curl|wget|nc|ncat)\b[^|]*\b(\|\s*(curl|wget|nc))", "deny", "Suspected data exfiltration pipe rejected (command output piped out via curl/wget/nc)", false, 80),
+            (
+                "[built-in] Destructive system commands",
+                DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN,
+                "deny",
+                "Destructive command rejected (rm -rf / / mkfs / dd / fork bomb / shutdown-reboot / overwriting disk devices)",
+                true,
+                100,
+            ),
+            (
+                "[built-in] Data exfiltration pipe",
+                r"(?i)(curl|wget|nc|ncat)\b[^|]*\b(\|\s*(curl|wget|nc))",
+                "deny",
+                "Suspected data exfiltration pipe rejected (command output piped out via curl/wget/nc)",
+                false,
+                80,
+            ),
         ];
         for (name, pattern, action, message, enabled, priority) in rules {
             sqlx::query(
@@ -655,8 +829,16 @@ impl DB {
             return Ok(());
         }
         let updates = [
-            ("[built-in] Recursive force delete rm -rf", OLD_RECURSIVE_FORCE_DELETE_PATTERN, RECURSIVE_FORCE_DELETE_PATTERN),
-            ("[built-in] Destructive system commands", OLD_DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN, DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN),
+            (
+                "[built-in] Recursive force delete rm -rf",
+                OLD_RECURSIVE_FORCE_DELETE_PATTERN,
+                RECURSIVE_FORCE_DELETE_PATTERN,
+            ),
+            (
+                "[built-in] Destructive system commands",
+                OLD_DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN,
+                DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN,
+            ),
         ];
         for (name, old_pat, new_pat) in updates {
             sqlx::query("UPDATE intercept_rules SET pattern=$1 WHERE name=$2 AND pattern=$3")
@@ -708,12 +890,36 @@ impl DB {
             return Ok(());
         }
         let updates = [
-            ("[built-in] curl / wget sending DELETE requests", OLD_CURL_DELETE_PATTERN, CURL_DELETE_PATTERN),
-            ("[built-in] Kill all processes", OLD_KILL_ALL_PROCESSES_PATTERN, KILL_ALL_PROCESSES_PATTERN),
-            ("[built-in] Flush firewall rules", OLD_FLUSH_FIREWALL_PATTERN, FLUSH_FIREWALL_PATTERN),
-            ("[built-in] Destructive system commands", V4_DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN, DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN),
-            ("[built-in] Python HTTP client DELETE (requests/httpx/aiohttp)", OLD_PYTHON_HTTP_DELETE_PATTERN, PYTHON_HTTP_DELETE_PATTERN),
-            ("[built-in] Declaring the HTTP DELETE method in scripts (JS/generic)", OLD_JS_DELETE_METHOD_PATTERN, JS_DELETE_METHOD_PATTERN),
+            (
+                "[built-in] curl / wget sending DELETE requests",
+                OLD_CURL_DELETE_PATTERN,
+                CURL_DELETE_PATTERN,
+            ),
+            (
+                "[built-in] Kill all processes",
+                OLD_KILL_ALL_PROCESSES_PATTERN,
+                KILL_ALL_PROCESSES_PATTERN,
+            ),
+            (
+                "[built-in] Flush firewall rules",
+                OLD_FLUSH_FIREWALL_PATTERN,
+                FLUSH_FIREWALL_PATTERN,
+            ),
+            (
+                "[built-in] Destructive system commands",
+                V4_DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN,
+                DESTRUCTIVE_SYSTEM_COMMANDS_PATTERN,
+            ),
+            (
+                "[built-in] Python HTTP client DELETE (requests/httpx/aiohttp)",
+                OLD_PYTHON_HTTP_DELETE_PATTERN,
+                PYTHON_HTTP_DELETE_PATTERN,
+            ),
+            (
+                "[built-in] Declaring the HTTP DELETE method in scripts (JS/generic)",
+                OLD_JS_DELETE_METHOD_PATTERN,
+                JS_DELETE_METHOD_PATTERN,
+            ),
         ];
         for (name, old_pat, new_pat) in updates {
             sqlx::query("UPDATE intercept_rules SET pattern=$1 WHERE name=$2 AND pattern=$3")

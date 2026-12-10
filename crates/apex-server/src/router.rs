@@ -121,7 +121,7 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     // LLM Config, Profiles, Pool, Records
     api = reg!(api, "/api/llm", get(llm::get_llm).post(llm::set_llm), Perm::Authenticated, "ANY /api/llm");
     api = reg!(api, "/api/llm/test", post(llm::test_llm), Perm::Authenticated, "POST /api/llm/test");
-    api = reg!(api, "/api/llm/policy", post(llm::preview_llm_policy), Perm::Authenticated, "POST /api/llm/policy");
+    api = reg!(api, "/api/llm/policy", post(crate::llm_policy_preview::preview_llm_policy), Perm::Authenticated, "POST /api/llm/policy");
     api = reg!(api, "/api/llm/profiles", get(llm::list_profiles).post(llm::save_profile), Perm::Authenticated, "ANY /api/llm/profiles");
     api = reg!(api, "/api/llm/profiles/{id}", delete(llm::delete_profile), Perm::Authenticated, "DELETE /api/llm/profiles/{id}");
     api = reg!(api, "/api/llm/profiles/active", post(llm::activate_profile), Perm::Authenticated, "POST /api/llm/profiles/active");
@@ -130,7 +130,7 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     api = reg!(api, "/api/llm/pool/reset", post(llm::llm_pool_reset), Perm::Authenticated, "POST /api/llm/pool/reset");
     api = reg!(api, "/api/llm/models", post(llm::list_models), Perm::Authenticated, "POST /api/llm/models");
     api = reg!(api, "/api/llm/records", get(llm::list_llm_records).delete(llm::delete_llm_records), Perm::Authenticated, "ANY /api/llm/records");
-    api = reg!(api, "/api/llm/context/summary", get(llm::llm_context_summary), Perm::Authenticated, "GET /api/llm/context/summary");
+    api = reg!(api, "/api/llm/context/summary", get(crate::llm_context::llm_context_summary), Perm::Authenticated, "GET /api/llm/context/summary");
     api = reg!(api, "/api/llm/records/tasks", get(llm::llm_tasks), Perm::Authenticated, "GET /api/llm/records/tasks");
     api = reg!(api, "/api/llm/records/by-model", get(llm::token_by_model), Perm::Authenticated, "GET /api/llm/records/by-model");
     api = reg!(api, "/api/llm/records/{id}", get(llm::get_llm_record), Perm::Authenticated, "GET /api/llm/records/{id}");

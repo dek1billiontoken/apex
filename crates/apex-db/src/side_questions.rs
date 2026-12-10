@@ -107,14 +107,12 @@ impl DB {
                 .bind(key)
                 .fetch_optional(&self.pool)
                 .await?;
-        val.map(serde_json::from_value).transpose().map_err(Into::into)
+        val.map(serde_json::from_value)
+            .transpose()
+            .map_err(Into::into)
     }
 
-    pub async fn existing_side_request(
-        &self,
-        key: &str,
-        client: &str,
-    ) -> Result<Option<Exchange>> {
+    pub async fn existing_side_request(&self, key: &str, client: &str) -> Result<Option<Exchange>> {
         let sql = format!(
             "SELECT {SIDE_COLS} FROM side_question_requests
              WHERE session_key=$1 AND client_id=$2
@@ -148,12 +146,7 @@ impl DB {
         row.as_ref().map(scan_side).transpose()
     }
 
-    pub async fn side_history(
-        &self,
-        key: &str,
-        before: i64,
-        limit: i64,
-    ) -> Result<Vec<Exchange>> {
+    pub async fn side_history(&self, key: &str, before: i64, limit: i64) -> Result<Vec<Exchange>> {
         let sql = format!(
             "SELECT {SIDE_COLS} FROM side_question_requests
              WHERE session_key=$1 AND ($2::bigint=0 OR ordinal<$2)

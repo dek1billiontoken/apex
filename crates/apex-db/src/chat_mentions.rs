@@ -46,11 +46,7 @@ pub fn valid_chat_mention_kind(kind: &str) -> bool {
 }
 
 impl DB {
-    pub async fn search_chat_mentions(
-        &self,
-        kind: &str,
-        query: &str,
-    ) -> Result<Vec<ChatMention>> {
+    pub async fn search_chat_mentions(&self, kind: &str, query: &str) -> Result<Vec<ChatMention>> {
         let page = self.search_chat_mentions_page(kind, query, "").await?;
         Ok(page.items)
     }

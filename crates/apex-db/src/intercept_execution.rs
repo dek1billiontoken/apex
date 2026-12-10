@@ -98,7 +98,8 @@ impl DB {
 
         if items.is_empty() {
             return Err(DbError::NotFound(
-                "the corresponding session or execution record has been deleted or does not exist".to_string(),
+                "the corresponding session or execution record has been deleted or does not exist"
+                    .to_string(),
             ));
         }
         if items.len() > 2 {

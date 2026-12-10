@@ -22,7 +22,8 @@ pub struct Tool {
     pub calls: i64,
 }
 
-const TOOL_COLS: &str = "key, system, description, schema, agents, enabled, kind, exec::text, deferred";
+const TOOL_COLS: &str =
+    "key, system, description, schema, agents, enabled, kind, exec::text, deferred";
 
 fn scan_tool(row: &sqlx::postgres::PgRow) -> Result<Tool> {
     let key: String = row.try_get(0)?;
@@ -74,8 +75,16 @@ impl DB {
         schema: &Value,
         agents: &Value,
     ) -> Result<()> {
-        let s = if schema.is_null() { serde_json::json!({}) } else { schema.clone() };
-        let a = if agents.is_null() { serde_json::json!([]) } else { agents.clone() };
+        let s = if schema.is_null() {
+            serde_json::json!({})
+        } else {
+            schema.clone()
+        };
+        let a = if agents.is_null() {
+            serde_json::json!([])
+        } else {
+            agents.clone()
+        };
         sqlx::query(
             "INSERT INTO tools(key, system, description, schema, agents, enabled)
              VALUES ($1, true, $2, $3, $4, true)
@@ -127,8 +136,16 @@ impl DB {
         schema: &Value,
         agents: &Value,
     ) -> Result<()> {
-        let s = if schema.is_null() { serde_json::json!({}) } else { schema.clone() };
-        let a = if agents.is_null() { serde_json::json!([]) } else { agents.clone() };
+        let s = if schema.is_null() {
+            serde_json::json!({})
+        } else {
+            schema.clone()
+        };
+        let a = if agents.is_null() {
+            serde_json::json!([])
+        } else {
+            agents.clone()
+        };
         sqlx::query(
             "INSERT INTO tools(key, system, description, schema, agents, enabled)
              VALUES ($1, true, $2, $3, $4, true)
@@ -148,13 +165,19 @@ impl DB {
     }
 
     pub async fn refresh_tool_defaults(&self, key: &str, desc: &str, schema: &Value) -> Result<()> {
-        let s = if schema.is_null() { serde_json::json!({}) } else { schema.clone() };
-        sqlx::query("UPDATE tools SET description=$2, schema=$3, updated_at=now() WHERE key=$1 AND system")
-            .bind(key)
-            .bind(desc)
-            .bind(s)
-            .execute(&self.pool)
-            .await?;
+        let s = if schema.is_null() {
+            serde_json::json!({})
+        } else {
+            schema.clone()
+        };
+        sqlx::query(
+            "UPDATE tools SET description=$2, schema=$3, updated_at=now() WHERE key=$1 AND system",
+        )
+        .bind(key)
+        .bind(desc)
+        .bind(s)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -166,12 +189,19 @@ impl DB {
 
     pub async fn get_tool(&self, key: &str) -> Result<Option<Tool>> {
         let sql = format!("SELECT {TOOL_COLS} FROM tools WHERE key=$1");
-        let row = sqlx::query(&sql).bind(key).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(&sql)
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
         row.as_ref().map(scan_tool).transpose()
     }
 
     pub async fn create_custom_tool(&self, t: &Tool) -> Result<()> {
-        let s = if t.schema.is_null() { serde_json::json!({}) } else { t.schema.clone() };
+        let s = if t.schema.is_null() {
+            serde_json::json!({})
+        } else {
+            t.schema.clone()
+        };
         let exec = seal_tool_exec(&t.exec)?;
         let agents = serde_json::to_value(&t.agents)?;
         sqlx::query(
@@ -192,7 +222,11 @@ impl DB {
     }
 
     pub async fn update_custom_tool(&self, t: &Tool) -> Result<()> {
-        let s = if t.schema.is_null() { serde_json::json!({}) } else { t.schema.clone() };
+        let s = if t.schema.is_null() {
+            serde_json::json!({})
+        } else {
+            t.schema.clone()
+        };
         let exec = seal_tool_exec(&t.exec)?;
         let agents = serde_json::to_value(&t.agents)?;
         sqlx::query(
@@ -234,8 +268,16 @@ impl DB {
         agents: &Value,
         enabled: bool,
     ) -> Result<()> {
-        let s = if schema.is_null() { serde_json::json!({}) } else { schema.clone() };
-        let a = if agents.is_null() { serde_json::json!([]) } else { agents.clone() };
+        let s = if schema.is_null() {
+            serde_json::json!({})
+        } else {
+            schema.clone()
+        };
+        let a = if agents.is_null() {
+            serde_json::json!([])
+        } else {
+            agents.clone()
+        };
         sqlx::query(
             "UPDATE tools SET description=$2, schema=$3, agents=$4, enabled=$5 WHERE key=$1",
         )

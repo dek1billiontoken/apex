@@ -74,7 +74,9 @@ pub fn task_template_nkey(name: &str) -> String {
     task_template_name(name).to_lowercase()
 }
 
-fn normalize_task_template_input(mut inp: TaskTemplateInput) -> Result<(TaskTemplateInput, String)> {
+fn normalize_task_template_input(
+    mut inp: TaskTemplateInput,
+) -> Result<(TaskTemplateInput, String)> {
     inp.name = task_template_name(&inp.name);
     inp.description = inp.description.trim().to_string();
     inp.goal = inp.goal.trim().to_string();
@@ -213,7 +215,10 @@ RETURNING {}",
     }
 
     pub async fn get_task_template(&self, id: i64) -> Result<Option<TaskTemplate>> {
-        let q = format!("SELECT {} FROM task_templates WHERE id=$1", TASK_TEMPLATE_COLS);
+        let q = format!(
+            "SELECT {} FROM task_templates WHERE id=$1",
+            TASK_TEMPLATE_COLS
+        );
         let row = sqlx::query(&q).bind(id).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_task_template).transpose()
     }

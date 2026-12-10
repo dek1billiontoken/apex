@@ -82,13 +82,11 @@ impl<'a> ExplorationStore<'a> {
     }
 
     pub async fn delete_constraint(&self, id: i64) -> Result<()> {
-        let res = sqlx::query(
-            "DELETE FROM task_constraints WHERE id=$1 AND exploration_id=$2",
-        )
-        .bind(id)
-        .bind(self.exp_id)
-        .execute(&self.db.pool)
-        .await?;
+        let res = sqlx::query("DELETE FROM task_constraints WHERE id=$1 AND exploration_id=$2")
+            .bind(id)
+            .bind(self.exp_id)
+            .execute(&self.db.pool)
+            .await?;
         if res.rows_affected() == 0 {
             return Err(DbError::NotFound("constraint does not exist".to_string()));
         }

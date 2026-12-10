@@ -84,7 +84,10 @@ fn split_serialized_authority(authority: &str) -> Result<(&str, Option<&str>)> {
             "origin has an invalid authority".to_string(),
         ));
     }
-    if authority.chars().any(|c| matches!(c, '[' | ']' | '/' | '@' | '\\' | '?' | '#')) {
+    if authority
+        .chars()
+        .any(|c| matches!(c, '[' | ']' | '/' | '@' | '\\' | '?' | '#'))
+    {
         return Err(DbError::InvalidArgument(
             "origin authority contains an invalid character".to_string(),
         ));
@@ -169,9 +172,8 @@ fn validate_serialized_port(port: &str) -> Result<()> {
             "origin port is not a serialized port".to_string(),
         ));
     }
-    port.parse::<u16>().map_err(|_| {
-        DbError::InvalidArgument("origin port is out of range".to_string())
-    })?;
+    port.parse::<u16>()
+        .map_err(|_| DbError::InvalidArgument("origin port is out of range".to_string()))?;
     Ok(())
 }
 
@@ -190,8 +192,9 @@ pub fn validate_cors_proof(req_headers: &HttpHeaders, resp_headers: &HttpHeaders
     validate_browser_origin(&origin)
         .map_err(|e| DbError::InvalidArgument(format!("invalid Origin header: {e}")))?;
 
-    let acao = single_header_value(resp_headers, "Access-Control-Allow-Origin")
-        .map_err(|e| DbError::InvalidArgument(format!("invalid Access-Control-Allow-Origin header: {e}")))?;
+    let acao = single_header_value(resp_headers, "Access-Control-Allow-Origin").map_err(|e| {
+        DbError::InvalidArgument(format!("invalid Access-Control-Allow-Origin header: {e}"))
+    })?;
     let acao = acao.trim();
     if acao.is_empty() {
         return Err(DbError::InvalidArgument(
@@ -201,7 +204,9 @@ pub fn validate_cors_proof(req_headers: &HttpHeaders, resp_headers: &HttpHeaders
 
     let acac = single_header_value_optional(resp_headers, "Access-Control-Allow-Credentials")
         .map_err(|e| {
-            DbError::InvalidArgument(format!("invalid Access-Control-Allow-Credentials header: {e}"))
+            DbError::InvalidArgument(format!(
+                "invalid Access-Control-Allow-Credentials header: {e}"
+            ))
         })?;
     if acao == "*" && acac.trim().eq_ignore_ascii_case("true") {
         return Err(DbError::InvalidArgument(
@@ -270,7 +275,9 @@ fn header_values(headers: &HttpHeaders, name: &str) -> Vec<String> {
 pub fn parse_stored_headers(raw: &str) -> Result<HttpHeaders> {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let Some(line_end) = normalized.find('\n') else {
-        return Err(DbError::InvalidArgument("missing HTTP start line".to_string()));
+        return Err(DbError::InvalidArgument(
+            "missing HTTP start line".to_string(),
+        ));
     };
     let rest = &normalized[line_end + 1..];
     let mut headers: HttpHeaders = HashMap::new();
@@ -341,11 +348,13 @@ mod tests {
 
     #[test]
     fn test_validate_cors_proof_heads() {
-        let req = "GET /api/me HTTP/1.1\r\nHost: api.example.com\r\nOrigin: https://evil.example\r\n\r\n";
+        let req =
+            "GET /api/me HTTP/1.1\r\nHost: api.example.com\r\nOrigin: https://evil.example\r\n\r\n";
         let resp = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://evil.example\r\nAccess-Control-Allow-Credentials: true\r\nVary: Origin\r\n\r\n";
         assert!(validate_cors_proof_heads(req, resp).is_ok());
 
-        let bad_resp = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://other.example\r\n\r\n";
+        let bad_resp =
+            "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://other.example\r\n\r\n";
         assert!(validate_cors_proof_heads(req, bad_resp).is_err());
     }
 }

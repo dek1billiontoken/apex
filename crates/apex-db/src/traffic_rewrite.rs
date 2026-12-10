@@ -56,12 +56,11 @@ fn seal_traffic_rewrite_rule(r: &TrafficRewriteRule) -> Result<(String, String)>
 }
 
 async fn traffic_rewrite_enabled_room(conn: &mut PgConnection, id: i64) -> Result<()> {
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM traffic_rewrite_rules WHERE enabled AND id<>$1",
-    )
-    .bind(id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM traffic_rewrite_rules WHERE enabled AND id<>$1")
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
     if n >= MAX_ENABLED_TRAFFIC_REWRITE_RULES {
         return Err(DbError::Conflict(
             "the limit of 50 enabled rewrite rules is reached".to_string(),
@@ -80,9 +79,8 @@ impl DB {
     }
 
     pub async fn get_traffic_rewrite_rule(&self, id: i64) -> Result<TrafficRewriteRule> {
-        let sql = format!(
-            "SELECT {TRAFFIC_REWRITE_RULE_COLS} FROM traffic_rewrite_rules WHERE id=$1"
-        );
+        let sql =
+            format!("SELECT {TRAFFIC_REWRITE_RULE_COLS} FROM traffic_rewrite_rules WHERE id=$1");
         let row = sqlx::query(&sql).bind(id).fetch_one(&self.pool).await?;
         scan_traffic_rewrite_rule(&row)
     }
@@ -141,9 +139,8 @@ impl DB {
             .execute(&mut *tx)
             .await?;
 
-        let get_sql = format!(
-            "SELECT {TRAFFIC_REWRITE_RULE_COLS} FROM traffic_rewrite_rules WHERE id=$1"
-        );
+        let get_sql =
+            format!("SELECT {TRAFFIC_REWRITE_RULE_COLS} FROM traffic_rewrite_rules WHERE id=$1");
         let row = sqlx::query(&get_sql).bind(id).fetch_one(&mut *tx).await?;
         let stored = scan_traffic_rewrite_rule(&row)?;
         let stored_enabled = stored.enabled;

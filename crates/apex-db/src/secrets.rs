@@ -69,22 +69,102 @@ impl SecretColumn {
     }
 }
 
-pub const COL_LLM_KEY: SecretColumn = SecretColumn { table: "llm_profiles", col: "api_key", json: false, setting: "" };
-pub const COL_LLM_PROXY: SecretColumn = SecretColumn { table: "llm_profiles", col: "proxy", json: false, setting: "" };
-pub const COL_LLM_HEADERS: SecretColumn = SecretColumn { table: "llm_profiles", col: "custom_headers", json: false, setting: "" };
-pub const COL_MCP_ENV: SecretColumn = SecretColumn { table: "mcp_servers", col: "env", json: true, setting: "" };
-pub const COL_CRED_PASS: SecretColumn = SecretColumn { table: "task_credentials", col: "password", json: false, setting: "" };
-pub const COL_NOTIF_CONFIG: SecretColumn = SecretColumn { table: "notification_channels", col: "config", json: true, setting: "" };
-pub const COL_CHAT_BRIDGE_CONFIG: SecretColumn = SecretColumn { table: "chat_bridges", col: "config", json: true, setting: "" };
-pub const COL_TOOL_EXEC: SecretColumn = SecretColumn { table: "tools", col: "exec", json: true, setting: "" };
-pub const COL_EV_REQ_HEAD: SecretColumn = SecretColumn { table: "traffic_evidence_snapshots", col: "req_head", json: false, setting: "" };
-pub const COL_EV_RESP_HEAD: SecretColumn = SecretColumn { table: "traffic_evidence_snapshots", col: "resp_head", json: false, setting: "" };
-pub const COL_REWRITE_MATCHERS: SecretColumn = SecretColumn { table: "traffic_rewrite_rules", col: "matchers", json: true, setting: "" };
-pub const COL_REWRITE_ACTIONS: SecretColumn = SecretColumn { table: "traffic_rewrite_rules", col: "actions", json: true, setting: "" };
-pub const COL_HOOK_MATCHERS: SecretColumn = SecretColumn { table: "traffic_tamper_hooks", col: "matchers", json: true, setting: "" };
-pub const COL_HOOK_SOURCE: SecretColumn = SecretColumn { table: "traffic_tamper_hooks", col: "source", json: false, setting: "" };
-pub const COL_HOOK_VER_MATCHERS: SecretColumn = SecretColumn { table: "traffic_tamper_hook_versions", col: "matchers", json: true, setting: "" };
-pub const COL_HOOK_VER_SOURCE: SecretColumn = SecretColumn { table: "traffic_tamper_hook_versions", col: "source", json: false, setting: "" };
+pub const COL_LLM_KEY: SecretColumn = SecretColumn {
+    table: "llm_profiles",
+    col: "api_key",
+    json: false,
+    setting: "",
+};
+pub const COL_LLM_PROXY: SecretColumn = SecretColumn {
+    table: "llm_profiles",
+    col: "proxy",
+    json: false,
+    setting: "",
+};
+pub const COL_LLM_HEADERS: SecretColumn = SecretColumn {
+    table: "llm_profiles",
+    col: "custom_headers",
+    json: false,
+    setting: "",
+};
+pub const COL_MCP_ENV: SecretColumn = SecretColumn {
+    table: "mcp_servers",
+    col: "env",
+    json: true,
+    setting: "",
+};
+pub const COL_CRED_PASS: SecretColumn = SecretColumn {
+    table: "task_credentials",
+    col: "password",
+    json: false,
+    setting: "",
+};
+pub const COL_NOTIF_CONFIG: SecretColumn = SecretColumn {
+    table: "notification_channels",
+    col: "config",
+    json: true,
+    setting: "",
+};
+pub const COL_CHAT_BRIDGE_CONFIG: SecretColumn = SecretColumn {
+    table: "chat_bridges",
+    col: "config",
+    json: true,
+    setting: "",
+};
+pub const COL_TOOL_EXEC: SecretColumn = SecretColumn {
+    table: "tools",
+    col: "exec",
+    json: true,
+    setting: "",
+};
+pub const COL_EV_REQ_HEAD: SecretColumn = SecretColumn {
+    table: "traffic_evidence_snapshots",
+    col: "req_head",
+    json: false,
+    setting: "",
+};
+pub const COL_EV_RESP_HEAD: SecretColumn = SecretColumn {
+    table: "traffic_evidence_snapshots",
+    col: "resp_head",
+    json: false,
+    setting: "",
+};
+pub const COL_REWRITE_MATCHERS: SecretColumn = SecretColumn {
+    table: "traffic_rewrite_rules",
+    col: "matchers",
+    json: true,
+    setting: "",
+};
+pub const COL_REWRITE_ACTIONS: SecretColumn = SecretColumn {
+    table: "traffic_rewrite_rules",
+    col: "actions",
+    json: true,
+    setting: "",
+};
+pub const COL_HOOK_MATCHERS: SecretColumn = SecretColumn {
+    table: "traffic_tamper_hooks",
+    col: "matchers",
+    json: true,
+    setting: "",
+};
+pub const COL_HOOK_SOURCE: SecretColumn = SecretColumn {
+    table: "traffic_tamper_hooks",
+    col: "source",
+    json: false,
+    setting: "",
+};
+pub const COL_HOOK_VER_MATCHERS: SecretColumn = SecretColumn {
+    table: "traffic_tamper_hook_versions",
+    col: "matchers",
+    json: true,
+    setting: "",
+};
+pub const COL_HOOK_VER_SOURCE: SecretColumn = SecretColumn {
+    table: "traffic_tamper_hook_versions",
+    col: "source",
+    json: false,
+    setting: "",
+};
 
 pub const SECRET_SETTING_KEYS: &[&str] = &[
     "brave_search_api_key",
@@ -233,7 +313,9 @@ impl SecretBox {
             .decode(b64_part)
             .map_err(|_| DbError::Other(format!("decrypt {aad}: malformed ciphertext")))?;
         if raw.len() < 12 {
-            return Err(DbError::Other(format!("decrypt {aad}: malformed ciphertext")));
+            return Err(DbError::Other(format!(
+                "decrypt {aad}: malformed ciphertext"
+            )));
         }
         let nonce = Nonce::from_slice(&raw[..12]);
         let plain = self
@@ -416,11 +498,7 @@ impl DB {
                 let raw: String = row.try_get(1)?;
                 let plain = if is_sealed(&c, &raw) {
                     old_box.open(&c, &raw).map_err(|e| {
-                        DbError::Other(format!(
-                            "decrypt {} id={} with old key: {e}",
-                            c.aad(),
-                            id
-                        ))
+                        DbError::Other(format!("decrypt {} id={} with old key: {e}", c.aad(), id))
                     })?
                 } else {
                     raw.clone()
@@ -463,11 +541,10 @@ impl DB {
 
         let mut new_pwd_version = 0i64;
         if invalidate_sessions {
-            let raw_ver: Option<String> = sqlx::query_scalar(
-                "SELECT value FROM settings WHERE key='auth.password_version'",
-            )
-            .fetch_optional(&mut *tx)
-            .await?;
+            let raw_ver: Option<String> =
+                sqlx::query_scalar("SELECT value FROM settings WHERE key='auth.password_version'")
+                    .fetch_optional(&mut *tx)
+                    .await?;
             let cur: i64 = raw_ver
                 .as_deref()
                 .map(str::trim)
@@ -504,8 +581,9 @@ async fn load_secret_key(conn: &mut PgConnection, key_dir: &Path) -> Result<Vec<
     let path = key_dir.join(SECRET_KEY_FILE);
     match std::fs::read_to_string(&path) {
         Ok(data) => {
-            return parse_secret_key(&data)
-                .map_err(|e| DbError::InvalidArgument(format!("secret key {}: {e}", path.display())));
+            return parse_secret_key(&data).map_err(|e| {
+                DbError::InvalidArgument(format!("secret key {}: {e}", path.display()))
+            });
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(DbError::Io(e)),

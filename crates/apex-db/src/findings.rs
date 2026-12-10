@@ -140,7 +140,11 @@ const FINDING_TRAFFIC_COUNT_COL: &str =
 fn scan_finding_row(r: &sqlx::postgres::PgRow, include_report: bool) -> Result<DBFinding> {
     let aids_json: String = r.try_get(9)?;
     let asset_ids: Vec<i64> = serde_json::from_str(&aids_json).unwrap_or_default();
-    let report = if include_report { r.try_get(22)? } else { String::new() };
+    let report = if include_report {
+        r.try_get(22)?
+    } else {
+        String::new()
+    };
     Ok(DBFinding {
         id: r.try_get(0)?,
         task_id: r.try_get(1)?,
@@ -658,9 +662,8 @@ impl DB {
         st.medium = arow.try_get(6)?;
         st.low = arow.try_get(7)?;
 
-        let vc_sql = format!(
-            "SELECT DISTINCT f.vulnclass{from}{and}f.vulnclass <> '' ORDER BY f.vulnclass"
-        );
+        let vc_sql =
+            format!("SELECT DISTINCT f.vulnclass{from}{and}f.vulnclass <> '' ORDER BY f.vulnclass");
         let mut vq = sqlx::query_scalar::<_, String>(&vc_sql);
         for arg in &args {
             vq = match arg {
@@ -824,13 +827,7 @@ impl DB {
             .await
     }
 
-    async fn set_finding_col(
-        &self,
-        id: i64,
-        col: &str,
-        json_key: &str,
-        val: &str,
-    ) -> Result<u64> {
+    async fn set_finding_col(&self, id: i64, col: &str, json_key: &str, val: &str) -> Result<u64> {
         let sql = format!("UPDATE findings SET {col}=$1 WHERE id=$2 RETURNING node_id");
         let row: Option<Option<i64>> = sqlx::query_scalar(&sql)
             .bind(val)
@@ -993,10 +990,7 @@ async fn set_finding_report_state_tx(
     Ok((from, true, true))
 }
 
-pub async fn reopen_goals_proved_by_node_tx(
-    conn: &mut PgConnection,
-    node_id: i64,
-) -> Result<()> {
+pub async fn reopen_goals_proved_by_node_tx(conn: &mut PgConnection, node_id: i64) -> Result<()> {
     sqlx::query(
         "UPDATE exploration_nodes g
          SET state='open'

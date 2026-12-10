@@ -4,11 +4,11 @@ pub mod request;
 pub mod service;
 
 pub use capture::{
-    attach, bind, clone_request, finish, with_publisher, Capture, CaptureState, Model, Parent,
-    Publisher, Snapshot,
+    Capture, CaptureState, Model, Parent, Publisher, Snapshot, attach, bind, clone_request, finish,
+    with_publisher,
 };
-pub use context::{ContextInfo, ContextOptions, Memory, Replay};
+pub use context::{ContextInfo, ContextOptions, Memory, Replay, is_summary_request};
 pub use request::{
-    estimate_input_tokens, Exchange, SideQuestionError, DEFAULT_OUTPUT_TOKENS, MAX_RECENT_EXCHANGES,
+    DEFAULT_OUTPUT_TOKENS, Exchange, MAX_RECENT_EXCHANGES, SideQuestionError, estimate_input_tokens,
 };
 pub use service::{Answer, SideQuestionService};

@@ -366,7 +366,15 @@ impl DB {
         let q = format!(
             "SELECT {TARGET_PIN_COLS} FROM target_pins WHERE {TARGET_PIN_SCOPE} ORDER BY id DESC"
         );
-        query_target_pins(&self.pool, &q, scope.task_id, scope.conversation_id, None, None).await
+        query_target_pins(
+            &self.pool,
+            &q,
+            scope.task_id,
+            scope.conversation_id,
+            None,
+            None,
+        )
+        .await
     }
 
     pub async fn revoke_target_pin(
@@ -387,9 +395,8 @@ impl DB {
             .execute(&self.pool)
             .await?;
 
-        let sel_q = format!(
-            "SELECT {TARGET_PIN_COLS} FROM target_pins WHERE {TARGET_PIN_SCOPE} AND id=$3"
-        );
+        let sel_q =
+            format!("SELECT {TARGET_PIN_COLS} FROM target_pins WHERE {TARGET_PIN_SCOPE} AND id=$3");
         let row = sqlx::query(&sel_q)
             .bind(scope.task_id)
             .bind(scope.conversation_id)
@@ -436,7 +443,11 @@ impl DB {
         } else {
             serde_json::from_slice(&r.tool_input)?
         };
-        let rule_id = if r.rule_id != 0 { Some(r.rule_id) } else { None };
+        let rule_id = if r.rule_id != 0 {
+            Some(r.rule_id)
+        } else {
+            None
+        };
         let (task_id, conv_id) = r.scope.pending_scope();
         let key = target_key(&r.host, r.port);
         let audit = first_audit_json(r.audit.as_ref());

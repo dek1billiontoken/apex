@@ -167,11 +167,7 @@ impl DB {
         Ok(out)
     }
 
-    pub async fn digest_batch_due(
-        &self,
-        channel_id: i64,
-        min_age: Duration,
-    ) -> Result<bool> {
+    pub async fn digest_batch_due(&self, channel_id: i64, min_age: Duration) -> Result<bool> {
         let due: bool = sqlx::query_scalar(
             "SELECT EXISTS (
                SELECT 1 FROM notification_deliveries d

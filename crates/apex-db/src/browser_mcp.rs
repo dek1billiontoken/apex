@@ -66,19 +66,25 @@ pub(crate) fn has_cli_flag(args: &[String], flag: &str) -> bool {
 
 impl DB {
     pub(crate) async fn migrate_stock_browser_mcp(&self) -> Result<()> {
-        if self.get_setting(BROWSER_MCP_DIRECT_BIN_SETTING).await?.as_deref() == Some("done") {
+        if self
+            .get_setting(BROWSER_MCP_DIRECT_BIN_SETTING)
+            .await?
+            .as_deref()
+            == Some("done")
+        {
             return Ok(());
         }
-        let row = sqlx::query(
-            "SELECT COALESCE(command,''), args::text FROM mcp_servers WHERE name=$1",
-        )
-        .bind(BROWSER_MCP_NAME)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| DbError::Other(format!("read browser mcp: {e}")))?;
+        let row =
+            sqlx::query("SELECT COALESCE(command,''), args::text FROM mcp_servers WHERE name=$1")
+                .bind(BROWSER_MCP_NAME)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| DbError::Other(format!("read browser mcp: {e}")))?;
 
         let Some(row) = row else {
-            return self.set_setting(BROWSER_MCP_DIRECT_BIN_SETTING, "done").await;
+            return self
+                .set_setting(BROWSER_MCP_DIRECT_BIN_SETTING, "done")
+                .await;
         };
 
         let command: String = row.try_get(0)?;
@@ -86,7 +92,11 @@ impl DB {
         let args: Vec<String> = match args_raw {
             Some(ref s) if !s.is_empty() => match serde_json::from_str(s) {
                 Ok(v) => v,
-                Err(_) => return self.set_setting(BROWSER_MCP_DIRECT_BIN_SETTING, "done").await,
+                Err(_) => {
+                    return self
+                        .set_setting(BROWSER_MCP_DIRECT_BIN_SETTING, "done")
+                        .await;
+                }
             },
             _ => Vec::new(),
         };
@@ -103,6 +113,7 @@ impl DB {
                 .await
                 .map_err(|e| DbError::Other(format!("update browser mcp: {e}")))?;
         }
-        self.set_setting(BROWSER_MCP_DIRECT_BIN_SETTING, "done").await
+        self.set_setting(BROWSER_MCP_DIRECT_BIN_SETTING, "done")
+            .await
     }
 }

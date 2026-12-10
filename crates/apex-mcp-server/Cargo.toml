@@ -1,0 +1,17 @@
+[package]
+name = "apex-mcp-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "apex-mcp-server"
+path = "src/main.rs"
+
+[dependencies]
+apex-config = { path = "../apex-config" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url.workspace = true

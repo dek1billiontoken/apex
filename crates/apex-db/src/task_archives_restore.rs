@@ -15,8 +15,8 @@ use crate::intercept::is_model_reason;
 use crate::target_pins::{revoke_task_pins_tx, settle_task_target_requests_tx};
 use crate::task_archives::{
     ARCHIVE_READY, ARCHIVING, DELETING, RESTORING, TASK_ARCHIVE_FORMAT_VERSION,
-    TASK_ARCHIVE_LLM_RECORDS_PATH, TaskArchiveSnapshot, is_task_archive_format_supported,
-    json_i64, raw_row_count,
+    TASK_ARCHIVE_LLM_RECORDS_PATH, TaskArchiveSnapshot, is_task_archive_format_supported, json_i64,
+    raw_row_count,
 };
 
 impl DB {
@@ -51,10 +51,7 @@ impl DB {
         let exp_id: i64 = row.try_get(1)?;
         let state: String = row.try_get(2)?;
 
-        if state != ARCHIVING
-            || task_id != snapshot.task_id
-            || exp_id != snapshot.exploration_id
-        {
+        if state != ARCHIVING || task_id != snapshot.task_id || exp_id != snapshot.exploration_id {
             return Err(DbError::TaskArchiveState);
         }
 
@@ -83,13 +80,11 @@ impl DB {
             .bind(&task_id_str)
             .execute(&mut *tx)
             .await?;
-        sqlx::query(
-            "DELETE FROM llm_usage WHERE COALESCE(task_id,'')=$1 OR exploration_id=$2",
-        )
-        .bind(&task_id_str)
-        .bind(exp_id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("DELETE FROM llm_usage WHERE COALESCE(task_id,'')=$1 OR exploration_id=$2")
+            .bind(&task_id_str)
+            .bind(exp_id)
+            .execute(&mut *tx)
+            .await?;
 
         for table in ["skill_usage", "tool_usage"] {
             let sql = format!("DELETE FROM {table} WHERE task_id=$1 OR exploration_id=$2");
@@ -268,10 +263,7 @@ impl DB {
         let exp_id: i64 = row.try_get(1)?;
         let state: String = row.try_get(2)?;
 
-        if state != RESTORING
-            || task_id != snapshot.task_id
-            || exp_id != snapshot.exploration_id
-        {
+        if state != RESTORING || task_id != snapshot.task_id || exp_id != snapshot.exploration_id {
             return Err(DbError::TaskArchiveState);
         }
 
@@ -322,8 +314,7 @@ impl DB {
         restore_task_stub(&mut tx, &task_row, task_id, remaining_timeout_seconds).await?;
 
         let mut remapped = remap_archive_asset_references(&snapshot.tables, &asset_map)?;
-        let normalized_findings =
-            normalize_archived_finding_versions(remapped.get("findings"))?;
+        let normalized_findings = normalize_archived_finding_versions(remapped.get("findings"))?;
         remapped.insert("findings".to_string(), normalized_findings);
 
         for table in [
@@ -620,10 +611,7 @@ async fn insert_archive_rows(
     let sql = format!(
         "INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table},$1::json)"
     );
-    sqlx::query(&sql)
-        .bind(&encoded)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(&sql).bind(&encoded).execute(&mut *conn).await?;
     Ok(())
 }
 
@@ -714,10 +702,9 @@ async fn restore_archive_assets(
 
         let mut candidate = old_id;
         if row_exists(conn, "assets", old_id).await {
-            candidate =
-                sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('assets','id'))")
-                    .fetch_one(&mut *conn)
-                    .await?;
+            candidate = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('assets','id'))")
+                .fetch_one(&mut *conn)
+                .await?;
             row.insert("id".to_string(), Value::from(candidate));
             warnings.push(format!(
                 "asset ID {old_id} is already taken; restored as {candidate}"
@@ -886,7 +873,10 @@ fn remap_archive_asset_references(
             } else {
                 row
             };
-            if let Some(arr) = container.get_mut("asset_ids").and_then(|v| v.as_array_mut()) {
+            if let Some(arr) = container
+                .get_mut("asset_ids")
+                .and_then(|v| v.as_array_mut())
+            {
                 for val in arr.iter_mut() {
                     if let Some(old) = json_i64(val)
                         && let Some(&replacement) = mapping.get(&old)
@@ -932,10 +922,7 @@ async fn restore_task_relations(
     Ok(warnings)
 }
 
-async fn restore_task_scopes(
-    conn: &mut PgConnection,
-    raw: Option<&Value>,
-) -> Result<Vec<String>> {
+async fn restore_task_scopes(conn: &mut PgConnection, raw: Option<&Value>) -> Result<Vec<String>> {
     let rows = decode_archive_rows(raw)?;
     let mut warnings = Vec::new();
     let mut kept = Vec::with_capacity(rows.len());
@@ -984,7 +971,10 @@ async fn restore_task_llm_profiles(
         let task_id = row.get("task_id").and_then(json_i64).unwrap_or(0);
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         let last_error = row.get("last_error").and_then(|v| v.as_str()).unwrap_or("");
-        let exhausted_at = row.get("exhausted_at").and_then(|v| v.as_str()).unwrap_or("");
+        let exhausted_at = row
+            .get("exhausted_at")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let created_at = row.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
         let updated_at = row.get("updated_at").and_then(|v| v.as_str()).unwrap_or("");
 

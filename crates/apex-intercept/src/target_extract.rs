@@ -232,12 +232,11 @@ impl TargetList {
                 let mut found = false;
                 for host in url_hosts(&auth) {
                     let cand = format!("{}{}", scheme, host);
-                    if let Some(t) = normalize_target(&cand) {
-                        if t.kind != TARGET_DOMAIN || valid_hostname(&t.host) {
+                    if let Some(t) = normalize_target(&cand)
+                        && (t.kind != TARGET_DOMAIN || valid_hostname(&t.host)) {
                             self.add(t);
                             found = true;
                         }
-                    }
                 }
                 if found {
                     self.urls.push(s[s0..e0].to_string());

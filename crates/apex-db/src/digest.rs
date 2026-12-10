@@ -3,9 +3,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 use sqlx::Row;
 
-use crate::constants::{
-    KIND_DIGEST, REL_COVERS, STATE_DIGEST_ACTIVE, STATE_DIGEST_SUPERSEDED,
-};
+use crate::constants::{KIND_DIGEST, REL_COVERS, STATE_DIGEST_ACTIVE, STATE_DIGEST_SUPERSEDED};
 use crate::error::Result;
 use crate::exploration::{ExplorationStore, NODE_COLS, Node, scan_nodes};
 

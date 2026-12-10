@@ -113,9 +113,8 @@ fn scan_user(row: &sqlx::postgres::PgRow) -> Result<User> {
 }
 
 fn is_pg_constraint(err: &sqlx::Error, code: &str, constraint: &str) -> bool {
-    err.as_database_error().is_some_and(|d| {
-        d.code().as_deref() == Some(code) && d.constraint() == Some(constraint)
-    })
+    err.as_database_error()
+        .is_some_and(|d| d.code().as_deref() == Some(code) && d.constraint() == Some(constraint))
 }
 
 impl DB {
@@ -156,7 +155,10 @@ impl DB {
 
     pub async fn get_user_by_id(&self, id: i64) -> Result<Option<User>> {
         let sql = format!("SELECT {USER_COLS} FROM users WHERE id=$1");
-        let row = sqlx::query(&sql).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(&sql)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
         row.as_ref().map(scan_user).transpose()
     }
 
@@ -179,9 +181,11 @@ impl DB {
         .await;
         match res {
             Ok(r) => Ok(r.rows_affected() > 0),
-            Err(e) if is_pg_constraint(&e, "23514", "users_password_local_only") => Err(
-                DbError::InvalidArgument("invalid user: only a local user can have a password".into()),
-            ),
+            Err(e) if is_pg_constraint(&e, "23514", "users_password_local_only") => {
+                Err(DbError::InvalidArgument(
+                    "invalid user: only a local user can have a password".into(),
+                ))
+            }
             Err(e) => Err(DbError::Sqlx(e)),
         }
     }
@@ -217,7 +221,12 @@ impl DB {
         Ok(true)
     }
 
-    pub async fn link_identity(&self, user_id: i64, provider_id: &str, subject: &str) -> Result<()> {
+    pub async fn link_identity(
+        &self,
+        user_id: i64,
+        provider_id: &str,
+        subject: &str,
+    ) -> Result<()> {
         if provider_id.is_empty() || subject.is_empty() {
             return Err(DbError::InvalidArgument(
                 "invalid user: provider and subject are required".into(),
@@ -233,11 +242,9 @@ impl DB {
         .await;
         match res {
             Ok(_) => Ok(()),
-            Err(e) if is_pg_constraint(&e, "23505", "uq_user_identities_provider_subject") => {
-                Err(DbError::Conflict(
-                    "this identity is already linked to a user".into(),
-                ))
-            }
+            Err(e) if is_pg_constraint(&e, "23505", "uq_user_identities_provider_subject") => Err(
+                DbError::Conflict("this identity is already linked to a user".into()),
+            ),
             Err(e) => Err(DbError::Sqlx(e)),
         }
     }

@@ -62,11 +62,7 @@ impl DB {
         scan_chat_bridge(&row)
     }
 
-    pub async fn save_chat_bridge(
-        &self,
-        b: &ChatBridge,
-        reset_offset: bool,
-    ) -> Result<ChatBridge> {
+    pub async fn save_chat_bridge(&self, b: &ChatBridge, reset_offset: bool) -> Result<ChatBridge> {
         let cfg_json = if b.config.is_null() {
             "{}".to_string()
         } else {

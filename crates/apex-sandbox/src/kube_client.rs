@@ -673,11 +673,10 @@ where
                             status = Some(st);
                         }
                     }
-                    255 => {
-                        if proto == "v5.channel.k8s.io" && msg.len() == 2 {
+                    255
+                        if proto == "v5.channel.k8s.io" && msg.len() == 2 => {
                             closed.insert(msg[1]);
                         }
-                    }
                     _ => {}
                 }
             }
@@ -703,11 +702,10 @@ where
         Some(st) if st.status == "Success" => Ok((stdout, stderr, truncated, 0)),
         Some(st) if st.reason == "NonZeroExitCode" => {
             for c in &st.details.causes {
-                if c.reason == "ExitCode" {
-                    if let Ok(n) = c.message.parse::<i32>() {
+                if c.reason == "ExitCode"
+                    && let Ok(n) = c.message.parse::<i32>() {
                         return Ok((stdout, stderr, truncated, n));
                     }
-                }
             }
             Err(SandboxError::Other(
                 "exec failed without an exit code".to_string(),

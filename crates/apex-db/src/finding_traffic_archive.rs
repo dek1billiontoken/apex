@@ -48,11 +48,7 @@ pub async fn restore_finding_traffic_tx(
         .tables
         .get("finding_traffic_bindings")
         .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_object().cloned())
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(|v| v.as_object().cloned()).collect())
         .unwrap_or_default();
 
     if !rows.is_empty() && snapshot.format_version < 3 {
@@ -75,13 +71,12 @@ pub async fn restore_finding_traffic_tx(
                 "invalid archived evidence binding".to_string(),
             ));
         }
-        let owned: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM findings WHERE id=$1 AND task_id=$2)",
-        )
-        .bind(fid)
-        .bind(snapshot.task_id)
-        .fetch_one(&mut *conn)
-        .await?;
+        let owned: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM findings WHERE id=$1 AND task_id=$2)")
+                .bind(fid)
+                .bind(snapshot.task_id)
+                .fetch_one(&mut *conn)
+                .await?;
         if !owned {
             return Err(DbError::InvalidArgument(format!(
                 "evidence references finding outside archived task: {fid}"

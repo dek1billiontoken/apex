@@ -39,8 +39,8 @@ impl EgressProxy {
     }
 
     pub fn split_host_port_default(raw: &str, default_port: u16) -> Result<(String, u16), String> {
-        if raw.starts_with('[') {
-            if let Some(end) = raw.find(']') {
+        if raw.starts_with('[')
+            && let Some(end) = raw.find(']') {
                 let host = &raw[1..end];
                 let rest = &raw[end + 1..];
                 if let Some(p_str) = rest.strip_prefix(':') {
@@ -49,13 +49,11 @@ impl EgressProxy {
                 }
                 return Ok((host.to_string(), default_port));
             }
-        }
-        if let Some((h, p_str)) = raw.rsplit_once(':') {
-            if !h.contains(':') {
+        if let Some((h, p_str)) = raw.rsplit_once(':')
+            && !h.contains(':') {
                 let port: u16 = p_str.parse().map_err(|e| format!("bad port: {e}"))?;
                 return Ok((h.to_string(), port));
             }
-        }
         Ok((
             raw.trim_start_matches('[').trim_end_matches(']').to_string(),
             default_port,

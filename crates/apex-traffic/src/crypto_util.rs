@@ -65,7 +65,7 @@ pub fn base64_encode_raw_url(input: &[u8]) -> String {
 }
 
 fn base64_encode_with(input: &[u8], alphabet: &[u8; 64], pad: bool) -> String {
-    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
@@ -107,7 +107,7 @@ fn base64_decode_with(input: &str, url_safe: bool) -> Result<Vec<u8>, String> {
             trimmed = &trimmed[..trimmed.len() - 1];
             pad_count += 1;
         }
-        if bytes.len() % 4 != 0 {
+        if !bytes.len().is_multiple_of(4) {
             return Err("illegal base64 data at input length".to_string());
         }
     } else if trimmed.contains(&b'=') {
