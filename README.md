@@ -137,6 +137,6 @@ Full documentation is maintained in Thai (`.th.md`). See [`docs/README.md`](docs
 
 ## License & Legal Notice
 
-Licensed under the **Apache License 2.0** (as declared in [`Cargo.toml`](Cargo.toml)).
+Licensed under the **GNU Affero General Public License v3.0** ([`LICENSE`](LICENSE)). apex is a Rust port of [ARTEX](https://github.com/BaaRai/ARTEX), which is AGPL-3.0.
 
 **Disclaimer:** `apex` is an offensive security tool intended strictly for authorized security testing on systems you own or have explicit written permission to test. Unauthorized scanning, exploitation, or access is illegal. All legal responsibility rests solely with the operator.
