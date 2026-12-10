@@ -32,24 +32,9 @@
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  subgraph EG["Exploration Graph (per-task)"]
-    direction TB
-    G["goal"] -->|"spawns"| I1["intent A"]
-    I1 -->|"yields"| F1["fact"]
-    F1 -->|"derived_from"| I2["intent B"]
-    I2 -->|"proves"| FD["finding"]
-  end
-  subgraph AG["Asset Graph (shared source of truth)"]
-    direction TB
-    RD["root_domain"] --> SD["subdomain"] --> SV["service"] --> EP["endpoint"]
-  end
-  I1 -. "anchor" .-> SD
-  F1 -. "anchor" .-> SV
-  I2 -. "anchor" .-> EP
-  FD -. "anchor" .-> EP
-```
+<div align="center">
+  <img src="docs/assets/dual-graph-architecture.jpg" alt="apex Dual-Graph Architecture" width="860" />
+</div>
 
 ---
 

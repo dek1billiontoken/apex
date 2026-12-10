@@ -109,33 +109,9 @@ npm run test:reducers
 - **Exploration graph (แยกตาม Task):** เส้นทางการให้เหตุผลและความคืบหน้าของ Task: โหนด `goal / intent / fact / finding / hint` เชื่อมต่อกันด้วย Edge `spawns / derived_from / yields / proves`
 - **Anchors เชื่อมทั้งสองเข้าด้วยกัน:** `exploration_anchors(node_id, asset_id)` ผูก Intents, Facts และ Findings เข้ากับ Asset จริง ซึ่งเป็นรากฐานของ **Asset test coverage** และ Coverage graph
 
-```mermaid
-flowchart LR
-  subgraph EG["Exploration graph (per-task · advance chain)"]
-    direction TB
-    G["goal"]
-    I1["intent A"]
-    F1["fact"]
-    I2["intent B"]
-    FD["finding (vulnerability)"]
-    G -->|spawns| I1
-    I1 -->|yields| F1
-    F1 -->|derived_from| I2
-    I2 -->|proves| FD
-  end
-  subgraph AG["Asset graph (globally shared · source of truth)"]
-    direction TB
-    RD["root_domain"]
-    SD["subdomain"]
-    SV["service"]
-    EP["endpoint"]
-    RD --> SD --> SV --> EP
-  end
-  I1 -. anchor .-> SD
-  F1 -. anchor .-> SV
-  I2 -. anchor .-> EP
-  FD -. anchor .-> EP
-```
+<div align="center">
+  <img src="docs/assets/dual-graph-architecture.jpg" alt="apex Dual-Graph Architecture" width="860" />
+</div>
 
 ### วงจรการทำงานของ Engine (The engine loop)
 
