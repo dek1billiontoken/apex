@@ -1,0 +1,22 @@
+[package]
+name = "apex-sidequestion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+apex-llmpool = { path = "../apex-llmpool" }
+apex-support = { path = "../apex-support" }
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+hex.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio-util.workspace = true

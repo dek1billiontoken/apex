@@ -1,0 +1,10 @@
+[package]
+name = "apex-agent-exec"
+version = "0.1.0"
+edition = "2024"
+description = "Rust port of Layers 5-8 of the apex agent execution engine"
+
+[dependencies]
+anyhow = "1.0"
+serde = "1.0"
+serde_json = "1.0"

@@ -1,0 +1,8 @@
+/target/
+target/
+**/*.rs.bk
+web/node_modules/
+web/.next/
+web/out/
+.env
+*.log

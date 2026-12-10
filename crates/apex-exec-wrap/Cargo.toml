@@ -1,0 +1,12 @@
+[package]
+name = "apex-exec-wrap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "apex-exec-wrap"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true

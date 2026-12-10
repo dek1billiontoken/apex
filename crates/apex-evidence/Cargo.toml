@@ -1,0 +1,17 @@
+[package]
+name = "apex-evidence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile.workspace = true

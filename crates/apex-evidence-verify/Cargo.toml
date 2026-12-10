@@ -1,0 +1,19 @@
+[package]
+name = "apex-evidence-verify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "apex-evidence-verify"
+path = "src/main.rs"
+
+[dependencies]
+apex-evidence.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+zip = { version = "2.6", default-features = false, features = ["deflate"] }

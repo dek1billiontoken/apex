@@ -1,0 +1,20 @@
+[package]
+name = "apex-archive-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "apex-archive-check"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+apex-archivestore.workspace = true
+chrono.workspace = true
+hex.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true

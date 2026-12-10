@@ -1,0 +1,28 @@
+[package]
+name = "apex-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "apex"
+path = "src/main.rs"
+
+[dependencies]
+apex-agent = { path = "../apex-agent" }
+apex-config = { path = "../apex-config" }
+apex-db = { path = "../apex-db" }
+apex-egress = { path = "../apex-egress" }
+apex-sandbox.workspace = true
+apex-server = { path = "../apex-server" }
+
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

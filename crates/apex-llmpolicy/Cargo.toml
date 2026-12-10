@@ -1,0 +1,13 @@
+[package]
+name = "apex-llmpolicy"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "apex_llmpolicy"
+path = "src/lib.rs"
+
+[dependencies]
+serde.workspace = true
+url.workspace = true
+thiserror.workspace = true

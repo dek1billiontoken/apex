@@ -1,0 +1,19 @@
+[package]
+name = "apex-llmpool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+apex-support = { path = "../apex-support" }
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio-util.workspace = true

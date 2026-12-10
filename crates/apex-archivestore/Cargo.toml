@@ -1,0 +1,22 @@
+[package]
+name = "apex-archivestore"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1.12"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { version = "1.43", default-features = false, features = ["rt", "net", "io-util", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-util.workspace = true
+webpki-roots = "1.0"
+
+[dev-dependencies]
+tempfile.workspace = true
