@@ -1,53 +1,85 @@
 <div align="center">
 
-<img src="web/public/logo.svg" width="84" alt="โลโก้ apex / ARTEX" />
+<img src="web/public/logo.svg" width="84" alt="โลโก้ apex" />
 
-# `apex` (ARTEX)
+# `apex`
 
-**ระบบทดสอบเจาะระบบอัตโนมัติที่เก็บหลักฐานครบถ้วนทุกขั้นตอน**
+**ระบบทดสอบเจาะระบบอัตโนมัติที่เก็บหลักฐานครบถ้วนทุกขั้นตอน (Rust + Next.js)**
 
-แพลตฟอร์ม Offensive Security แบบ Multi-agent ที่โฮสต์ด้วยตนเอง (Self-hosted) ตัว Planner ทำหน้าที่สำรวจและวางแผน ส่วน Worker รันเครื่องมือจริง และทุกช่องโหว่ที่พบจะถูกผูกไว้กับ Asset และทราฟฟิก HTTP ที่ใช้พิสูจน์อย่างชัดเจน
+[English](README.md) · [ภาษาไทย](README.th.md)
 
-[เริ่มต้นใช้งานอย่างรวดเร็ว](#เริ่มต้นใช้งานอย่างรวดเร็ว-quick-start) · [คู่มือการติดตั้ง](INSTALL.th.md) · [ภาพหน้าจอ](#ภาพหน้าจอ) · [หลักการทำงาน](#หลักการทำงาน) · [การติดตั้ง](#การติดตั้ง) · [การตั้งค่า](#การตั้งค่า) · [ความปลอดภัย](SECURITY.th.md)
+[เริ่มต้นใช้งานอย่างรวดเร็ว](#เริ่มต้นใช้งานอย่างรวดเร็ว-quick-start) · [ภาพหน้าจอ](#ภาพหน้าจอ) · [หลักการทำงาน](#หลักการทำงาน) · [โครงสร้าง Crates](#โครงสร้าง-rust-workspace) · [สารบัญเอกสาร](docs/README.md) · [ความปลอดภัย](SECURITY.th.md)
 
 </div>
 
 ---
 
-`apex` / ARTEX เป็นแพลตฟอร์มทดสอบเจาะระบบอัตโนมัติที่ขับเคลื่อนด้วย LLM แบบ Self-hosted มันไม่ใช่แค่แชตบอทที่ครอบ Scanner ไว้เฉยๆ: ตัว Planner จะแตกเป้าหมายออกเป็น Intents, Workers จะลงมือปฏิบัติจริงด้วยเครื่องมือจริง และผลลัพธ์ทั้งหมดจะถูกเขียนกลับเข้าสู่ **กราฟที่เชื่อมโยงกันสองชุด**: ชุดแรกเก็บสิ่งที่รู้เกี่ยวกับเป้าหมาย และอีกชุดเก็บความคืบหน้าของการทดสอบ ทุก Finding สามารถแนบ Request และ Response ที่ดักจับได้จริงเป็นหลักฐาน และการกระทำอัตโนมัติทุกอย่างต้องผ่านกฎขอบเขต (Scope rules), ประตูอนุมัติ (Approval gates) และงบประมาณ (Budgets)
+`apex` เป็นแพลตฟอร์มทดสอบเจาะระบบอัตโนมัติที่ขับเคลื่อนด้วย LLM แบบ Self-hosted พัฒนาเป็น **Rust Workspace 35 Crates** คู่กับหน้าเว็บ **Next.js 16 / React 19** (`web/`) ตัว Planner จะแตกเป้าหมายออกเป็น Intents, Workers ลงมือปฏิบัติจริงด้วยเครื่องมือจริงผ่าน Recording MITM Proxy และ Sandbox ที่แยกสิทธิ์ และผลลัพธ์ทั้งหมดจะถูกเขียนกลับเข้าสู่ **กราฟที่เชื่อมโยงกันสองชุด** ทุก Finding ผูกกับ Request และ Response ที่ดักจับได้จริงเป็นหลักฐาน และทุกการกระทำอัตโนมัติต้องผ่านกฎขอบเขต (Scope rules), ประตูอนุมัติ (Approval gates) และงบประมาณ (Budgets)
 
 - **สำรวจจริง ไม่ใช่แค่แชต:** การแตกเป้าหมาย การส่งต่อ Intent การทำงานของ Worker และการเขียนผลกลับ ก่อตัวเป็นวงจรปิด (Closed loop) ที่เดินหน้าต่อไปจนกว่าเป้าหมายจะได้รับการพิสูจน์
 - **สองกราฟ หนึ่ง Audit Trail:** **Asset graph** ที่ใช้ร่วมกันบอก *ว่ามีอะไรอยู่บ้าง*; **Exploration graph** ประจำแต่ละ Task บอก *ว่าลองอะไรไปแล้ว ได้ผลอะไร และทำไม* โดยมี Anchors เชื่อมทั้งสองเข้าด้วยกัน
-- **Finding พร้อมหลักฐาน:** Recording MITM Proxy และ Browser Extension ช่วยดักจับทราฟฟิกจริง; Findings, ข้อความอ้างอิงหลักฐาน (Evidence quotes) และการทดสอบซ้ำ (Retests) ถูกผูกติดกับ Request/Response ที่แน่นอน
+- **Finding พร้อมหลักฐาน:** Recording MITM Proxy (`:8788`), HAR export, Tamper/Rewrite HookVM และการทดสอบซ้ำ (Retests) ผูกติดกับ Request/Response ที่แน่นอน
 - **ทำงานอัตโนมัติอย่างมีเบรก:** รองรับการอนุมัติโดยมนุษย์ (Human-in-the-loop), กฎระดับ `argv` prefix, Scope/Deny gates, งบประมาณ Token และ Turn, ตัวควบคุมความดังต่อเป้าหมาย (Noise governor) และการกั้นขอบเขตผลลัพธ์จากเครื่องมือเพื่อป้องกัน Prompt Injection
-- **Self-hosted และไม่ผูกติดกับโมเดล:** ไบนารีเดี่ยวที่ฝัง Next.js UI มาในตัว ใช้ PostgreSQL ร่วมกับ Endpoint ที่รองรับ Anthropic/OpenAI ของคุณเอง หรือ Ollama ในเครื่อง
+- **Self-hosted และไม่ผูกติดกับโมเดล:** ใช้ PostgreSQL ร่วมกับ Endpoint ที่รองรับ Anthropic, OpenAI, OpenAI-compatible gateways, Bedrock gateway หรือ Ollama ในเครื่อง
 
 ---
 
-> **ติดตั้งเป็นครั้งแรกใช่ไหม?** ดู [INSTALL.th.md](INSTALL.th.md) สำหรับการติดตั้งด้วย Docker เพียง 3 คำสั่ง การล็อกอินครั้งแรกด้วย Setup Token และวิธีแก้ปัญหาการติดตั้งที่พบบ่อย
+> **ติดตั้งเป็นครั้งแรกใช่ไหม?** ดูรายละเอียดเพิ่มเติมได้ใน [INSTALL.th.md](INSTALL.th.md) และ [สารบัญเอกสารทั้งหมด](docs/README.md)
 
 ## เริ่มต้นใช้งานอย่างรวดเร็ว (Quick start)
 
-```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
-cp .env.example .env            # ตั้งค่า POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (และ LLM key ถ้ามี)
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d            # เริ่มทำงาน PostgreSQL, หน้า Panel และ Runner
-```
+### ความต้องการเบื้องต้น
+- **Rust toolchain** (Edition `2024`)
+- **Node.js 20+** และ `npm` (สำหรับ Web UI ในโฟลเดอร์ `web/`)
+- **PostgreSQL 15+** (สำหรับเก็บข้อมูลและ Dual-graph)
 
-ภาพ `artex-worker` และ `artex-egress-proxy` เป็นบริการแบบ `build-only` ซึ่ง Runner จะสร้างขึ้นใหม่สำหรับแต่ละ Task จาก Docker socket ดังนั้นการใช้ `docker compose up -d --build` เพียงอย่างเดียวจะไม่ Build ภาพทั้งสองนี้ และทำให้ Task แรกของระบบใหม่ล้มเหลวด้วยข้อผิดพลาด `No such image: artex-egress-proxy:local` (#900)
-
-เปิดเบราว์เซอร์ไปที่ **http://localhost:8787** ในการเข้าใช้งานครั้งแรก หน้า `/setup` จะขอ One-time Setup Token ที่พิมพ์ออกมาตอนเริ่มระบบ:
+### 1. โคลนรีโพซิทอรีและ Build ฝั่ง Rust
 
 ```bash
-docker compose logs artex | grep "Setup token"
+git clone https://github.com/dek1billiontoken/apex.git
+cd apex
+cargo build --workspace
 ```
 
-> **สำหรับ Docker Desktop บน Windows และ macOS** ให้ซ้อนไฟล์ Desktop overlay เพื่อให้การแยกสิทธิ์ของ Agent ทำงานได้: รันคำสั่ง Build สองบรรทัดด้านบน แล้วเริ่มทำงานด้วย `docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d` มิฉะนั้นคอนเทนเนอร์หลักจะรีสตาร์ตวนลูปจากการทดสอบ Isolation self-test ไม่ผ่าน
+### 2. รันเซิร์ฟเวอร์ `apex` และ Recording Proxy
 
-> Multi-arch release images (`linux/amd64`, `linux/arm64`) เผยแพร่อยู่บน GitHub Container Registry ที่ `ghcr.io/baarai/artex` (ตั้งแต่ `0.7.1` สามารถ Pull ได้โดยไม่ต้องล็อกอิน)
+```bash
+cargo run -p apex-cli -- \
+  --addr 127.0.0.1:8787 \
+  --proxy 127.0.0.1:8788 \
+  --data ./data
+```
+
+ตัวเลือก CLI ที่ใช้บ่อย (`cargo run -p apex-cli -- --help`):
+- `--addr <HOST:PORT>` — ที่อยู่ Web/API (ค่าเริ่มต้น `127.0.0.1:8787`)
+- `--proxy <HOST:PORT>` — ที่อยู่ Recording MITM Proxy (ค่าเริ่มต้น `127.0.0.1:8788`)
+- `--data <DIR>` — โฟลเดอร์เก็บข้อมูล
+- `--exec-uid <UID>` / `--exec-gid <GID>` — ระบุ UID/GID สำหรับแยกสิทธิ์การรัน
+- `--shared-browser` — เปิดใช้งานเบราว์เซอร์กลางพร้อม Live View และ Take-over
+- `--dev-insecure-no-isolation` — ปิดการแยกสิทธิ์เฉพาะตอนพัฒนาบนเครื่อง
+- `--rotate-secrets` — หมุนเวียนกุญแจเข้ารหัสที่จัดเก็บไว้
+
+### 3. รัน Web UI (โหมดพัฒนา)
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+เปิดเบราว์เซอร์ไปที่ `http://localhost:3000` (หรือ `http://127.0.0.1:8787` เมื่อเปิดผ่านเซิร์ฟเวอร์หลัก)
+
+### 4. รันชุดทดสอบ (Tests)
+
+```bash
+# ทดสอบ Rust workspace
+cargo test --workspace
+
+# ตรวจสอบโค้ดและทดสอบฝั่ง Web UI
+cd web
+npm run check
+npm run test:reducers
+```
 
 ---
 
@@ -55,27 +87,15 @@ docker compose logs artex | grep "Setup token"
 
 ใน **System → LLM** ให้ตั้งค่าโปรไฟล์ที่ต้องการใช้ จากนั้นใน **System → Settings** ตั้งจำนวน Worker ที่ทำงานพร้อมกันอย่างน้อย **2** ก่อนเริ่ม Task และใน **System → Agents → Worker** ให้ตั้งค่าโมเดลเป็น "ตาม Task" (Follow the task)
 
-เมื่อสร้าง Task ให้เลือกทั้งสองโปรไฟล์ใน **LLM config chain** จัดลำดับ และเปิดใช้งาน **Enable multi-LLM worker rotation** การหมุนเวียนจะสลับจ่าย Worker intents เป็น A, B, A, B ตามลำดับโดยไม่ขึ้นกับลำดับการเสร็จสิ้น หาก Provider ใดถูกคัดออกหรือโควตาหมด ระบบจะข้ามไปยังโปรไฟล์หลักของ Task และสามารถอัปเดตผ่าน API `PUT /api/tasks/{id}/llm` ด้วย `llm_rotate: true` พร้อมรายการ `llm_profile_ids` ได้
+เมื่อสร้าง Task ให้เลือกโปรไฟล์ใน **LLM config chain** จัดลำดับ และเปิดใช้งาน **Enable multi-LLM worker rotation** การหมุนเวียนจะสลับจ่าย Worker intents เป็น A, B, A, B ตามลำดับโดยไม่ขึ้นกับลำดับการเสร็จสิ้น หาก Provider ใดถูกคัดออกหรือโควตาหมด ระบบจะข้ามไปยังโปรไฟล์หลักของ Task และสามารถอัปเดตผ่าน API `PUT /api/tasks/{id}/llm` ด้วย `llm_rotate: true` พร้อมรายการ `llm_profile_ids` ได้
 
 ---
 
 ## ภาพหน้าจอ
 
-| Tasks | Findings |
-| :---: | :---: |
-| ![Tasks](screenshots/tasks.png) | ![Findings](screenshots/findings.png) |
-
-| Task execution: sessions and tool calls | Exploration graph |
-| :---: | :---: |
-| ![Execution](screenshots/sessions.png) | ![Exploration graph](screenshots/graph.png) |
-
-| Asset coverage graph | Traffic recording |
-| :---: | :---: |
-| ![Asset coverage graph](screenshots/assets_test.png) | ![Traffic](screenshots/traffic.png) |
-
-| Human-in-the-loop chat | Interception approvals |
-| :---: | :---: |
-| ![Chat](screenshots/chat.png) | ![Interception](screenshots/intercept.png) |
+<div align="center">
+  <img src="web/media/dashboard.png" alt="apex dashboard" width="860" />
+</div>
 
 ---
 
@@ -144,18 +164,13 @@ sequenceDiagram
   EV-->>P: wake again (closed loop)
 ```
 
-### Attack Chains และหน่วยความจำร่วมของ Workers
-
-Planner เก็บ **Todolist ประจำ Task ข้ามรอบการปลุก** เพื่อบันทึก Attack Chain แบบหลายขั้นตอนและจ่ายงานขั้นถัดไปเมื่อ Fact ที่เป็นเงื่อนไขเบื้องต้นครบถ้วนแล้ว นอกจากนี้ Workers ยังสามารถค้นหา Execution traces ของกันและกันผ่าน `search_all_worker_traces`, `list_worker_traces` และ `get_worker_trace` ได้
-
 ---
 
 ## ความสามารถหลัก (Features)
 
 ### หลักฐานที่ตรวจสอบได้ ไม่ใช่แค่ Chat Log
 - **Recording MITM proxy (`:8788`)** พร้อม CA ที่สร้างขึ้นเอง: ดักจับคำสั่ง Bash/HTTP และผูกหลักฐานเข้ากับ Finding
-- **Browser extension (`extension/`):** ใช้สำหรับเป้าหมายที่ต้องล็อกอิน (รองรับ CAPTCHA, Email OTP, 2FA) เพื่อส่งทราฟฟิกเข้า `POST /api/traffic/ingest`
-- **Opt-in shared browser พร้อม Live View และ Take-over:** เปิดใช้งานด้วย `-shared-browser` หรือ `ARTEX_SHARED_BROWSER=true` เพื่อให้ Operator กด **Take over** ผ่านหน้าเว็บเมื่อเจอการยืนยันตัวตน แล้ว **Hand back** ให้ Agent ทำงานต่อในแท็บเดิม
+- **Opt-in shared browser พร้อม Live View และ Take-over:** เปิดใช้งานด้วย `--shared-browser` เพื่อให้ Operator กด **Take over** ผ่านหน้าเว็บเมื่อเจอการยืนยันตัวตน แล้ว **Hand back** ให้ Agent ทำงานต่อในแท็บเดิม
 - **Verified findings:** Finding จะเป็น `verified` ได้เมื่อมี Proof/Response ที่ผูกไว้และข้อความอ้างอิงตรงตามจริง (ถอดรหัส gzip/deflate ก่อนตรวจ)
 - **Traffic replay & Vulnerability retest loop:** เล่นคำขอซ้ำได้จากหน้ารายละเอียดทราฟฟิก และมี `retester` agent คอยทดสอบซ้ำเพื่อปรับสถานะเป็น `Still reproducible / Fixed / Cannot confirm`
 - **Reports and exports:** ส่งออกรายงาน Markdown, CSV, JSON และ Task archives โดยเก็บ Snapshot ทราฟฟิกแบบเข้ารหัส
@@ -163,38 +178,47 @@ Planner เก็บ **Todolist ประจำ Task ข้ามรอบกา
 ### การควบคุมที่แม่นยำโดยไม่ทำให้ช้าลง
 - **Interception gate:** ตรวจสอบ Tool Call ด้วยกฎ `string`, `regex` หรือ **argv prefix** (JSON array 1–8 tokens สำหรับ Bash เช่น `["git","push"]`) พร้อมบันทึกผู้ตัดสินใจ (`human`, `rule`, `model`, `system`)
 - **Scope และ Target gate:** ปฏิเสธเป้าหมายที่ไม่ได้รับอนุญาต และแยกสิทธิ์ออกจาก Sandbox Egress List
-- **Budgets:** จำกัดงบ Token/Turn ด้วย `ARTEX_TASK_BUDGET_TOKENS`, `ARTEX_TASK_BUDGET_TURNS`, `ARTEX_INTENT_BUDGET_TOKENS` และ `ARTEX_INTENT_BUDGET_TURNS` พร้อมโหมด Forced wrap-up
-- **Noise governor:** `ARTEX_NOISE_PROFILE=quiet|balanced|aggressive` ควบคุมอัตราคำขอต่อโฮสต์ Jitter, Backoff บน 429/503 และ GET caching
-- **Untrusted-output boundary:** เปิดใช้งานเป็นค่าเริ่มต้น ป้องกัน Prompt Injection ด้วย Nonce-tagged markers (ปิดได้ด้วย `ARTEX_UNTRUSTED_BOUNDARY=0`)
+- **Budgets & Noise governor:** จำกัดงบ Token/Turn และควบคุมอัตราคำขอต่อโฮสต์ (`quiet | balanced | aggressive`) พร้อม Jitter, Backoff บน 429/503 และ GET caching
+- **Untrusted-output boundary:** เปิดใช้งานเป็นค่าเริ่มต้น ป้องกัน Prompt Injection ด้วย Nonce-tagged markers
 
 ### แพลตฟอร์มและส่วนขยาย
-- **Asset graph & ScopeSentry sync:** รองรับการนำเข้า Asset จาก ScopeSentry และแสดงผล Coverage graph
 - **LLM profiles with failover:** รองรับ Anthropic, OpenAI, OpenAI-compatible gateways, Bedrock gateway และ Ollama
 - **Optional Ghidra static analysis:** Sidecar วิเคราะห์ไบนารีผ่านเครื่องมือ `ghidra_*` (ดู [`docs/ghidra.th.md`](docs/ghidra.th.md))
-- **Web search, MCP servers, Skills, Memory & Workspace:** รองรับ Brave, Tavily, Keenable และ MCP แบบ HTTP/SSE/Stdio
+- **Chat Bridge & Notifications:** รองรับ Telegram bridge และการแจ้งเตือนผ่าน Slack, Email, Telegram, Feishu, DingTalk, WeCom และ Webhook
+- **Knowledge Base & MCP:** รวมชุดข้อมูล ATT&CK, CWE, WSTG พร้อมรองรับ MCP แบบ HTTP/SSE/Stdio
 
 ---
 
-## การติดตั้งและการตั้งค่า
+## โครงสร้าง Rust Workspace
 
-ดูขั้นตอนการติดตั้งทั้งหมดได้ใน [INSTALL.th.md](INSTALL.th.md) และรายละเอียดการตั้งค่าขั้นสูงใน:
-- **[`docs/OPS.th.md`](docs/OPS.th.md)** — ลำดับความสำคัญของการตั้งค่า การสำรองข้อมูล และการหมุนเวียนกุญแจ
-- **[`docs/SANDBOX.th.md`](docs/SANDBOX.th.md)** — สถาปัตยกรรม Container Sandbox (`ARTEX_SANDBOX=required`)
+โปรเจกต์ประกอบด้วย **35 Crates** (รวม **8 ไบนารี**):
+
+| หมวดหมู่ | Crates |
+| :--- | :--- |
+| **ไบนารี (8)** | `apex-cli`, `apex-runner`, `apex-egress-proxy`, `apex-exec-wrap`, `apex-mcp-bridge`, `apex-nmap`, `apex-archive-check`, `apex-evidence-verify` |
+| **เซิร์ฟเวอร์และฐานข้อมูล** | `apex-server`, `apex-db` (29 PostgreSQL migrations), `apex-config`, `apex-support` |
+| **Agent Engine** | `apex-agent`, `apex-agent-core`, `apex-agent-exec`, `apex-sidequestion`, `apex-llmpolicy`, `apex-llmpool`, `apex-llmrec` |
+| **ความปลอดภัยและ Sandbox** | `apex-intercept`, `apex-guard`, `apex-hardening`, `apex-sandbox`, `apex-egress` |
+| **ทราฟฟิกและหลักฐาน** | `apex-traffic` (MITM, HAR, SOCKS5/UDP, HookVM), `apex-evidence`, `apex-archivestore`, `apex-report` |
+| **ฐานความรู้และการเชื่อมต่อ** | `apex-knowledge`, `apex-enrich`, `apex-norma`, `apex-ghidra`, `apex-mcphttp`, `apex-chatbridge`, `apex-notify` |
+
+---
+
+## เอกสารเพิ่มเติม
+
+ดูสารบัญเอกสารทั้งหมดกว่า 40 ไฟล์ได้ที่ **[`docs/README.md`](docs/README.md)** หรือเลือกอ่านเอกสารหลัก:
+- **[`INSTALL.th.md`](INSTALL.th.md)** — คู่มือการติดตั้งและการแก้ปัญหาที่พบบ่อย
 - **[`docs/ARCHITECTURE.th.md`](docs/ARCHITECTURE.th.md)** — แผนผังระดับโค้ดและ Trust boundaries
-- **[`docs/task-archive-storage.th.md`](docs/task-archive-storage.th.md)** — การเก็บ Task archive บน S3
-
-### การพัฒนาและทดสอบ (Development)
-
-```bash
-./dev.sh    # backend(:8787) + traffic proxy(:8788) + frontend next dev(:5173) → http://localhost:5173
-```
-
-- ตรวจสอบ CI ในเครื่อง: `./scripts/verify.sh` (เพิ่ม `--full` สำหรับ `-race` และ static web build; เพิ่ม `--security` สำหรับ `govulncheck`)
+- **[`docs/OPS.th.md`](docs/OPS.th.md)** — ลำดับความสำคัญของการตั้งค่า การสำรองข้อมูล และการหมุนเวียนกุญแจ
+- **[`docs/SANDBOX.th.md`](docs/SANDBOX.th.md)** — สถาปัตยกรรม Container Sandbox
+- **[`SECURITY.th.md`](SECURITY.th.md)** — นโยบายและโมเดลความปลอดภัย
+- **[`CONTRIBUTING.th.md`](CONTRIBUTING.th.md)** — แนวทางการร่วมพัฒนา
+- **[`RSI.th.md`](RSI.th.md)** — ระบบการเรียนรู้และปรับปรุงตนเอง (RSI)
 
 ---
 
-## สัญญาอนุญาตและข้อจำกัดความรับผิดชอบ (AGPL-3.0)
+## สัญญาอนุญาตและข้อจำกัดความรับผิดชอบ
 
-โปรเจกต์นี้เผยแพร่ภายใต้สัญญาอนุญาต **GNU Affero General Public License v3.0 (AGPL-3.0)** ดูรายละเอียดในไฟล์ [LICENSE](LICENSE)
+เผยแพร่ภายใต้สัญญาอนุญาต **Apache License 2.0** (ตามที่ระบุใน [`Cargo.toml`](Cargo.toml))
 
-**`apex` / ARTEX เป็นเครื่องมือด้าน Offensive Security ใช้ทดสอบเฉพาะกับระบบที่คุณเป็นเจ้าของ หรือระบบที่ได้รับอนุญาตเป็นลายลักษณ์อักษรเท่านั้น ห้ามนำไปใช้สแกน โจมตี หรือเจาะระบบของผู้อื่นโดยไม่ได้รับอนุญาต ความรับผิดชอบทางกฎหมายทั้งหมดที่เกิดจากการใช้งานเครื่องมือนี้ตกเป็นของผู้ใช้งานแต่เพียงผู้เดียว**
+**`apex` เป็นเครื่องมือด้าน Offensive Security ใช้ทดสอบเฉพาะกับระบบที่คุณเป็นเจ้าของ หรือระบบที่ได้รับอนุญาตเป็นลายลักษณ์อักษรเท่านั้น ห้ามนำไปใช้สแกน โจมตี หรือเจาะระบบของผู้อื่นโดยไม่ได้รับอนุญาต ความรับผิดชอบทางกฎหมายทั้งหมดที่เกิดจากการใช้งานเครื่องมือนี้ตกเป็นของผู้ใช้งานแต่เพียงผู้เดียว**
