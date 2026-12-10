@@ -2,7 +2,6 @@
 
 <img src="docs/assets/apex-logo.png" width="128" alt="apex logo" />
 
-# `apex`
 
 **Autonomous, evidence-backed offensive security platform written in Rust & Next.js**
 
