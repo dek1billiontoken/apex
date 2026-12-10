@@ -134,6 +134,16 @@ fn test_validate_exec_request_and_scope_canon() {
         ..Default::default()
     };
     assert!(validate_exec_request(&mut too_long).is_err());
+
+    let entry_count = (MAX_SCOPE_BYTES / 200) + 10;
+    let mut over_bytes = ExecRequest {
+        argv: vec!["ls".to_string()],
+        scope_domains: (0..entry_count)
+            .map(|i| format!("h{i:04}-{}.example.com", "x".repeat(180)))
+            .collect(),
+        ..Default::default()
+    };
+    assert!(validate_exec_request(&mut over_bytes).is_err());
 }
 
 #[test]
@@ -371,4 +381,381 @@ async fn test_runner_server_routes_and_auth() {
         .await
         .unwrap();
     assert_eq!(ok.status(), reqwest::StatusCode::OK);
+}
+
+fn table_resolver(answers: HashMap<String, Vec<String>>) -> apex_sandbox::policy::ResolverFn {
+    let answers = Arc::new(answers);
+    Arc::new(move |host: &str| {
+        let answers = Arc::clone(&answers);
+        let host = host.to_string();
+        Box::pin(async move {
+            match answers.get(&host) {
+                Some(ips) => Ok(ips
+                    .iter()
+                    .map(|s| s.parse::<IpAddr>().expect("valid test ip"))
+                    .collect()),
+                None => Err(format!("lookup {host}: no such host")),
+            }
+        })
+    })
+}
+
+fn dns_policy(cidrs: &[&str], answers: HashMap<String, Vec<String>>) -> EgressPolicy {
+    let cidrs: Vec<String> = cidrs.iter().map(|s| s.to_string()).collect();
+    let mut p = EgressPolicy::new("dns-egress", &["allowed.example".to_string()], &cidrs, None)
+        .expect("valid dns policy");
+    p.resolver = Some(table_resolver(answers));
+    p
+}
+
+#[tokio::test]
+async fn test_check_url_denies_on_dns_error_and_empty_answer() {
+    let mut answers = HashMap::new();
+    answers.insert("empty.allowed.example".to_string(), vec![]);
+    let p = dns_policy(&[], answers);
+
+    let err_nx = p
+        .check_url("http://nxdomain.allowed.example/")
+        .await
+        .expect_err("nxdomain must be denied");
+    assert!(err_nx.contains("egress denied"), "got {err_nx}");
+    assert!(
+        err_nx.contains("lookup nxdomain.allowed.example: no such host"),
+        "got {err_nx}"
+    );
+
+    let err_empty = p
+        .check_url("https://empty.allowed.example/x")
+        .await
+        .expect_err("empty answer must be denied");
+    assert!(err_empty.contains("egress denied"), "got {err_empty}");
+    assert!(!err_empty.contains("<nil>"), "got {err_empty}");
+}
+
+#[tokio::test]
+async fn test_check_url_denies_dual_a_with_metadata_or_private() {
+    let mut answers = HashMap::new();
+    answers.insert(
+        "imds-first.allowed.example".into(),
+        vec!["169.254.169.254".into(), "93.184.216.34".into()],
+    );
+    answers.insert(
+        "public-first.allowed.example".into(),
+        vec!["93.184.216.34".into(), "169.254.169.254".into()],
+    );
+    answers.insert(
+        "private.allowed.example".into(),
+        vec!["93.184.216.34".into(), "10.0.0.7".into()],
+    );
+    answers.insert(
+        "v6-imds.allowed.example".into(),
+        vec!["93.184.216.34".into(), "fd00:ec2::254".into()],
+    );
+    let p = dns_policy(&[], answers);
+    for host in ["imds-first", "public-first", "private", "v6-imds"] {
+        let u = format!("http://{host}.allowed.example/latest/meta-data/");
+        let err = p.check_url(&u).await.expect_err(&format!("{u} must be denied"));
+        assert!(err.contains("egress denied"), "{u}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn test_check_url_allows_when_every_answer_allowed() {
+    let mut answers = HashMap::new();
+    answers.insert(
+        "public.allowed.example".into(),
+        vec!["93.184.216.34".into(), "93.184.216.35".into()],
+    );
+    answers.insert(
+        "scoped.allowed.example".into(),
+        vec!["10.0.0.7".into(), "93.184.216.34".into()],
+    );
+    let p = dns_policy(&["10.0.0.0/24"], answers);
+    for u in ["http://public.allowed.example/", "http://scoped.allowed.example/"] {
+        p.check_url(u).await.expect(&format!("{u} should be allowed"));
+    }
+}
+
+#[tokio::test]
+async fn test_check_url_dual_stack_and_ipv6_policy() {
+    let mut answers = HashMap::new();
+    for (k, v) in [
+        ("dual-v4-first.allowed.example", vec!["93.184.216.34", "2600:9000:2091:e400:1c:2adc:4dc0:93a1"]),
+        ("dual-v6-first.allowed.example", vec!["2600:9000:2091:e400:1c:2adc:4dc0:93a1", "93.184.216.34"]),
+        ("v6-only.allowed.example", vec!["2600:9000:2091:e400:1c:2adc:4dc0:93a1"]),
+        ("v6-multi.allowed.example", vec!["2600:9000:2091:e400:1c:2adc:4dc0:93a1", "2606:2800:220:1:248:1893:25c8:1946"]),
+        ("badv4-goodv6.allowed.example", vec!["10.0.0.7", "2600:9000:2091:e400:1c:2adc:4dc0:93a1"]),
+        ("ula.allowed.example", vec!["93.184.216.34", "fc00::1"]),
+        ("linklocal.allowed.example", vec!["93.184.216.34", "fe80::1"]),
+        ("loopback6.allowed.example", vec!["93.184.216.34", "::1"]),
+        ("nat64.allowed.example", vec!["93.184.216.34", "64:ff9b::a9fe:a9fe"]),
+        ("nat64-local.allowed.example", vec!["93.184.216.34", "64:ff9b:1::1"]),
+        ("sixtofour.allowed.example", vec!["93.184.216.34", "2002:a9fe:a9fe::1"]),
+        ("teredo.allowed.example", vec!["93.184.216.34", "2001::1"]),
+        ("bench6.allowed.example", vec!["93.184.216.34", "2001:2::1"]),
+        ("doc6.allowed.example", vec!["93.184.216.34", "2001:db8::1"]),
+        ("doc6-new.allowed.example", vec!["93.184.216.34", "3fff::1"]),
+        ("mapped-imds.allowed.example", vec!["93.184.216.34", "::ffff:169.254.169.254"]),
+        ("mapped-loopback.allowed.example", vec!["93.184.216.34", "::ffff:127.0.0.1"]),
+    ] {
+        answers.insert(k.to_string(), v.into_iter().map(String::from).collect());
+    }
+    let p = dns_policy(&[], answers);
+
+    for host in ["dual-v4-first", "dual-v6-first", "v6-only", "v6-multi"] {
+        let u = format!("https://{host}.allowed.example/");
+        p.check_url(&u).await.expect(&format!("{u} should be allowed"));
+    }
+
+    for host in [
+        "ula", "linklocal", "loopback6", "nat64", "nat64-local",
+        "sixtofour", "teredo", "bench6", "doc6", "doc6-new",
+        "mapped-imds", "mapped-loopback",
+    ] {
+        let u = format!("https://{host}.allowed.example/");
+        let err = p.check_url(&u).await.expect_err(&format!("{u} must be denied"));
+        assert!(err.contains("egress denied"), "{u}: {err}");
+    }
+
+    // Literal public IPv6 URLs require explicit ScopeCIDRs.
+    let lit_err = p
+        .check_url("https://[2600:9000:2091:e400:1c:2adc:4dc0:93a1]/")
+        .await
+        .expect_err("literal public IPv6 without ScopeCIDRs must be denied");
+    assert!(lit_err.contains("egress denied"));
+
+    // resolve_and_check prefers IPv4 over IPv6 even when AAAA comes first, and falls back to allowed IPv6.
+    assert_eq!(
+        p.resolve_and_check("dual-v6-first.allowed.example").await.unwrap().to_string(),
+        "93.184.216.34"
+    );
+    assert_eq!(
+        p.resolve_and_check("v6-only.allowed.example").await.unwrap().to_string(),
+        "2600:9000:2091:e400:1c:2adc:4dc0:93a1"
+    );
+    assert_eq!(
+        p.resolve_and_check("badv4-goodv6.allowed.example").await.unwrap().to_string(),
+        "2600:9000:2091:e400:1c:2adc:4dc0:93a1"
+    );
+    assert_eq!(
+        p.resolve_and_check("v6-multi.allowed.example").await.unwrap().to_string(),
+        "2600:9000:2091:e400:1c:2adc:4dc0:93a1"
+    );
+
+    // Never overrides both default-allowed public IPv6 and explicit ScopeCIDRs.
+    let mut never_ans = HashMap::new();
+    never_ans.insert(
+        "never6.allowed.example".into(),
+        vec!["2600:9000:2091:e400:1c:2adc:4dc0:93a1".into()],
+    );
+    let mut with_never = dns_policy(&["2600:9000::/32"], never_ans);
+    with_never.never = vec!["2600:9000::/32".parse().unwrap()];
+    assert!(with_never.check_url("https://never6.allowed.example/").await.is_err());
+    assert!(with_never.resolve_and_check("never6.allowed.example").await.is_err());
+}
+
+#[tokio::test]
+async fn test_host_in_scope_preserves_never_prefixes() {
+    let mut p = EgressPolicy::new(
+        "task",
+        &["owned.invalid".to_string()],
+        &["0.0.0.0/0".to_string()],
+        None,
+    )
+    .unwrap();
+    p.never = vec!["10.0.0.0/8".parse().unwrap()];
+    let mut ans = HashMap::new();
+    ans.insert("owned.invalid".into(), vec!["10.1.2.3".into()]);
+    p.resolver = Some(table_resolver(ans));
+
+    assert!(!p.host_in_scope("10.1.2.3"));
+    assert!(p.host_in_scope("198.51.100.1"));
+    for host in ["10.1.2.3", "owned.invalid"] {
+        assert!(p.resolve_and_check(host).await.is_err(), "dial allowed {host}");
+        assert!(p.check_url(&format!("http://{host}/")).await.is_err(), "URL allowed {host}");
+    }
+}
+
+fn bracket_ip(h: &str) -> String {
+    if let Ok(IpAddr::V6(_)) = h.parse::<IpAddr>() {
+        format!("[{h}]")
+    } else {
+        h.to_string()
+    }
+}
+
+#[tokio::test]
+async fn test_egress_policy_nat64_and_mapped_forms() {
+    let refused = [
+        "64:ff9b::7f00:1",
+        "64:ff9b::127.0.0.1",
+        "64:FF9B::7F00:1",
+        "0064:ff9b:0000:0000:0000:0000:7f00:0001",
+        "64:ff9b::",
+        "64:ff9b::a00:1",
+        "64:ff9b::ac10:1",
+        "64:ff9b::c0a8:101",
+        "64:ff9b::6440:1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::a83f:8110",
+        "64:ff9b::6464:64c8",
+        "64:ff9b::e000:1",
+        "64:ff9b::ffff:ffff",
+        "::ffff:127.0.0.1",
+        "::ffff:a9fe:a9fe",
+        "::ffff:10.0.0.1",
+    ];
+    let allowed = [
+        "64:ff9b::cb00:710a",
+        "64:ff9b::1:0:0",
+        "64:ff9a:ffff:ffff:ffff:ffff:7f00:1",
+        "2001:db8::1",
+    ];
+
+    struct Case<'a> {
+        name: &'a str,
+        cidrs: &'a [&'a str],
+        never: &'a [&'a str],
+        allowed: &'a [&'a str],
+        refused: &'a [&'a str],
+    }
+
+    let cases = [
+        Case {
+            name: "::/0",
+            cidrs: &["::/0"],
+            never: &[],
+            allowed: &allowed,
+            refused: &refused,
+        },
+        Case {
+            name: "64:ff9b::/96",
+            cidrs: &["64:ff9b::/96"],
+            never: &[],
+            allowed: &["64:ff9b::cb00:710a"],
+            refused: &refused,
+        },
+        Case {
+            name: "IPv4 scope",
+            cidrs: &["::/0", "10.0.0.0/8"],
+            never: &[],
+            allowed: &["::ffff:10.0.0.1", "10.0.0.1", "64:ff9b::cb00:710a"],
+            refused: &["64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::ac10:1", "127.0.0.1"],
+        },
+        Case {
+            name: "NAT64 scope",
+            cidrs: &["64:ff9b::a00:0/104", "64:ff9b::a9fe:a9fe/128", "64:ff9b::cb00:7100/120"],
+            never: &[],
+            allowed: &["64:ff9b::cb00:710a"],
+            refused: &["64:ff9b::a00:1", "64:ff9b::a9fe:a9fe", "10.0.0.1"],
+        },
+        Case {
+            name: "never",
+            cidrs: &["::/0", "169.254.0.0/16", "198.51.100.0/24"],
+            never: &["169.254.0.0/16", "198.51.100.0/24"],
+            allowed: &["64:ff9b::cb00:710a"],
+            refused: &["64:ff9b::a9fe:a9fe", "169.254.169.254", "64:ff9b::c633:6407", "198.51.100.7"],
+        },
+        Case {
+            name: "IPv4 only",
+            cidrs: &["10.0.0.0/8", "203.0.113.0/24"],
+            never: &[],
+            allowed: &["10.0.0.1", "203.0.113.10", "::ffff:203.0.113.10"],
+            refused: &["127.0.0.1", "169.254.169.254", "192.168.1.1", "100.64.0.1", "64:ff9b::a00:1", "64:ff9b::cb00:710a"],
+        },
+    ];
+
+    for c in cases {
+        let cidrs: Vec<String> = c.cidrs.iter().map(|s| s.to_string()).collect();
+        let mut p = EgressPolicy::new("nat64", &[], &cidrs, None).unwrap();
+        for n in c.never {
+            p.never.push(n.parse().unwrap());
+        }
+        for h in c.allowed {
+            p.resolve_and_check(h)
+                .await
+                .expect(&format!("{}: resolve_and_check({h}) want allowed", c.name));
+            p.check_url(&format!("http://{}/", bracket_ip(h)))
+                .await
+                .expect(&format!("{}: check_url({h}) want allowed", c.name));
+        }
+        for h in c.refused {
+            assert!(
+                p.resolve_and_check(&bracket_ip(h)).await.is_err(),
+                "{}: resolve_and_check({h}) want denied",
+                c.name
+            );
+            assert!(
+                p.check_url(&format!("http://{}:8080/", bracket_ip(h)))
+                    .await
+                    .is_err(),
+                "{}: check_url({h}) want denied",
+                c.name
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_egress_policy_nat64_answers_and_dial_pinned() {
+    let mut answers = HashMap::new();
+    answers.insert("private.allowed.example".into(), vec!["64:ff9b::a00:7".into()]);
+    answers.insert("imds.allowed.example".into(), vec!["64:ff9b::a9fe:a9fe".into()]);
+    answers.insert("public.allowed.example".into(), vec!["64:ff9b::cb00:710a".into()]);
+    answers.insert(
+        "mixed.allowed.example".into(),
+        vec!["64:ff9b::a9fe:a9fe".into(), "64:ff9b::cb00:710a".into()],
+    );
+    answers.insert(
+        "v4mixed.allowed.example".into(),
+        vec!["64:ff9b::a00:7".into(), "203.0.113.10".into()],
+    );
+
+    let mut p = dns_policy(&["::/0"], answers.clone());
+    for h in ["private", "imds"] {
+        let host = format!("{h}.allowed.example");
+        assert!(p.resolve_and_check(&host).await.is_err());
+        assert!(p.check_url(&format!("https://{host}/")).await.is_err());
+    }
+    assert_eq!(
+        p.resolve_and_check("public.allowed.example").await.unwrap().to_string(),
+        "64:ff9b::cb00:710a"
+    );
+    p.check_url("https://public.allowed.example/").await.unwrap();
+
+    // resolve_and_check picks the allowed answer; check_url pins nothing and refuses mixed.
+    assert_eq!(
+        p.resolve_and_check("mixed.allowed.example").await.unwrap().to_string(),
+        "64:ff9b::cb00:710a"
+    );
+    assert!(p.check_url("https://mixed.allowed.example/").await.is_err());
+    assert_eq!(
+        p.resolve_and_check("v4mixed.allowed.example").await.unwrap().to_string(),
+        "203.0.113.10"
+    );
+    assert!(p.check_url("https://v4mixed.allowed.example/").await.is_err());
+
+    // Without IPv6 scope a NAT64 answer stays denied.
+    let p_no_v6 = dns_policy(&[], answers);
+    assert!(p_no_v6.resolve_and_check("public.allowed.example").await.is_err());
+
+    // dial_pinned must never invoke dialer for refused NAT64 / private targets.
+    let dialled = Arc::new(Mutex::new(Vec::<String>::new()));
+    let dialled_c = Arc::clone(&dialled);
+    p.dialer = Some(Arc::new(move |sa| {
+        let dialled_c = Arc::clone(&dialled_c);
+        Box::pin(async move {
+            dialled_c.lock().unwrap().push(sa.to_string());
+            Err("mock dial".to_string())
+        })
+    }));
+    for h in [
+        "64:ff9b::a9fe:a9fe",
+        "[64:ff9b::7f00:1]",
+        "64:ff9b::169.254.169.254",
+        "private.allowed.example",
+    ] {
+        assert!(p.dial_pinned(h, 443, "test").await.is_err());
+    }
+    assert!(dialled.lock().unwrap().is_empty(), "dialer must not be called for refused targets");
 }
