@@ -157,7 +157,8 @@ async fn migrations_fail_closed() {
     d.close().await;
 
     let edited: &'static str = Box::leak(format!("-- edited\n{PROBE}").into_boxed_str());
-    let cases: Vec<(&str, Vec<(&str, &str)>, Vec<&str>)> = vec![
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, Vec<&'a str>);
+    let cases: Vec<Case> = vec![
         (
             "checksum changed",
             with_probe(&[("0003_probe.sql", edited)]),
