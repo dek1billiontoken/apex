@@ -435,8 +435,8 @@ pub fn traffic_summary(input: &FindingTraffic) -> FindingTraffic {
 pub type BindFuture = Pin<Box<dyn Future<Output = Result<FindingTraffic, String>> + Send>>;
 
 /// Binds traffic refs to a finding atomically (Go: `evidenceStore().Bind`).
-/// The Rust evidence store is not backed by the server's Postgres yet, so the
-/// caller supplies the binder.
+/// Injected so tests can run without a database; production uses
+/// [`evidence_bind_fn`].
 pub type BindFn = Arc<dyn Fn(i64, Vec<TrafficRef>) -> BindFuture + Send + Sync>;
 
 /// Supplies the caller's run context for each tool call (Go: the
@@ -505,6 +505,28 @@ async fn run_bind_finding_traffic(
         },
         Err(e) => ApexToolResult::errorf(e),
     }
+}
+
+/// The server's [`BindFn`]: `Server::evidence.bind` (Go: `s.evidenceStore().Bind`).
+pub fn evidence_bind_fn(srv: &Server) -> BindFn {
+    let store = srv.evidence.clone();
+    Arc::new(move |finding_id, refs| {
+        let store = store.clone();
+        Box::pin(async move {
+            store
+                .bind(finding_id, refs)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    })
+}
+
+/// `bind_finding_traffic` wired to the server's evidence store
+/// (Go: `s.toolBindFindingTraffic()`). This is the tool to register next to the
+/// other orchestration tools once the Rust server has a tool registry.
+pub fn bind_finding_traffic_tool(srv: Arc<Server>, caller_ctx: CallerCtxFn) -> Arc<dyn ApexCoreTool> {
+    let bind = evidence_bind_fn(&srv);
+    tool_bind_finding_traffic(srv, caller_ctx, bind)
 }
 
 /// `bind_finding_traffic`: binds verified HTTP traffic to a registered finding.

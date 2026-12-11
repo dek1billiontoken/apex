@@ -376,59 +376,294 @@ pub async fn delete_finding(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Go `evidenceError`: 404 for a missing finding/binding, 409 for a stale
+/// version or archive state, 422 for everything else.
+fn evidence_error(err: apex_db::DbError) -> ApiError {
+    use apex_db::DbError;
+    let status = match &err {
+        DbError::FindingNotFound | DbError::EvidenceNotFound => StatusCode::NOT_FOUND,
+        DbError::EvidenceConflict | DbError::TaskArchiveState => StatusCode::CONFLICT,
+        _ => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    ApiError::new(status, err.to_string())
+}
+
+#[derive(Deserialize, Default)]
+pub struct FindingTrafficQuery {
+    #[serde(default)]
+    pub context_task: Option<String>,
+    #[serde(default)]
+    pub side: Option<String>,
+    #[serde(default)]
+    pub download: Option<String>,
+    #[serde(default)]
+    pub offset: Option<String>,
+    #[serde(default)]
+    pub length: Option<String>,
+}
+
+/// Go `findingTrafficAccess`: the finding must exist and, when a context task
+/// is given, belong to it or (read-only) to one of its source tasks.
+async fn finding_traffic_access(
+    srv: &Server,
+    id: i64,
+    context_task: Option<&str>,
+    write: bool,
+) -> ApiResult<()> {
+    if id <= 0 {
+        return Err(ApiError::bad_request("invalid finding id"));
+    }
+    let finding = srv
+        .db()
+        .get_finding(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("finding not found"))?;
+    let Some(raw) = context_task.filter(|t| !t.is_empty()) else {
+        return Ok(());
+    };
+    // m.ResolveTask: "active" is the active task, anything else a task id.
+    let task_id = if raw == "active" {
+        srv.engine.active_task_id()
+    } else {
+        raw.parse::<i64>().ok()
+    };
+    let task = match task_id {
+        Some(tid) => srv.db().get_task(tid).await?,
+        None => None,
+    };
+    let Some(task) = task else {
+        return Err(ApiError::not_found("context task not found"));
+    };
+    let (_, inherited, allowed) =
+        crate::finding_workflow::finding_provenance_in_task(Some(&task), finding.task_id);
+    if !allowed {
+        return Err(ApiError::not_found("finding not available in task context"));
+    }
+    if write && inherited {
+        return Err(ApiError::forbidden(
+            "inherited findings are read-only; modify them in the source task",
+        ));
+    }
+    Ok(())
+}
+
+fn traffic_summary_json(list: &apex_db::finding_traffic::FindingTraffic) -> ApiResult<Json<Value>> {
+    ok_json(crate::finding_workflow::traffic_summary(list))
+}
+
 pub async fn get_finding_traffic(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
+    Query(q): Query<FindingTrafficQuery>,
 ) -> ApiResult<Json<Value>> {
-    let ft = srv.db().get_finding_traffic(id).await?;
-    ok_json(ft)
+    finding_traffic_access(&srv, id, q.context_task.as_deref(), false).await?;
+    let list = srv
+        .db()
+        .get_finding_traffic(id)
+        .await
+        .map_err(evidence_error)?;
+    traffic_summary_json(&list)
 }
 
 pub async fn bind_finding_traffic(
-    State(_srv): State<Arc<Server>>,
+    State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
-    Json(_body): Json<Value>,
+    Query(q): Query<FindingTrafficQuery>,
+    body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    ok_json(json!({ "ok": true, "finding_id": id }))
+    finding_traffic_access(&srv, id, q.context_task.as_deref(), true).await?;
+    #[derive(Deserialize)]
+    struct Body {
+        #[serde(default)]
+        traffic_refs: Vec<apex_db::finding_traffic::TrafficRef>,
+    }
+    if body.len() > 1 << 20 {
+        return Err(ApiError::bad_request("invalid body"));
+    }
+    let body: Body =
+        serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("invalid body"))?;
+    if body.traffic_refs.is_empty() {
+        return Err(ApiError::bad_request("no traffic selected"));
+    }
+    let list = srv
+        .evidence
+        .bind(id, body.traffic_refs)
+        .await
+        .map_err(evidence_error)?;
+    traffic_summary_json(&list)
+}
+
+#[derive(Deserialize)]
+struct EditFindingTrafficBody {
+    version: Option<i64>,
+    role: Option<String>,
+    note: Option<String>,
+    binding_ids: Option<Vec<String>>,
+}
+
+async fn edit_finding_traffic_inner(
+    srv: &Server,
+    id: i64,
+    binding_id: i64,
+    q: &FindingTrafficQuery,
+    method: &axum::http::Method,
+    body: &[u8],
+) -> ApiResult<Json<Value>> {
+    finding_traffic_access(srv, id, q.context_task.as_deref(), true).await?;
+    let bad = || ApiError::bad_request("version and a valid request body are required");
+    if body.len() > 1 << 20 {
+        return Err(bad());
+    }
+    let body: EditFindingTrafficBody = serde_json::from_slice(body).map_err(|_| bad())?;
+    let version = body.version.ok_or_else(bad)?;
+    let mut order: Option<Vec<i64>> = None;
+    let mut binding_id = binding_id;
+    if method == axum::http::Method::PUT {
+        let raw = body
+            .binding_ids
+            .as_ref()
+            .ok_or_else(|| ApiError::bad_request("binding_ids is required"))?;
+        let mut ids = Vec::with_capacity(raw.len());
+        for r in raw {
+            match r.parse::<i64>() {
+                Ok(v) if v > 0 => ids.push(v),
+                _ => return Err(ApiError::bad_request("invalid binding id")),
+            }
+        }
+        order = Some(ids);
+        binding_id = 0;
+    } else if binding_id <= 0 {
+        return Err(ApiError::bad_request("invalid binding id"));
+    }
+    srv.db()
+        .edit_finding_traffic(
+            id,
+            binding_id,
+            version,
+            body.role.as_deref(),
+            body.note.as_deref(),
+            method == axum::http::Method::DELETE,
+            order.as_deref(),
+        )
+        .await
+        .map_err(evidence_error)?;
+    let list = srv
+        .db()
+        .get_finding_traffic(id)
+        .await
+        .map_err(evidence_error)?;
+    traffic_summary_json(&list)
 }
 
 pub async fn edit_finding_traffic(
     State(srv): State<Arc<Server>>,
-    Path((id, _binding_id)): Path<(i64, i64)>,
+    method: axum::http::Method,
+    Path((id, binding_id)): Path<(i64, i64)>,
+    Query(q): Query<FindingTrafficQuery>,
+    body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    let ft = srv.db().get_finding_traffic(id).await?;
-    ok_json(ft)
+    edit_finding_traffic_inner(&srv, id, binding_id, &q, &method, &body).await
 }
 
 pub async fn reorder_finding_traffic(
     State(srv): State<Arc<Server>>,
+    method: axum::http::Method,
     Path(id): Path<i64>,
+    Query(q): Query<FindingTrafficQuery>,
+    body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    let ft = srv.db().get_finding_traffic(id).await?;
-    ok_json(ft)
+    edit_finding_traffic_inner(&srv, id, 0, &q, &method, &body).await
 }
 
 pub async fn get_finding_traffic_detail(
     State(srv): State<Arc<Server>>,
     Path((id, binding_id)): Path<(i64, i64)>,
+    Query(q): Query<FindingTrafficQuery>,
 ) -> ApiResult<Json<Value>> {
-    let ft = srv.db().get_finding_traffic(id).await?;
-    let item = ft
-        .bindings
-        .into_iter()
-        .find(|b| b.id == binding_id)
-        .ok_or_else(|| ApiError::not_found("finding traffic binding not found"))?;
-    ok_json(item)
+    use crate::evidence_store::read_evidence_preview;
+    finding_traffic_access(&srv, id, q.context_task.as_deref(), false).await?;
+    if binding_id <= 0 {
+        return Err(ApiError::bad_request("invalid binding id"));
+    }
+    let dir = srv.evidence.dir.clone();
+    let result = srv
+        .evidence
+        .with_binding(id, binding_id, |b| async move {
+            let snapshot = b.snapshot.clone();
+            let previews = tokio::task::spawn_blocking(move || {
+                Ok::<_, apex_db::DbError>((
+                    read_evidence_preview(&dir, &snapshot, "request", 0, 8192)?,
+                    read_evidence_preview(&dir, &snapshot, "response", 0, 8192)?,
+                ))
+            })
+            .await
+            .map_err(|e| apex_db::DbError::Other(e.to_string()))??;
+            Ok(json!({ "binding": b, "request": previews.0, "response": previews.1 }))
+        })
+        .await
+        .map_err(evidence_error)?;
+    ok_json(result)
 }
 
 pub async fn get_finding_traffic_body(
-    State(_srv): State<Arc<Server>>,
-    Path((_id, _binding_id)): Path<(i64, i64)>,
+    State(srv): State<Arc<Server>>,
+    Path((id, binding_id)): Path<(i64, i64)>,
+    Query(q): Query<FindingTrafficQuery>,
 ) -> ApiResult<Response> {
-    Ok(Response::builder()
-        .status(StatusCode::NOT_FOUND)
-        .body(axum::body::Body::from("traffic body not available"))
-        .unwrap())
+    use crate::evidence_store::read_evidence_preview;
+    finding_traffic_access(&srv, id, q.context_task.as_deref(), false).await?;
+    if binding_id <= 0 {
+        return Err(ApiError::bad_request("invalid binding id"));
+    }
+    let side = q.side.clone().unwrap_or_default();
+    // Resolve the binding under the evidence lock, then read the blob without
+    // it: both paths below are O(body size) and would otherwise stall every
+    // evidence write for as long as the client takes to receive the data.
+    let b = srv
+        .evidence
+        .binding(id, binding_id)
+        .await
+        .map_err(evidence_error)?;
+    if q.download.as_deref() == Some("1") {
+        let (file, length) = srv
+            .evidence
+            .open_body(&b.snapshot, &side)
+            .map_err(evidence_error)?;
+        let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header("X-Content-Type-Options", "nosniff")
+            .header(
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"evidence-{binding_id}-{side}.bin\""),
+            )
+            .header(header::CONTENT_LENGTH, length.to_string())
+            .body(axum::body::Body::from_stream(stream))
+            .map_err(|e| ApiError::internal(e.to_string()));
+    }
+    let parse = |raw: &Option<String>, def: i64| -> ApiResult<i64> {
+        match raw.as_deref().filter(|r| !r.is_empty()) {
+            None => Ok(def),
+            Some(r) => r.parse::<i64>().map_err(|e| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("strconv.ParseInt: parsing {r:?}: {e}"),
+                )
+            }),
+        }
+    };
+    let offset = parse(&q.offset, 0)?;
+    let length = parse(&q.length, 8192)?;
+    let dir = srv.evidence.dir.clone();
+    let preview = tokio::task::spawn_blocking(move || {
+        read_evidence_preview(&dir, &b.snapshot, &side, offset, length)
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(evidence_error)?;
+    use axum::response::IntoResponse;
+    Ok(ok_json(preview)?.into_response())
 }
 
 pub async fn intents(

@@ -1,4 +1,5 @@
 pub mod customtool;
+pub mod evidence_store;
 pub mod fact_input_schema;
 pub mod finding_retest_sandbox;
 pub mod finding_traffic_export;
@@ -74,6 +75,7 @@ use crate::auth::AuthState;
 use crate::broadcast::Broadcaster;
 use crate::chatbridge::ChatBridgeRunner;
 use crate::engine::Engine;
+use crate::evidence_store::EvidenceStore;
 use crate::execpriv::{ExecPrivilege, IsolationStatus};
 use crate::manager::Manager;
 use crate::notifier::Notifier;
@@ -117,6 +119,9 @@ pub struct Server {
     pub notifier: Arc<Notifier>,
     pub chatbridge: Arc<ChatBridgeRunner>,
     pub task_archives: Arc<TaskArchiveManager>,
+    /// Postgres-backed finding evidence store (Go: `s.evidenceStore()`).
+    pub evidence: EvidenceStore,
+    evidence_gc: tokio_util::sync::CancellationToken,
     pub ready_pg: ReadyCache,
     pub skill_dir: PathBuf,
     pub data_dir: PathBuf,
@@ -154,7 +159,12 @@ impl Server {
         let chatbridge = ChatBridgeRunner::new(mgr.db.clone());
         let task_archives = TaskArchiveManager::from_env();
 
-        Ok(Arc::new(Self {
+        let evidence = EvidenceStore::new(
+            mgr.db.clone(),
+            mgr.traffic.clone(),
+            mgr.data_dir.join("evidence"),
+        );
+        let srv = Arc::new(Self {
             mgr,
             engine,
             auth,
@@ -164,6 +174,8 @@ impl Server {
             notifier,
             chatbridge,
             task_archives,
+            evidence,
+            evidence_gc: tokio_util::sync::CancellationToken::new(),
             ready_pg: ReadyCache::new(),
             skill_dir,
             data_dir,
@@ -175,7 +187,10 @@ impl Server {
             shared_browser_lock_timeout: opts.shared_browser_lock_timeout,
             sandbox_client: opts.sandbox_client,
             sandbox_mode: opts.sandbox_mode,
-        }))
+        });
+        // Go: seedFindingWorkflowTools runs in the tool seeding sequence at startup.
+        finding_workflow::seed_finding_workflow_tools(&srv).await;
+        Ok(srv)
     }
 
     pub fn db(&self) -> &apex_db::DB {
@@ -198,6 +213,9 @@ impl Server {
         self.install_chat_bridge_handlers();
         let _ = self.chatbridge.start();
         let _ = self.task_archives.start(self.clone());
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::spawn(self.evidence.clone().run_gc(self.evidence_gc.clone()));
+        }
     }
 
     /// Registers the chat bridge commands, the text handler and the approval
@@ -229,6 +247,7 @@ impl Server {
         self.notifier.stop();
         self.chatbridge.stop();
         self.task_archives.stop();
+        self.evidence_gc.cancel();
     }
 
     pub async fn wait(&self, timeout: Duration) -> Result<(), String> {
