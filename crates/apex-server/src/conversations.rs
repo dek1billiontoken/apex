@@ -227,7 +227,7 @@ fn spawn_turn(
     })
 }
 
-fn load_profile_usable(profile: &apex_db::config::LLMProfile) -> bool {
+pub(crate) fn load_profile_usable(profile: &apex_db::config::LLMProfile) -> bool {
     let cfg = apex_agent::provider::ProviderConfig::config_from(
         &profile.format,
         &profile.model,

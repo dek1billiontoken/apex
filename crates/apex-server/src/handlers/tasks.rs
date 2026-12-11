@@ -68,6 +68,15 @@ pub async fn create_task(
         .db()
         .create_task_with_options(&body.description, &body.goal, opts)
         .await?;
+    // Admission (concurrency limit, FIFO queue) and the engine start run in the
+    // background: the response does not wait for the first planner round.
+    let rt = srv.runtime.clone();
+    let task_id = task.id;
+    tokio::spawn(async move {
+        if let Err(e) = rt.admit_new_task(task_id).await {
+            tracing::warn!(task_id, err = %e, "[admission] could not queue the new task");
+        }
+    });
     created_json(task)
 }
 
@@ -83,12 +92,51 @@ pub async fn get_task(
     ok_json(task)
 }
 
+/// Deletes a task: delete barrier, stop the main-agent chat, drain running
+/// operations (bounded), remove sandbox resources and the rows, then stop and
+/// join the task's loops (Go `pgDeleteTask`). A failure before the commit
+/// restores the execution barrier from the persisted row.
 pub async fn delete_task(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    srv.engine.cancel_task(id);
-    srv.db().delete_task(id).await?;
+    const DRAIN: std::time::Duration = std::time::Duration::from_secs(10);
+    {
+        let _conc = srv.engine.conc.lock().await;
+        if srv.engine.is_deleting(id) || !srv.engine.begin_delete(id) {
+            return Err(ApiError::conflict("task is being deleted"));
+        }
+    }
+    let abort = |srv: Arc<Server>| async move {
+        let _conc = srv.engine.conc.lock().await;
+        let keep = match srv.db().get_task(id).await {
+            Ok(Some(t)) => t.paused || t.queued,
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        srv.engine.abort_delete(id, keep);
+    };
+    srv.engine.cancel_chat(&format!("task:{id}"));
+    if !srv.runtime.wait_task_quiescent(id, DRAIN).await {
+        abort(srv.clone()).await;
+        return Err(ApiError::conflict(
+            "task still has running agents; deletion cancelled",
+        ));
+    }
+    if let Some(client) = &srv.sandbox_client
+        && srv.sandbox_mode == apex_sandbox::MODE_REQUIRED
+    {
+        match tokio::time::timeout(std::time::Duration::from_secs(10), client.delete(&id.to_string())).await {
+            Ok(Err(e)) => tracing::warn!(task_id = id, err = %e, "[sandbox] delete task container resources"),
+            Err(_) => tracing::warn!(task_id = id, "[sandbox] delete task container resources timed out"),
+            Ok(Ok(_)) => {}
+        }
+    }
+    if let Err(e) = srv.db().delete_task(id).await {
+        abort(srv.clone()).await;
+        return Err(e.into());
+    }
+    srv.runtime.stop_task(id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -860,22 +908,68 @@ pub async fn update_task_llm_profiles(
     ok_json(task)
 }
 
+/// `GET /api/tasks/{id}/llm/resolution`: which LLM the main agent, planner and
+/// worker of a task will use, and why (Go `taskLLMResolutionHandler`).
 pub async fn task_llm_resolution(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
+    use crate::task_resolution::{resolve_task_role_llm, EnvironmentLlm, TaskChain};
     let task = srv
         .db()
         .get_task(id)
         .await?
         .ok_or_else(|| ApiError::not_found("task not found"))?;
-    ok_json(json!({
-        "task_id": id,
-        "llm_profile_ids": task.llm_profile_ids,
-        "active_llm_profile_id": task.active_llm_profile_id,
-        "llm_failover_state": task.llm_failover_state,
-        "llm_failover_reason": task.llm_failover_reason,
-    }))
+    let db = srv.db();
+    let internal = |what: &str, e: apex_db::DbError| ApiError::internal(format!("{what}: {e}"));
+    let global = db
+        .active_profile()
+        .await
+        .map_err(|e| internal("load global LLM profile", e))?;
+    let chain_profile = match (task.llm_profile_ids.is_empty(), task.active_llm_profile_id) {
+        (false, Some(pid)) => Some(
+            db.profile_by_id(pid)
+                .await
+                .map_err(|e| internal("load task LLM profile", e))?,
+        ),
+        _ => None,
+    };
+    let env_cfg = apex_agent::provider::ProviderConfig::from_env();
+    let mut roles = serde_json::Map::new();
+    for role in ["mainagent", "planner", "worker"] {
+        let agent = db
+            .get_agent_by_key(role)
+            .await
+            .map_err(|e| internal(&format!("load agent {role:?}"), e))?;
+        let agent_profile = match agent.and_then(|a| a.llm_profile_id) {
+            Some(pid) => db
+                .profile_by_id(pid)
+                .await
+                .map_err(|e| internal("load agent LLM profile", e))?,
+            None => None,
+        };
+        let chain = if task.llm_profile_ids.is_empty() {
+            TaskChain::Unset
+        } else if task.active_llm_profile_id.is_none() {
+            TaskChain::Exhausted
+        } else {
+            TaskChain::Active(chain_profile.as_ref().and_then(|p| p.as_ref()))
+        };
+        let env = env_cfg.as_ref().map(|c| EnvironmentLlm {
+            name: "",
+            format: c.provider(),
+            model: &c.model,
+        });
+        let r = resolve_task_role_llm(
+            agent_profile.as_ref(),
+            chain,
+            global.as_ref(),
+            env,
+            crate::conversations::load_profile_usable,
+        );
+        roles.insert(role.to_string(), serde_json::to_value(r).unwrap_or(Value::Null));
+    }
+    ok_json(Value::Object(roles))
 }
 
 pub async fn control_intent(

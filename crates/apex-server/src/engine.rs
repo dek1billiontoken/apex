@@ -44,6 +44,10 @@ pub struct Engine {
     /// The cause the last `cancel_exec` / work control recorded per task or intent.
     pub(crate) exec_causes: Mutex<HashMap<i64, AbortCause>>,
     pub(crate) work_causes: Mutex<HashMap<i64, (String, AbortCause)>>,
+    /// Why a running work was stopped from outside (pause / cancel control,
+    /// planner kill): kept until the run settles and reads it
+    /// (`take_work_stop`), since a token carries no cause.
+    pub(crate) work_stops: Mutex<HashMap<i64, (String, AbortCause)>>,
     /// Serializes lifecycle transitions (pause, resume, admission, delete),
     /// the Go `Server.concMu`.
     pub(crate) conc: tokio::sync::Mutex<()>,
@@ -82,6 +86,7 @@ impl Engine {
             budget_source: RwLock::new(Arc::new(apex_agent::budget::budgets_from_env)),
             exec_causes: Mutex::new(HashMap::new()),
             work_causes: Mutex::new(HashMap::new()),
+            work_stops: Mutex::new(HashMap::new()),
             conc: tokio::sync::Mutex::new(()),
             settle_host: RwLock::new(None),
         }
@@ -107,6 +112,85 @@ impl Engine {
         let tok = CancellationToken::new();
         self.task_tokens.lock().insert(task_id, tok.clone());
         tok
+    }
+
+    /// The task's live exec token (Go `execContextFor`): the existing one while
+    /// it is uncancelled, else a fresh one. While the task is paused it hands
+    /// out an already-cancelled token, so a claim that raced the pause never
+    /// starts work (`paused_race_guard`).
+    pub fn exec_token_for(&self, task_id: i64) -> CancellationToken {
+        let mut toks = self.task_tokens.lock();
+        if self.is_paused(task_id) {
+            let t = CancellationToken::new();
+            t.cancel();
+            self.exec_causes
+                .lock()
+                .insert(task_id, apex_agent::cancelcause::abort_paused_race_guard());
+            return t;
+        }
+        if let Some(t) = toks.get(&task_id)
+            && !t.is_cancelled()
+        {
+            return t.clone();
+        }
+        let t = CancellationToken::new();
+        toks.insert(task_id, t.clone());
+        self.exec_causes.lock().remove(&task_id);
+        t
+    }
+
+    /// Drops every exec token and recorded cause of a task (Go `StopTask`
+    /// bookkeeping), cancelling the token first.
+    pub fn forget_task_exec(&self, task_id: i64, cause: AbortCause) {
+        self.exec_causes.lock().insert(task_id, cause);
+        if let Some(t) = self.task_tokens.lock().remove(&task_id) {
+            t.cancel();
+        }
+        self.exec_causes.lock().remove(&task_id);
+        self.paused.lock().remove(&task_id);
+        self.settling.lock().remove(&task_id);
+        self.deadline.lock().remove(&task_id);
+        self.stamped.lock().remove(&task_id);
+        self.inflight.lock().remove(&task_id);
+        self.coord_started.lock().remove(&task_id);
+        self.budgets.lock().remove(&task_id);
+    }
+
+    /// Registers the cancel token of the work running `intent_id`.
+    pub fn install_intent_token(&self, intent_id: i64, tok: CancellationToken) {
+        self.intent_tokens.lock().insert(intent_id, tok);
+    }
+
+    /// Removes the live control handle once the work has returned (Go
+    /// `detachWork`): cancels the token (release) and returns the cause a
+    /// pause/cancel control recorded for it.
+    pub fn detach_intent(&self, intent_id: i64) -> Option<(String, AbortCause)> {
+        if let Some(t) = self.intent_tokens.lock().remove(&intent_id) {
+            t.cancel();
+        }
+        self.work_causes.lock().remove(&intent_id);
+        self.work_stops.lock().remove(&intent_id)
+    }
+
+    /// The (action, cause) an outside stop recorded for a work (`pause`,
+    /// `cancel` or `kill`), without consuming it.
+    pub fn peek_work_stop(&self, intent_id: i64) -> Option<(String, AbortCause)> {
+        self.work_stops.lock().get(&intent_id).cloned()
+    }
+
+    /// Cancels the work of one intent with `cause` (the planner's kill_work).
+    pub fn kill_work(&self, intent_id: i64) -> Result<(), String> {
+        if !self.intent_tokens.lock().contains_key(&intent_id) {
+            return Err(format!(
+                "intent {intent_id} currently has no running work (it may have finished or was never claimed)"
+            ));
+        }
+        self.work_stops.lock().insert(
+            intent_id,
+            ("kill".to_string(), apex_agent::cancelcause::abort_killed_by_planner()),
+        );
+        self.cancel_intent(intent_id);
+        Ok(())
     }
 
     pub fn cancel_task(&self, task_id: i64) {
@@ -225,6 +309,21 @@ impl Engine {
         drop(g);
         self.cancel_exec(task_id, apex_agent::cancelcause::abort_task_deleted());
         true
+    }
+
+    /// Releases the delete barrier of a delete that did not commit (Go
+    /// `AbortDelete`); the pause is kept when the persisted row is paused/queued.
+    pub fn abort_delete(&self, task_id: i64, keep_paused: bool) {
+        let mut g = self.gate.lock();
+        g.deleting.remove(&task_id);
+        if !keep_paused {
+            self.paused.lock().remove(&task_id);
+        }
+    }
+
+    /// Releases the delete barrier after a committed delete.
+    pub fn finish_delete(&self, task_id: i64) {
+        self.gate.lock().deleting.remove(&task_id);
     }
 
     pub fn is_deleting(&self, task_id: i64) -> bool {

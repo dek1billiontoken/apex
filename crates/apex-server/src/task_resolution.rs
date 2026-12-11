@@ -4,8 +4,8 @@
 //! the active global profile, then the environment configuration. The Go code
 //! loads the rows from the database; this port takes the already-loaded profiles
 //! and a provider-validity check, so the decision itself is testable. The
-//! database-backed handler (`GET /api/tasks/{id}/llm/resolution`) still returns
-//! the task's profile fields from `handlers/tasks.rs`; wiring this in is open.
+//! database-backed handler (`GET /api/tasks/{id}/llm/resolution`, in
+//! `handlers/tasks.rs`) loads the rows and calls [`resolve_task_role_llm`] per role.
 
 use apex_db::config::LLMProfile;
 use serde::Serialize;
