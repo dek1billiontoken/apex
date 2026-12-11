@@ -667,8 +667,11 @@ mod tests {
         build_findings_evidence_zip(&zip_path, &[f1, f2], &stage, Utc::now()).unwrap();
         let entries = validate_zip_file(&zip_path).unwrap();
 
-        assert!(entries.iter().any(|e| e.ends_with(".md")));
-        assert!(entries.iter().any(|e| e.ends_with("-2.md")));
+        // Same title, different ids: finding_filename appends `_<id>`, so each gets its own report.
+        let md: Vec<_> = entries.iter().filter(|e| e.ends_with(".md")).collect();
+        assert_eq!(md.len(), 2, "{md:?}");
+        assert!(md.iter().any(|e| e.ends_with("_1.md")));
+        assert!(md.iter().any(|e| e.ends_with("_2.md")));
         assert!(entries.contains(&"evidence/1/11/manifest.json".to_string()));
         assert!(entries.contains(&"evidence/1/11/request.http".to_string()));
         assert!(entries.contains(&"evidence/1/11/request.bin".to_string()));
