@@ -1,3 +1,4 @@
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -6,6 +7,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::error::{created_json, ok_json, ApiError, ApiResult};
+use crate::task_control;
 use crate::Server;
 
 pub async fn list_tasks(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
@@ -311,6 +313,9 @@ pub struct ControlBody {
     pub action: String,
     #[serde(default)]
     pub mode: String,
+    /// Required for an intent cancel (the deletion reason).
+    #[serde(default)]
+    pub reason: String,
 }
 
 pub async fn control_task(
@@ -318,35 +323,60 @@ pub async fn control_task(
     Path(id): Path<i64>,
     Json(body): Json<ControlBody>,
 ) -> ApiResult<Json<Value>> {
-    apply_task_control(&srv, id, &body.action, &body.mode).await?;
+    if matches!(body.action.as_str(), "pause" | "resume" | "resume_planning") {
+        let result = task_control::apply_task_control(&srv, id, &body.action).await?;
+        return ok_json(json!({
+            "ok": true,
+            "task_id": id,
+            "action": body.action,
+            "id": result.id,
+            "paused": result.paused,
+            "queued": result.queued,
+            "status": result.status,
+        }));
+    }
+    apply_legacy_task_control(&srv, id, &body.action, &body.mode).await?;
     ok_json(json!({ "ok": true, "task_id": id, "action": body.action }))
 }
 
 #[derive(Deserialize)]
 pub struct BatchControlBody {
-    pub task_ids: Vec<i64>,
-    pub action: String,
     #[serde(default)]
-    pub mode: String,
+    pub task_ids: Vec<String>,
+    #[serde(default)]
+    pub action: String,
 }
 
 pub async fn control_tasks_batch(
     State(srv): State<Arc<Server>>,
-    Json(body): Json<BatchControlBody>,
+    raw: Bytes,
 ) -> ApiResult<Json<Value>> {
-    for &id in &body.task_ids {
-        let _ = apply_task_control(&srv, id, &body.action, &body.mode).await;
+    if raw.len() > task_control::MAX_BATCH_CONTROL_BODY {
+        return Err(ApiError::bad_request(
+            "bad json: http: request body too large",
+        ));
     }
-    ok_json(json!({ "ok": true, "count": body.task_ids.len() }))
+    let body: BatchControlBody = serde_json::from_slice(&raw)
+        .map_err(|e| ApiError::bad_request(format!("bad json: {e}")))?;
+    if body.action != "pause" && body.action != "resume" {
+        return Err(ApiError::bad_request("action must be pause|resume"));
+    }
+    let ids = task_control::normalize_batch_task_ids(&body.task_ids);
+    if ids.is_empty() || ids.len() > task_control::MAX_BATCH_CONTROL_IDS {
+        return Err(ApiError::bad_request(format!(
+            "task_ids count must be 1-{}",
+            task_control::MAX_BATCH_CONTROL_IDS
+        )));
+    }
+    let items = task_control::control_batch_items(&srv, &ids, &body.action).await;
+    ok_json(json!({ "items": items }))
 }
 
-async fn apply_task_control(srv: &Server, id: i64, action: &str, mode: &str) -> ApiResult<()> {
+/// The pre-existing control actions that are not part of the Go
+/// `applyTaskControl` (start/enqueue and stop/cancel).
+async fn apply_legacy_task_control(srv: &Server, id: i64, action: &str, mode: &str) -> ApiResult<()> {
     match action {
-        "pause" => {
-            srv.db().set_paused(id, true).await?;
-            srv.engine.cancel_task(id);
-        }
-        "resume" | "start" | "enqueue" => {
+        "start" | "enqueue" => {
             srv.db().set_paused(id, false).await?;
             let m = if mode.is_empty() { "explore" } else { mode };
             srv.db().enqueue(id, m).await?;
@@ -850,13 +880,32 @@ pub async fn task_llm_resolution(
 
 pub async fn control_intent(
     State(srv): State<Arc<Server>>,
-    Path((_id, iid)): Path<(i64, i64)>,
+    Path((id, iid)): Path<(i64, i64)>,
     Json(body): Json<ControlBody>,
 ) -> ApiResult<Json<Value>> {
-    if body.action == "stop" || body.action == "cancel" {
-        srv.engine.cancel_intent(iid);
+    if srv.db().get_task(id).await?.is_none() {
+        return Err(ApiError::not_found("task not found"));
     }
-    ok_json(json!({ "ok": true, "intent_id": iid, "action": body.action }))
+    let Some(_op) = srv.engine.begin_task_op_guard(id) else {
+        return Err(ApiError::conflict("task is being deleted; cannot control intents"));
+    };
+    if iid <= 0 {
+        return Err(ApiError::bad_request("bad intent id"));
+    }
+    if body.action == "stop" {
+        // Legacy alias kept from the earlier port: stop the intent's run.
+        srv.engine.cancel_intent(iid);
+        return ok_json(json!({ "ok": true, "intent_id": iid, "action": body.action }));
+    }
+    if !matches!(body.action.as_str(), "pause" | "resume" | "cancel") {
+        return Err(ApiError::bad_request("action must be pause|resume|cancel"));
+    }
+    // Every control failure is reported as a conflict with its message.
+    let result =
+        task_control::apply_intent_control(&srv, id, iid, &body.action, &body.reason, &body.mode)
+            .await
+            .map_err(|e| ApiError::conflict(e.message))?;
+    ok_json(result)
 }
 
 #[derive(Deserialize)]
