@@ -27,6 +27,7 @@ axum.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+encoding_rs = "0.8"
 flate2.workspace = true
 futures.workspace = true
 hex.workspace = true
@@ -35,6 +36,7 @@ http.workspace = true
 ipnet.workspace = true
 nix.workspace = true
 parking_lot.workspace = true
+regex.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -47,6 +49,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
+zip = { version = "2.6", default-features = false, features = ["deflate", "bzip2", "zstd"] }
 
 [dev-dependencies]
 tower = "0.5"
