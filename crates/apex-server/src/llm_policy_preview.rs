@@ -4,8 +4,7 @@
 //! requests to the provider. It uses the runtime policy resolver
 //! (`apex_support::llmpolicy`, the one `ProviderConfig::cache_policy` calls), so
 //! the answer matches what a saved profile with the same settings would do. The HTTP route
-//! (POST /api/llm/policy) still needs to call this function; see the handler in
-//! `handlers/llm.rs`, which is currently a placeholder.
+//! (POST /api/llm/policy) is `handlers/llm.rs::preview_llm_policy`.
 
 use apex_agent::provider::ProviderConfig;
 use apex_support::llmpolicy::{Options, Policy};

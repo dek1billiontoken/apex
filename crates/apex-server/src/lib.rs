@@ -59,6 +59,8 @@ pub mod task_archives;
 pub mod task_resolution;
 pub mod task_control;
 pub mod task_llm;
+pub mod runtime_live;
+pub mod task_runtime;
 pub mod traffic_har;
 pub mod traffic_hooks;
 pub mod traffic_ingest;
@@ -112,6 +114,7 @@ impl Default for ServerOptions {
 pub struct Server {
     pub mgr: Arc<Manager>,
     pub engine: Arc<Engine>,
+    pub runtime: Arc<task_runtime::TaskRuntime>,
     pub auth: Arc<AuthState>,
     pub broadcaster: Arc<Broadcaster>,
     pub orchestrator: Arc<Orchestrator>,
@@ -133,6 +136,7 @@ pub struct Server {
     pub shared_browser_lock_timeout: Duration,
     pub sandbox_client: Option<Arc<apex_sandbox::Client>>,
     pub sandbox_mode: String,
+    pub llm_source: std::sync::OnceLock<Arc<runtime_live::DbTaskLlmSource>>,
 }
 
 impl Server {
@@ -154,6 +158,8 @@ impl Server {
         let engine = Engine::new(mgr.clone());
         let broadcaster = Arc::new(Broadcaster::new());
         let orchestrator = Orchestrator::new(mgr.clone(), engine.clone(), broadcaster.clone());
+        let runtime = task_runtime::TaskRuntime::new(engine.clone(), mgr.clone(), broadcaster.clone());
+        runtime.set_sandbox(opts.sandbox_client.clone(), &opts.sandbox_mode);
         let scheduler = Scheduler::new();
         let notifier = Notifier::new(mgr.db.clone());
         let chatbridge = ChatBridgeRunner::new(mgr.db.clone());
@@ -167,6 +173,7 @@ impl Server {
         let srv = Arc::new(Self {
             mgr,
             engine,
+            runtime,
             auth,
             broadcaster,
             orchestrator,
@@ -187,9 +194,12 @@ impl Server {
             shared_browser_lock_timeout: opts.shared_browser_lock_timeout,
             sandbox_client: opts.sandbox_client,
             sandbox_mode: opts.sandbox_mode,
+            llm_source: std::sync::OnceLock::new(),
         });
         // Go: seedFindingWorkflowTools runs in the tool seeding sequence at startup.
         finding_workflow::seed_finding_workflow_tools(&srv).await;
+        let source = runtime_live::install(&srv);
+        let _ = srv.llm_source.set(source);
         Ok(srv)
     }
 
@@ -208,6 +218,14 @@ impl Server {
 
     /// Starts the background scheduler, notifier, chatbridge, and task archive workers.
     pub fn start_background_services(self: &Arc<Self>) {
+        if let Some(source) = self.llm_source.get() {
+            let runner = runtime_live::RuntimeConversationRunner::new(self.clone(), source.clone());
+            let _ = conversations::set_conversation_runner(runner);
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let rt = self.runtime.clone();
+            handle.spawn(async move { rt.revive_running().await });
+        }
         let _ = self.scheduler.start(self.clone());
         let _ = self.notifier.start();
         self.install_chat_bridge_handlers();
@@ -225,11 +243,14 @@ impl Server {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let backend = Arc::new(chatbridge_commands::DbBridgeBackend::new(
-            self.chatbridge.db().clone(),
-            self.chatbridge.clone(),
-            handle,
-        ));
+        let backend = Arc::new(
+            chatbridge_commands::DbBridgeBackend::new(
+                self.chatbridge.db().clone(),
+                self.chatbridge.clone(),
+                handle.clone(),
+            )
+            .with_task_runtime(runtime_live::BridgeTaskRuntime::new(self.clone(), handle)),
+        );
         let commands = chatbridge_commands::BridgeCommands::new(backend.clone());
         let approvals = chatbridge_approvals::ChatBridgeApprovals::new(backend);
         let mut set = commands.handlers();
@@ -252,6 +273,7 @@ impl Server {
 
     pub async fn wait(&self, timeout: Duration) -> Result<(), String> {
         self.stop_background_services();
+        self.runtime.shutdown(timeout).await?;
         self.engine.wait(timeout).await
     }
 

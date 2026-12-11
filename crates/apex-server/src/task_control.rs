@@ -431,8 +431,11 @@ impl Engine {
                     "intent {intent_id} is executing the {running} operation"
                 ));
             }
-            g.insert(intent_id, (action.to_string(), cause));
+            g.insert(intent_id, (action.to_string(), cause.clone()));
         }
+        self.work_stops
+            .lock()
+            .insert(intent_id, (action.to_string(), cause));
         self.cancel_intent(intent_id);
         // The control reservation lasts only until the cancelled run settles.
         self.work_causes.lock().remove(&intent_id);

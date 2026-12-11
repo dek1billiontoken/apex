@@ -46,11 +46,45 @@ pub async fn test_llm(
     ok_json(json!({ "ok": true }))
 }
 
+/// Largest accepted policy preview body (Go `http.MaxBytesReader(64<<10)`).
+const MAX_POLICY_PREVIEW_BODY: usize = 64 << 10;
+
+/// `POST /api/llm/policy`: previews the policy of draft settings. Any decode or
+/// settings error is a 400 carrying the message; the answer is the `Policy`.
 pub async fn preview_llm_policy(
     State(_srv): State<Arc<Server>>,
-    Json(body): Json<apex_llmpolicy::Options>,
+    body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    ok_json(json!({ "options": body }))
+    policy_preview_value(&body).map(Json)
+}
+
+fn policy_preview_value(body: &[u8]) -> ApiResult<Value> {
+    if body.len() > MAX_POLICY_PREVIEW_BODY {
+        return Err(ApiError::bad_request("http: request body too large"));
+    }
+    let policy = crate::llm_policy_preview::preview_llm_policy_json(body)
+        .map_err(ApiError::bad_request)?;
+    serde_json::to_value(policy).map_err(|e| ApiError::internal(e.to_string()))
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn preview_answers_with_the_policy_object() {
+        let v = policy_preview_value(br#"{"provider":"openai","base_url":"https://api.openai.com/v1"}"#)
+            .expect("valid draft");
+        assert!(v.get("platform").is_some(), "{v}");
+        assert!(v.get("prompt_cache_key").is_some());
+    }
+
+    #[test]
+    fn preview_rejects_bad_json_and_oversize_bodies() {
+        assert_eq!(policy_preview_value(b"{").unwrap_err().status, StatusCode::BAD_REQUEST);
+        let big = vec![b' '; MAX_POLICY_PREVIEW_BODY + 1];
+        assert_eq!(policy_preview_value(&big).unwrap_err().status, StatusCode::BAD_REQUEST);
+    }
 }
 
 pub async fn list_profiles(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
