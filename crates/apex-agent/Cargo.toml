@@ -9,6 +9,7 @@ anyhow = "1.0"
 apex-llmrec = { path = "../apex-llmrec" }
 apex-sidequestion = { path = "../apex-sidequestion" }
 apex-support = { path = "../apex-support" }
+apex-sandbox = { path = "../apex-sandbox" }
 async-trait = "0.1"
 base64 = "0.22"
 bytes = "1.12"

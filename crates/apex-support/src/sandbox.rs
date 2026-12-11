@@ -39,10 +39,10 @@ impl EgressPolicy {
         let addrs = tokio::net::lookup_host((host, 0))
             .await
             .map_err(|e| e.to_string())?;
-        for addr in addrs {
-            return Ok(addr.ip());
-        }
-        Err(format!("no addresses resolved for {}", host))
+        addrs
+            .map(|addr| addr.ip())
+            .next()
+            .ok_or_else(|| format!("no addresses resolved for {}", host))
     }
 }
 
