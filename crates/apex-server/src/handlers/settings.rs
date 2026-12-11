@@ -231,41 +231,6 @@ pub async fn notify_retry_delivery(
     ok_json(json!({ "ok": true, "id": id }))
 }
 
-pub async fn chat_bridge_list(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
-    let mut out = Vec::new();
-    for kind in apex_chatbridge::kinds() {
-        if let Ok(b) = srv.db().chat_bridge_by_kind(kind).await {
-            let mut val = serde_json::to_value(b).unwrap_or(Value::Null);
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert(
-                    "status".to_string(),
-                    serde_json::to_value(srv.chatbridge.status(kind)).unwrap_or(Value::Null),
-                );
-            }
-            out.push(val);
-        }
-    }
-    ok_json(out)
-}
-
-pub async fn chat_bridge_save(
-    State(srv): State<Arc<Server>>,
-    Path(kind): Path<String>,
-    Json(mut b): Json<apex_db::chat_bridges::ChatBridge>,
-) -> ApiResult<Json<Value>> {
-    b.kind = kind.clone();
-    let saved = srv.db().save_chat_bridge(&b, false).await?;
-    srv.chatbridge.reload(&kind);
-    ok_json(saved)
-}
-
-pub async fn chat_bridge_test(
-    State(_srv): State<Arc<Server>>,
-    Path(kind): Path<String>,
-) -> ApiResult<Json<Value>> {
-    ok_json(json!({ "ok": true, "kind": kind }))
-}
-
 pub async fn sync_ss_status(State(_srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
     ok_json(json!({ "configured": false }))
 }
