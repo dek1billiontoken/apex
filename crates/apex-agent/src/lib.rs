@@ -51,6 +51,7 @@ pub mod providerstop;
 pub mod retester;
 pub mod runinfo;
 pub mod sandbox;
+pub mod sandbox_shell;
 pub mod scan_ingest;
 pub mod scan_ingest_tool;
 pub mod session;
