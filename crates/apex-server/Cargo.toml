@@ -16,6 +16,8 @@ apex-config = { path = "../apex-config" }
 apex-db = { path = "../apex-db" }
 apex-egress = { path = "../apex-egress" }
 apex-llmpolicy = { path = "../apex-llmpolicy" }
+apex-llmpool = { path = "../apex-llmpool" }
+apex-llmrec = { path = "../apex-llmrec" }
 apex-notify = { path = "../apex-notify" }
 apex-report = { path = "../apex-report" }
 apex-sandbox.workspace = true
@@ -23,6 +25,7 @@ apex-support = { path = "../apex-support" }
 apex-traffic = { path = "../apex-traffic" }
 
 anyhow.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 bytes.workspace = true

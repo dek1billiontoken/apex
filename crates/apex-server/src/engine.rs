@@ -1,25 +1,69 @@
-use parking_lot::Mutex;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use apex_agent::budget::{Budget, BudgetLedger};
+use apex_agent::cancelcause::AbortCause;
+use parking_lot::{Mutex, RwLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+use crate::engine_timeout::SettleHost;
 use crate::manager::Manager;
 
+/// Where a task's run budget comes from (task budget, intent budget). The
+/// default reads the environment (`budgets_from_env`); tests inject their own.
+pub type BudgetSource = Arc<dyn Fn() -> (Budget, Budget) + Send + Sync>;
+
+/// Admission barrier state shared by `begin_task_operation`, the delete
+/// barrier and the shutdown drain. One lock covers all three so a check and
+/// the in-flight increment that follows it cannot be separated.
+#[derive(Default)]
+pub(crate) struct AdmissionGate {
+    pub(crate) deleting: HashSet<i64>,
+    pub(crate) draining: bool,
+}
+
 pub struct Engine {
-    mgr: Arc<Manager>,
+    pub(crate) mgr: Option<Arc<Manager>>,
     llm_ready: AtomicBool,
     active_task_id: Mutex<Option<i64>>,
     task_tokens: Mutex<HashMap<i64, CancellationToken>>,
-    intent_tokens: Mutex<HashMap<i64, CancellationToken>>,
+    pub(crate) intent_tokens: Mutex<HashMap<i64, CancellationToken>>,
     chat_tokens: Mutex<HashMap<String, CancellationToken>>,
     side_tokens: Mutex<HashMap<String, CancellationToken>>,
+    // ---- task lifecycle / timeout / budget state (engine_timeout.rs, engine_budget.rs, task_control.rs) ----
+    pub(crate) gate: Mutex<AdmissionGate>,
+    pub(crate) paused: Mutex<HashSet<i64>>,
+    pub(crate) settling: Mutex<HashSet<i64>>,
+    pub(crate) inflight: Mutex<HashMap<i64, Arc<AtomicI64>>>,
+    pub(crate) deadline: Mutex<HashMap<i64, i64>>,
+    pub(crate) stamped: Mutex<HashSet<i64>>,
+    pub(crate) coord_started: Mutex<HashSet<i64>>,
+    pub(crate) budgets: Mutex<HashMap<i64, Option<Arc<BudgetLedger>>>>,
+    pub(crate) budget_source: RwLock<BudgetSource>,
+    /// The cause the last `cancel_exec` / work control recorded per task or intent.
+    pub(crate) exec_causes: Mutex<HashMap<i64, AbortCause>>,
+    pub(crate) work_causes: Mutex<HashMap<i64, (String, AbortCause)>>,
+    /// Serializes lifecycle transitions (pause, resume, admission, delete),
+    /// the Go `Server.concMu`.
+    pub(crate) conc: tokio::sync::Mutex<()>,
+    pub(crate) settle_host: RwLock<Option<Arc<dyn SettleHost>>>,
 }
 
 impl Engine {
     pub fn new(mgr: Arc<Manager>) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::build(Some(mgr)))
+    }
+
+    /// An engine with no manager (no database): every database-backed helper
+    /// becomes a no-op. Used by tests and by callers that only need the
+    /// in-memory lifecycle state.
+    pub fn detached() -> Arc<Self> {
+        Arc::new(Self::build(None))
+    }
+
+    fn build(mgr: Option<Arc<Manager>>) -> Self {
+        Self {
             mgr,
             llm_ready: AtomicBool::new(false),
             active_task_id: Mutex::new(None),
@@ -27,7 +71,20 @@ impl Engine {
             intent_tokens: Mutex::new(HashMap::new()),
             chat_tokens: Mutex::new(HashMap::new()),
             side_tokens: Mutex::new(HashMap::new()),
-        })
+            gate: Mutex::new(AdmissionGate::default()),
+            paused: Mutex::new(HashSet::new()),
+            settling: Mutex::new(HashSet::new()),
+            inflight: Mutex::new(HashMap::new()),
+            deadline: Mutex::new(HashMap::new()),
+            stamped: Mutex::new(HashSet::new()),
+            coord_started: Mutex::new(HashSet::new()),
+            budgets: Mutex::new(HashMap::new()),
+            budget_source: RwLock::new(Arc::new(apex_agent::budget::budgets_from_env)),
+            exec_causes: Mutex::new(HashMap::new()),
+            work_causes: Mutex::new(HashMap::new()),
+            conc: tokio::sync::Mutex::new(()),
+            settle_host: RwLock::new(None),
+        }
     }
 
     pub fn ready(&self) -> bool {
@@ -132,5 +189,73 @@ impl Engine {
 
     pub async fn flush_llm_health(&self) {
         let _ = &self.mgr;
+    }
+
+    /// The manager, when the engine has one.
+    pub fn manager(&self) -> Option<&Arc<Manager>> {
+        self.mgr.as_ref()
+    }
+
+    /// Installs the planner-facing side of the settle sequence (final planner
+    /// round, activity emission, terminal state). Without one the engine uses
+    /// the database-backed `DbSettleHost` when it has a manager.
+    pub fn set_settle_host(&self, host: Arc<dyn SettleHost>) {
+        *self.settle_host.write() = Some(host);
+    }
+
+    /// Replaces where run budgets are read from (default: the environment).
+    pub fn set_budget_source(&self, source: BudgetSource) {
+        *self.budget_source.write() = source;
+    }
+
+    // ---- delete barrier / pause (Go BeginDelete, IsDeleting, Pause, Resume, IsPaused) ----
+
+    /// Installs the delete barrier; false when it is already installed.
+    pub fn begin_delete(&self, task_id: i64) -> bool {
+        let mut g = self.gate.lock();
+        if !g.deleting.insert(task_id) {
+            return false;
+        }
+        self.paused.lock().insert(task_id);
+        drop(g);
+        self.cancel_exec(task_id, apex_agent::cancelcause::abort_task_deleted());
+        true
+    }
+
+    pub fn is_deleting(&self, task_id: i64) -> bool {
+        self.gate.lock().deleting.contains(&task_id)
+    }
+
+    /// Pauses a task's execution: marks it paused and cancels its exec token
+    /// with `cause`.
+    pub fn pause(&self, task_id: i64, cause: AbortCause) {
+        self.paused.lock().insert(task_id);
+        self.cancel_exec(task_id, cause);
+    }
+
+    /// Lifts the engine pause. The delete barrier owns the pause once deletion
+    /// starts, so a concurrent resume never clears it.
+    pub fn resume(&self, task_id: i64) {
+        let g = self.gate.lock();
+        if g.deleting.contains(&task_id) {
+            return;
+        }
+        self.paused.lock().remove(&task_id);
+        drop(g);
+    }
+
+    pub fn is_paused(&self, task_id: i64) -> bool {
+        self.paused.lock().contains(&task_id)
+    }
+
+    /// Cancels the task's exec token and remembers why (Go `cancelExec`).
+    pub fn cancel_exec(&self, task_id: i64, cause: AbortCause) {
+        self.exec_causes.lock().insert(task_id, cause);
+        self.cancel_task(task_id);
+    }
+
+    /// The cause recorded by the last `cancel_exec` for the task.
+    pub fn exec_cancel_cause(&self, task_id: i64) -> Option<AbortCause> {
+        self.exec_causes.lock().get(&task_id).cloned()
     }
 }
