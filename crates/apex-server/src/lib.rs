@@ -40,6 +40,7 @@ pub mod envseal;
 pub mod error;
 pub mod execpriv;
 pub mod handlers;
+pub mod intercept_db;
 pub mod isolation;
 pub mod killswitch;
 pub mod login_limit;
@@ -122,6 +123,8 @@ pub struct Server {
     pub scheduler: Arc<Scheduler>,
     pub notifier: Arc<Notifier>,
     pub chatbridge: Arc<ChatBridgeRunner>,
+    /// Tool-call and target-gate interceptor (Go: `Manager.interceptor`).
+    pub interceptor: Arc<apex_intercept::Interceptor>,
     pub task_archives: Arc<TaskArchiveManager>,
     /// Postgres-backed finding evidence store (Go: `s.evidenceStore()`).
     pub evidence: EvidenceStore,
@@ -165,6 +168,9 @@ impl Server {
         let notifier = Notifier::new(mgr.db.clone());
         let chatbridge = ChatBridgeRunner::new(mgr.db.clone());
         let task_archives = TaskArchiveManager::from_env();
+        let interceptor = intercept_db::new_interceptor(mgr.db.clone());
+        let managed_proxy = !mgr.proxy_addr.trim().is_empty();
+        interceptor.set_upstream_proxy_check(Some(Arc::new(move || managed_proxy)));
 
         let evidence = EvidenceStore::new(
             mgr.db.clone(),
@@ -181,6 +187,7 @@ impl Server {
             scheduler,
             notifier,
             chatbridge,
+            interceptor,
             task_archives,
             evidence,
             evidence_gc: tokio_util::sync::CancellationToken::new(),
@@ -250,7 +257,8 @@ impl Server {
                 self.chatbridge.clone(),
                 handle.clone(),
             )
-            .with_task_runtime(runtime_live::BridgeTaskRuntime::new(self.clone(), handle)),
+            .with_task_runtime(runtime_live::BridgeTaskRuntime::new(self.clone(), handle))
+            .with_interceptor(self.interceptor.clone()),
         );
         let commands = chatbridge_commands::BridgeCommands::new(backend.clone());
         let approvals = chatbridge_approvals::ChatBridgeApprovals::new(backend);

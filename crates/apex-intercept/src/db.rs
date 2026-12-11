@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::sync::LazyLock;
 use url::Url;
 
-pub const MODEL_REASON_PREFIX: &str = "[LLM Judge]";
+pub const MODEL_REASON_PREFIX: &str = "[model]";
 pub const TARGET_GATE_DISABLED_REASON: &str = "the target gate was switched off; nothing was pinned";
 
 pub const TARGET_PIN_ACTIVE: &str = "active";
