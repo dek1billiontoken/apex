@@ -396,8 +396,23 @@ pub struct TrafficSnapshot {
     pub status: u16,
 }
 
+/// Binding ids arrive as JSON strings from `apex_db` (Go's `json:",string"`).
+fn i64_from_str_or_num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Num(i64),
+        Str(String),
+    }
+    match Either::deserialize(d)? {
+        Either::Num(n) => Ok(n),
+        Either::Str(s) => s.trim().parse().map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TrafficBinding {
+    #[serde(deserialize_with = "i64_from_str_or_num")]
     pub id: i64,
     pub role: String,
     pub note: String,
@@ -424,6 +439,7 @@ pub struct DBFinding {
     pub traffic_count: usize,
     pub evidence_version: i64,
     pub report_evidence_version: i64,
+    #[serde(default)]
     pub traffic_bindings: Vec<TrafficBinding>,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }

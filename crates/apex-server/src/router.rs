@@ -5,6 +5,9 @@ use axum::Router;
 use std::sync::Arc;
 
 use crate::auth;
+use crate::chatbridge_api;
+use crate::chatupload;
+use crate::conversations;
 use crate::handlers::{
     agents, assets, chat, coverage_frontier, exploration, intercept, llm, settings, tasks,
     traffic, workspace,
@@ -221,9 +224,9 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     api = reg!(api, "/api/notify/channels/{id}/test", post(settings::notify_test_channel), Perm::Authenticated, "POST /api/notify/channels/{id}/test");
     api = reg!(api, "/api/notify/deliveries", get(settings::notify_list_deliveries), Perm::Authenticated, "GET /api/notify/deliveries");
     api = reg!(api, "/api/notify/deliveries/{id}/retry", post(settings::notify_retry_delivery), Perm::Authenticated, "POST /api/notify/deliveries/{id}/retry");
-    api = reg!(api, "/api/chat-bridges", get(settings::chat_bridge_list), Perm::Authenticated, "GET /api/chat-bridges");
-    api = reg!(api, "/api/chat-bridges/{kind}", put(settings::chat_bridge_save), Perm::Authenticated, "PUT /api/chat-bridges/{kind}");
-    api = reg!(api, "/api/chat-bridges/{kind}/test", post(settings::chat_bridge_test), Perm::Authenticated, "POST /api/chat-bridges/{kind}/test");
+    api = reg!(api, "/api/chat-bridges", get(chatbridge_api::chat_bridge_list), Perm::Authenticated, "GET /api/chat-bridges");
+    api = reg!(api, "/api/chat-bridges/{kind}", put(chatbridge_api::chat_bridge_save), Perm::Authenticated, "PUT /api/chat-bridges/{kind}");
+    api = reg!(api, "/api/chat-bridges/{kind}/test", post(chatbridge_api::chat_bridge_test), Perm::Authenticated, "POST /api/chat-bridges/{kind}/test");
     api = reg!(api, "/api/sync/scopesentry/status", get(settings::sync_ss_status), Perm::Authenticated, "GET /api/sync/scopesentry/status");
     api = reg!(api, "/api/sync/scopesentry/datasource", post(settings::sync_ss_datasource), Perm::Authenticated, "POST /api/sync/scopesentry/datasource");
     api = reg!(api, "/api/sync/scopesentry/projects", get(settings::sync_ss_projects), Perm::Authenticated, "GET /api/sync/scopesentry/projects");
@@ -233,16 +236,16 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     // Chat & Conversations
     api = reg!(api, "/api/chat/mentions", get(chat::search_chat_mentions), Perm::Authenticated, "GET /api/chat/mentions");
     api = reg!(api, "/api/chat", post(chat::chat), Perm::Authenticated, "POST /api/chat");
-    api = reg!(api, "/api/chat/upload", post(chat::chat_upload), Perm::Authenticated, "POST /api/chat/upload");
+    api = reg!(api, "/api/chat/upload", post(chatupload::chat_upload).layer(DefaultBodyLimit::max((chatupload::MAX_CHAT_UPLOAD + chatupload::CHAT_UPLOAD_MULTIPART_OVERHEAD) as usize)), Perm::Authenticated, "POST /api/chat/upload");
     api = reg!(api, "/api/tasks/{id}/chat/status", get(chat::task_chat_status), Perm::Authenticated, "GET /api/tasks/{id}/chat/status");
     api = reg!(api, "/api/tasks/{id}/chat/stop", post(chat::stop_chat), Perm::Authenticated, "POST /api/tasks/{id}/chat/stop");
-    api = reg!(api, "/api/conversations", get(chat::list_conversations).post(chat::create_conversation), Perm::Authenticated, "ANY /api/conversations");
-    api = reg!(api, "/api/conversations/delete/batch", post(chat::delete_conversations_batch), Perm::Authenticated, "POST /api/conversations/delete/batch");
-    api = reg!(api, "/api/conversations/{id}", patch(chat::rename_conversation).delete(chat::delete_conversation), Perm::Authenticated, "ANY /api/conversations/{id}");
-    api = reg!(api, "/api/conversations/{id}/profile", patch(chat::update_conversation_profile), Perm::Authenticated, "PATCH /api/conversations/{id}/profile");
-    api = reg!(api, "/api/conversations/{id}/messages", get(chat::conversation_messages).post(chat::send_conversation_message), Perm::Authenticated, "ANY /api/conversations/{id}/messages");
-    api = reg!(api, "/api/conversations/{id}/stop", post(chat::stop_conversation), Perm::Authenticated, "POST /api/conversations/{id}/stop");
-    api = reg!(api, "/api/conversations/{id}/messages/{seq}", get(chat::conversation_msg_detail), Perm::Authenticated, "GET /api/conversations/{id}/messages/{seq}");
+    api = reg!(api, "/api/conversations", get(conversations::list_conversations).post(conversations::create_conversation), Perm::Authenticated, "ANY /api/conversations");
+    api = reg!(api, "/api/conversations/delete/batch", post(conversations::delete_conversations_batch), Perm::Authenticated, "POST /api/conversations/delete/batch");
+    api = reg!(api, "/api/conversations/{id}", patch(conversations::rename_conversation).delete(conversations::delete_conversation), Perm::Authenticated, "ANY /api/conversations/{id}");
+    api = reg!(api, "/api/conversations/{id}/profile", patch(conversations::update_conversation_profile), Perm::Authenticated, "PATCH /api/conversations/{id}/profile");
+    api = reg!(api, "/api/conversations/{id}/messages", get(conversations::conversation_messages).post(conversations::send_conversation_message), Perm::Authenticated, "ANY /api/conversations/{id}/messages");
+    api = reg!(api, "/api/conversations/{id}/stop", post(conversations::stop_conversation), Perm::Authenticated, "POST /api/conversations/{id}/stop");
+    api = reg!(api, "/api/conversations/{id}/messages/{seq}", get(conversations::conversation_msg_detail), Perm::Authenticated, "GET /api/conversations/{id}/messages/{seq}");
     api = reg!(api, "/api/conversations/{id}/target-pins", get(intercept::conv_list_target_pins), Perm::Authenticated, "GET /api/conversations/{id}/target-pins");
     api = reg!(api, "/api/conversations/{id}/target-pins/{pid}/revoke", post(intercept::conv_revoke_target_pin), Perm::Authenticated, "POST /api/conversations/{id}/target-pins/{pid}/revoke");
 

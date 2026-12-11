@@ -6,6 +6,7 @@ pub mod harness;
 pub mod intercept;
 pub mod knowledge;
 pub mod llm;
+pub mod llm_wire;
 pub mod llmpolicy;
 pub mod sandbox;
 pub mod transcript;

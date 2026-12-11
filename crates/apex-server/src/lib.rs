@@ -1,8 +1,15 @@
 pub mod customtool;
+pub mod evidence_store;
+pub mod fact_input_schema;
+pub mod finding_export;
 pub mod finding_retest_sandbox;
 pub mod finding_traffic_export;
 pub mod finding_verification;
 pub mod finding_workflow;
+pub mod goal_gate;
+pub mod llm_affinity;
+pub mod llm_credential_route;
+pub mod llm_policy_preview;
 pub mod mcp_sandbox;
 pub mod mcpdiscover;
 pub mod proxy_pool;
@@ -13,18 +20,29 @@ pub mod sharedbrowser_cdp_proxy;
 pub mod sharedbrowser_guard;
 pub mod sync_scopesentry;
 pub mod target_fingerprint;
+pub mod agent_session;
+pub mod agent_tools;
+pub mod ask_operator;
 pub mod auth;
 pub mod broadcast;
 pub mod buildinfo;
 pub mod chatbridge;
+pub mod chatbridge_api;
+pub mod chatbridge_approvals;
+pub mod chatbridge_commands;
+pub mod chatupload;
+pub mod conversations;
 pub mod datadir_private;
 pub mod egress_guard_export;
 pub mod engine;
+pub mod engine_budget;
+pub mod engine_timeout;
 pub mod env_scrub;
 pub mod envseal;
 pub mod error;
 pub mod execpriv;
 pub mod handlers;
+pub mod intercept_db;
 pub mod isolation;
 pub mod killswitch;
 pub mod login_limit;
@@ -37,9 +55,17 @@ pub mod pathconfine;
 pub mod perm;
 pub mod ready;
 pub mod retarget;
+pub mod rootfs;
 pub mod router;
 pub mod scheduler;
+pub mod skill_zip;
 pub mod task_archives;
+pub mod task_resolution;
+pub mod task_control;
+pub mod task_llm;
+pub mod runtime_live;
+pub mod task_runtime;
+pub mod tool_registry;
 pub mod traffic_har;
 pub mod traffic_hooks;
 pub mod traffic_ingest;
@@ -56,6 +82,7 @@ use crate::auth::AuthState;
 use crate::broadcast::Broadcaster;
 use crate::chatbridge::ChatBridgeRunner;
 use crate::engine::Engine;
+use crate::evidence_store::EvidenceStore;
 use crate::execpriv::{ExecPrivilege, IsolationStatus};
 use crate::manager::Manager;
 use crate::notifier::Notifier;
@@ -92,13 +119,19 @@ impl Default for ServerOptions {
 pub struct Server {
     pub mgr: Arc<Manager>,
     pub engine: Arc<Engine>,
+    pub runtime: Arc<task_runtime::TaskRuntime>,
     pub auth: Arc<AuthState>,
     pub broadcaster: Arc<Broadcaster>,
     pub orchestrator: Arc<Orchestrator>,
     pub scheduler: Arc<Scheduler>,
     pub notifier: Arc<Notifier>,
     pub chatbridge: Arc<ChatBridgeRunner>,
+    /// Tool-call and target-gate interceptor (Go: `Manager.interceptor`).
+    pub interceptor: Arc<apex_intercept::Interceptor>,
     pub task_archives: Arc<TaskArchiveManager>,
+    /// Postgres-backed finding evidence store (Go: `s.evidenceStore()`).
+    pub evidence: EvidenceStore,
+    evidence_gc: tokio_util::sync::CancellationToken,
     pub ready_pg: ReadyCache,
     pub skill_dir: PathBuf,
     pub data_dir: PathBuf,
@@ -110,6 +143,11 @@ pub struct Server {
     pub shared_browser_lock_timeout: Duration,
     pub sandbox_client: Option<Arc<apex_sandbox::Client>>,
     pub sandbox_mode: String,
+    pub llm_source: std::sync::OnceLock<Arc<runtime_live::DbTaskLlmSource>>,
+    /// The tool registry (seeded tools, per-run tool factories, role resolution).
+    pub tools: std::sync::OnceLock<Arc<tool_registry::ToolRegistry>>,
+    /// What the live agent sessions run on (set by `runtime_live::install`).
+    pub agent_env: std::sync::OnceLock<Arc<agent_tools::AgentEnv>>,
 }
 
 impl Server {
@@ -131,21 +169,35 @@ impl Server {
         let engine = Engine::new(mgr.clone());
         let broadcaster = Arc::new(Broadcaster::new());
         let orchestrator = Orchestrator::new(mgr.clone(), engine.clone(), broadcaster.clone());
+        let runtime = task_runtime::TaskRuntime::new(engine.clone(), mgr.clone(), broadcaster.clone());
+        runtime.set_sandbox(opts.sandbox_client.clone(), &opts.sandbox_mode);
         let scheduler = Scheduler::new();
         let notifier = Notifier::new(mgr.db.clone());
         let chatbridge = ChatBridgeRunner::new(mgr.db.clone());
         let task_archives = TaskArchiveManager::from_env();
+        let interceptor = intercept_db::new_interceptor(mgr.db.clone());
+        let managed_proxy = !mgr.proxy_addr.trim().is_empty();
+        interceptor.set_upstream_proxy_check(Some(Arc::new(move || managed_proxy)));
 
-        Ok(Arc::new(Self {
+        let evidence = EvidenceStore::new(
+            mgr.db.clone(),
+            mgr.traffic.clone(),
+            mgr.data_dir.join("evidence"),
+        );
+        let srv = Arc::new(Self {
             mgr,
             engine,
+            runtime,
             auth,
             broadcaster,
             orchestrator,
             scheduler,
             notifier,
             chatbridge,
+            interceptor,
             task_archives,
+            evidence,
+            evidence_gc: tokio_util::sync::CancellationToken::new(),
             ready_pg: ReadyCache::new(),
             skill_dir,
             data_dir,
@@ -157,7 +209,16 @@ impl Server {
             shared_browser_lock_timeout: opts.shared_browser_lock_timeout,
             sandbox_client: opts.sandbox_client,
             sandbox_mode: opts.sandbox_mode,
-        }))
+            llm_source: std::sync::OnceLock::new(),
+            tools: std::sync::OnceLock::new(),
+            agent_env: std::sync::OnceLock::new(),
+        });
+        // Go: wireTools + seedOrchestrationTools (which includes seedFindingWorkflowTools).
+        tool_registry::seed_tools(&srv).await;
+        let _ = srv.tools.set(tool_registry::build_registry(&srv));
+        let source = runtime_live::install(&srv);
+        let _ = srv.llm_source.set(source);
+        Ok(srv)
     }
 
     pub fn db(&self) -> &apex_db::DB {
@@ -175,10 +236,49 @@ impl Server {
 
     /// Starts the background scheduler, notifier, chatbridge, and task archive workers.
     pub fn start_background_services(self: &Arc<Self>) {
+        if let Some(source) = self.llm_source.get() {
+            let runner = runtime_live::RuntimeConversationRunner::new(self.clone(), source.clone());
+            let _ = conversations::set_conversation_runner(runner);
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let rt = self.runtime.clone();
+            handle.spawn(async move { rt.revive_running().await });
+        }
         let _ = self.scheduler.start(self.clone());
         let _ = self.notifier.start();
+        self.install_chat_bridge_handlers();
         let _ = self.chatbridge.start();
         let _ = self.task_archives.start(self.clone());
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::spawn(self.evidence.clone().run_gc(self.evidence_gc.clone()));
+        }
+    }
+
+    /// Registers the chat bridge commands, the text handler and the approval
+    /// buttons, and starts the approval pusher. Needs a running tokio runtime;
+    /// without one the bridges keep only their built-in commands.
+    fn install_chat_bridge_handlers(self: &Arc<Self>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let backend = Arc::new(
+            chatbridge_commands::DbBridgeBackend::new(
+                self.chatbridge.db().clone(),
+                self.chatbridge.clone(),
+                handle.clone(),
+            )
+            .with_task_runtime(runtime_live::BridgeTaskRuntime::new(self.clone(), handle))
+            .with_interceptor(self.interceptor.clone()),
+        );
+        let commands = chatbridge_commands::BridgeCommands::new(backend.clone());
+        let approvals = chatbridge_approvals::ChatBridgeApprovals::new(backend);
+        let mut set = commands.handlers();
+        set.callback = Some(approvals.callback());
+        self.chatbridge.set_handlers(Arc::new(move |_kind: &str| set.clone()));
+        tokio::spawn(chatbridge_approvals::run_chat_bridge_approvals(
+            self.chatbridge.clone(),
+            approvals,
+        ));
     }
 
     /// Signals all background workers to stop cleanly.
@@ -187,10 +287,12 @@ impl Server {
         self.notifier.stop();
         self.chatbridge.stop();
         self.task_archives.stop();
+        self.evidence_gc.cancel();
     }
 
     pub async fn wait(&self, timeout: Duration) -> Result<(), String> {
         self.stop_background_services();
+        self.runtime.shutdown(timeout).await?;
         self.engine.wait(timeout).await
     }
 

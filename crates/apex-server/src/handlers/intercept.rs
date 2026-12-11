@@ -1,5 +1,5 @@
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Extension;
 use axum::Json;
 use serde::Deserialize;
@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::auth::SessionClaims;
 use crate::error::{created_json, ok_json, ApiError, ApiResult};
+use crate::login_limit::client_ip;
 use crate::Server;
 
 #[derive(Deserialize)]
@@ -30,10 +31,75 @@ pub async fn intercept_list_rules(State(srv): State<Arc<Server>>) -> ApiResult<J
     ok_json(rules)
 }
 
+/// One rule as the form posts it (Go: `interceptRuleReq`).
+#[derive(Deserialize, Default)]
+pub struct InterceptRuleReq {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub priority: i32,
+    #[serde(default)]
+    pub match_target: String,
+    #[serde(default)]
+    pub match_type: String,
+    #[serde(default)]
+    pub pattern: String,
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub timeout_enabled: bool,
+    #[serde(default)]
+    pub timeout_seconds: i32,
+    #[serde(default)]
+    pub timeout_action: String,
+}
+
+/// Go: `validateInterceptRuleReq`. An allow rule over an argv pattern is held
+/// to the always-allow denylist, so a shell or interpreter can never be
+/// allowed wholesale.
+pub fn validate_intercept_rule_req(req: &InterceptRuleReq) -> Result<(), String> {
+    if req.name.is_empty() {
+        return Err("name cannot be empty".to_string());
+    }
+    if req.match_target != "tool_name" && req.match_target != "tool_input" {
+        return Err("match_target must be tool_name or tool_input".to_string());
+    }
+    match req.match_type.as_str() {
+        "string" | "regex" => {}
+        "argv" => {
+            if req.match_target != "tool_input" {
+                return Err("an argv rule matches tool_input (the Bash command)".to_string());
+            }
+            let tokens = apex_intercept::argv::parse_argv_pattern(&req.pattern)
+                .map_err(|e| format!("invalid argv pattern: {e}"))?;
+            if req.action == "allow" {
+                apex_intercept::argv::check_argv_allow(&tokens)?;
+            }
+        }
+        _ => return Err("match_type must be string, regex or argv".to_string()),
+    }
+    if req.pattern.is_empty() {
+        return Err("pattern cannot be empty".to_string());
+    }
+    if !matches!(req.action.as_str(), "allow" | "deny" | "ask") {
+        return Err("action must be allow, deny or ask".to_string());
+    }
+    if req.match_type == "regex" {
+        regex::Regex::new(&req.pattern)
+            .map_err(|e| format!("pattern is not a valid regular expression: {e}"))?;
+    }
+    Ok(())
+}
+
 pub async fn intercept_create_rule(
     State(srv): State<Arc<Server>>,
-    Json(rule): Json<apex_db::intercept::InterceptRule>,
+    Json(rule): Json<InterceptRuleReq>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    validate_intercept_rule_req(&rule).map_err(ApiError::bad_request)?;
     let created = srv
         .db()
         .create_intercept_rule(
@@ -50,14 +116,16 @@ pub async fn intercept_create_rule(
             &rule.timeout_action,
         )
         .await?;
+    srv.interceptor.invalidate();
     created_json(created)
 }
 
 pub async fn intercept_update_rule(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
-    Json(rule): Json<apex_db::intercept::InterceptRule>,
+    Json(rule): Json<InterceptRuleReq>,
 ) -> ApiResult<Json<Value>> {
+    validate_intercept_rule_req(&rule).map_err(ApiError::bad_request)?;
     let updated = srv
         .db()
         .update_intercept_rule(
@@ -75,6 +143,7 @@ pub async fn intercept_update_rule(
             &rule.timeout_action,
         )
         .await?;
+    srv.interceptor.invalidate();
     ok_json(updated)
 }
 
@@ -83,6 +152,7 @@ pub async fn intercept_delete_rule(
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
     srv.db().delete_intercept_rule(id).await?;
+    srv.interceptor.invalidate();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -92,6 +162,7 @@ pub async fn intercept_toggle_rule(
     Json(body): Json<ToggleBody>,
 ) -> ApiResult<Json<Value>> {
     srv.db().toggle_intercept_rule(id, body.enabled).await?;
+    srv.interceptor.invalidate();
     ok_json(json!({ "ok": true, "id": id, "enabled": body.enabled }))
 }
 
@@ -198,9 +269,25 @@ pub async fn asset_intercept_toggle_rule(
     ok_json(json!({ "ok": true, "id": id, "enabled": body.enabled }))
 }
 
+/// A pending row plus its risk score (Go: `interceptPendingDTO`). The score is
+/// computed on read, never stored.
+fn pending_dto(p: &apex_db::intercept::InterceptPending) -> Value {
+    let input = serde_json::to_vec(&p.tool_input).unwrap_or_default();
+    let (level, score, reasons) = crate::chatbridge_approvals::score_risk_report(&p.tool_name, &input);
+    let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
+    if let Value::Object(m) = &mut v {
+        m.insert(
+            "risk".to_string(),
+            json!({ "level": level, "score": score, "reasons": reasons }),
+        );
+    }
+    v
+}
+
 pub async fn intercept_list_pending(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
     let items = srv.db().list_pending_intercepts().await?;
-    ok_json(items)
+    let out: Vec<Value> = items.iter().map(pending_dto).collect();
+    ok_json(json!({ "pending": out }))
 }
 
 pub async fn intercept_get_one(
@@ -211,66 +298,127 @@ pub async fn intercept_get_one(
         .db()
         .get_intercept_pending(id)
         .await?
-        .ok_or_else(|| ApiError::not_found("intercept request not found"))?;
-    ok_json(item)
+        .ok_or_else(|| ApiError::not_found("not found"))?;
+    ok_json(pending_dto(&item))
 }
+
+/// Go: `maxBatchDecide`.
+const MAX_BATCH_DECIDE: usize = 100;
+
+const SANDBOX_GATE_APPROVAL_NOTE: &str = "Target-gate approval clears the tool approval gate only; in ARTEX_SANDBOX=required mode, worker egress still requires an operator-approved Task Scope entry (POST /api/tasks/{id}/scope) or task allow rule.";
 
 #[derive(Deserialize)]
 pub struct DecideBody {
-    pub action: String,
     #[serde(default)]
-    pub reason: String,
+    pub decision: String, // "allowed" | "denied"
+}
+
+fn decision_allowed(d: &str) -> Result<bool, ApiError> {
+    match d {
+        "allowed" => Ok(true),
+        "denied" => Ok(false),
+        _ => Err(ApiError::bad_request("decision must be allowed or denied")),
+    }
+}
+
+/// Maps `Interceptor::decide` errors like the Go handler: already decided is a
+/// 409, an empty target pin a 422 (the request stays open), the rest a 500.
+fn decide_error(e: &apex_intercept::DecideError) -> ApiError {
+    use apex_intercept::{DbError, DecideError};
+    match e {
+        DecideError::AlreadyDecided => ApiError::conflict(e.to_string()),
+        DecideError::Db(DbError::TargetPinEmpty(_)) => {
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string())
+        }
+        _ => ApiError::internal(e.to_string()),
+    }
+}
+
+fn sandbox_required(srv: &Server) -> bool {
+    srv.sandbox_mode == "required"
 }
 
 pub async fn intercept_decide(
     State(srv): State<Arc<Server>>,
     Extension(claims): Extension<SessionClaims>,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     Json(body): Json<DecideBody>,
 ) -> ApiResult<Json<Value>> {
-    let status = if body.action == "allow" {
-        "approved"
-    } else {
-        "denied"
-    };
-    srv.db()
-        .resolve_intercept_by(id, status, &body.action, &body.reason, "human", &claims.sub, "")
-        .await?;
-    ok_json(json!({ "ok": true, "id": id, "action": body.action }))
+    let allowed = decision_allowed(&body.decision)?;
+    // On a target request "allowed" pins the addresses the request displayed.
+    // Every human decision records who took it and from where.
+    let addr = client_ip(&headers, None, &srv.trusted_proxies);
+    srv.interceptor
+        .decide(id, allowed, &claims.sub, &addr)
+        .await
+        .map_err(|e| decide_error(&e))?;
+    let mut resp = json!({ "ok": true });
+    if allowed && sandbox_required(&srv) {
+        resp["sandbox_egress_note"] = json!(SANDBOX_GATE_APPROVAL_NOTE);
+    }
+    ok_json(resp)
 }
 
 #[derive(Deserialize)]
 pub struct BatchDecideBody {
-    pub ids: Vec<i64>,
-    pub action: String,
     #[serde(default)]
-    pub reason: String,
+    pub ids: Vec<i64>,
+    #[serde(default)]
+    pub decision: String,
 }
 
+/// Applies one human decision to several pending requests. Each id goes through
+/// the same `Interceptor::decide` as the single route; one id failing is
+/// reported for that id and does not stop the others.
 pub async fn intercept_batch_decide(
     State(srv): State<Arc<Server>>,
     Extension(claims): Extension<SessionClaims>,
+    headers: HeaderMap,
     Json(body): Json<BatchDecideBody>,
 ) -> ApiResult<Json<Value>> {
-    let status = if body.action == "allow" {
-        "approved"
-    } else {
-        "denied"
-    };
-    let mut count = 0usize;
+    let allowed = decision_allowed(&body.decision)?;
+    if body.ids.is_empty() || body.ids.len() > MAX_BATCH_DECIDE {
+        return Err(ApiError::bad_request(format!(
+            "ids must list between 1 and {MAX_BATCH_DECIDE} pending ids"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut ids = Vec::with_capacity(body.ids.len());
     for id in &body.ids {
-        if srv
-            .db()
-            .resolve_intercept_by(*id, status, &body.action, &body.reason, "human", &claims.sub, "")
-            .await
-            .is_ok()
-        {
-            count += 1;
+        if *id <= 0 {
+            return Err(ApiError::bad_request(format!("bad pending id {id}")));
+        }
+        if seen.insert(*id) {
+            ids.push(*id);
         }
     }
-    ok_json(json!({ "ok": true, "decided": count }))
+    let addr = client_ip(&headers, None, &srv.trusted_proxies);
+    let mut results = Vec::with_capacity(ids.len());
+    let mut decided = 0usize;
+    for id in &ids {
+        match srv.interceptor.decide(*id, allowed, &claims.sub, &addr).await {
+            Ok(()) => {
+                decided += 1;
+                results.push(json!({ "id": id, "ok": true }));
+            }
+            Err(e) => results.push(json!({ "id": id, "ok": false, "error": e.to_string() })),
+        }
+    }
+    let mut resp = json!({ "decided": decided, "failed": ids.len() - decided, "results": results });
+    if allowed && decided > 0 && sandbox_required(&srv) {
+        resp["sandbox_egress_note"] = json!(SANDBOX_GATE_APPROVAL_NOTE);
+    }
+    ok_json(resp)
 }
 
+/// Places "always allow" rules below every default and manual rule, so any deny
+/// or ask rule that matches the same call wins.
+const ALWAYS_ALLOW_PRIORITY: i32 = -1000;
+
+/// Creates an argv allow rule from a pending Bash request. The request body is
+/// never read: the command comes from the stored row, so a caller cannot choose
+/// what gets allowed. The request itself stays pending.
 pub async fn intercept_always_allow(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
@@ -279,24 +427,46 @@ pub async fn intercept_always_allow(
         .db()
         .get_intercept_pending(id)
         .await?
-        .ok_or_else(|| ApiError::not_found("intercept request not found"))?;
-    let created = srv
+        .ok_or_else(|| ApiError::not_found("not found"))?;
+    if item.status != "pending" {
+        return Err(ApiError::conflict("the request is no longer pending"));
+    }
+    let input = serde_json::to_vec(&item.tool_input).unwrap_or_default();
+    let prefix = apex_intercept::always_allow_prefix(&item.tool_name, &input)
+        .map_err(ApiError::bad_request)?;
+    // The crate's own argv pattern syntax, so the rule compiles when it is loaded.
+    let pattern = apex_intercept::argv::format_argv_pattern(&prefix);
+    for rule in srv.db().list_intercept_rules().await? {
+        if rule.match_type != "argv"
+            || rule.action != "allow"
+            || !rule.enabled
+            || rule.match_target != "tool_input"
+        {
+            continue;
+        }
+        if apex_intercept::argv::parse_argv_pattern(&rule.pattern).is_ok_and(|t| t == prefix) {
+            return ok_json(json!({ "rule": rule, "created": false }));
+        }
+    }
+    // Timeout fields take the rule form's defaults.
+    let rule = srv
         .db()
         .create_intercept_rule(
-            &format!("always-allow-{}", item.tool_name),
-            "tool",
-            "exact",
-            &item.tool_name,
+            &format!("always-allow: {}", prefix.join(" ")),
+            "tool_input",
+            "argv",
+            &pattern,
             "allow",
-            "always allow from operator UI",
-            100,
+            "",
+            ALWAYS_ALLOW_PRIORITY,
             true,
-            false,
-            0,
+            true,
+            60,
             "deny",
         )
         .await?;
-    ok_json(created)
+    srv.interceptor.invalidate();
+    ok_json(json!({ "rule": rule, "created": true }))
 }
 
 pub async fn intercept_history(
@@ -357,23 +527,29 @@ pub async fn intercept_task_pending_summary(
 }
 
 pub async fn intercept_get_tool_config(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
-    let raw = srv
-        .db()
-        .get_setting("intercept.tool_config")
-        .await?
-        .unwrap_or_else(|| "{}".to_string());
-    let val: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-    ok_json(val)
+    let tools = srv
+        .interceptor
+        .get_enabled_tools()
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    ok_json(json!({ "enabled_tools": tools }))
+}
+
+#[derive(Deserialize)]
+pub struct ToolConfigBody {
+    #[serde(default)]
+    pub enabled_tools: Vec<String>,
 }
 
 pub async fn intercept_set_tool_config(
     State(srv): State<Arc<Server>>,
-    Json(body): Json<Value>,
+    Json(body): Json<ToolConfigBody>,
 ) -> ApiResult<Json<Value>> {
-    srv.db()
-        .set_setting("intercept.tool_config", &body.to_string())
-        .await?;
-    ok_json(body)
+    srv.interceptor
+        .set_enabled_tools(&body.enabled_tools)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    ok_json(json!({ "ok": true }))
 }
 
 pub async fn task_list_target_pins(
@@ -479,23 +655,27 @@ pub async fn target_gate_posture(State(srv): State<Arc<Server>>) -> ApiResult<Js
 }
 
 pub async fn intercept_get_judge_config(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
-    let raw = srv
-        .db()
-        .get_setting("intercept.judge_config")
-        .await?
-        .unwrap_or_else(|| "{}".to_string());
-    let val: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
-    ok_json(val)
+    ok_json(srv.interceptor.get_judge_config().await)
 }
 
 pub async fn intercept_set_judge_config(
     State(srv): State<Arc<Server>>,
-    Json(body): Json<Value>,
+    Json(req): Json<apex_intercept::JudgeConfig>,
 ) -> ApiResult<Json<Value>> {
-    srv.db()
-        .set_setting("intercept.judge_config", &body.to_string())
-        .await?;
-    ok_json(body)
+    if !matches!(req.fail_action.as_str(), "allow" | "ask" | "deny") {
+        return Err(ApiError::bad_request("fail_action must be allow, ask or deny"));
+    }
+    if !matches!(req.mode.as_str(), "" | "closed" | "freeform") {
+        return Err(ApiError::bad_request("mode must be closed or freeform"));
+    }
+    if !matches!(req.ask_timeout_action.as_str(), "allow" | "deny") {
+        return Err(ApiError::bad_request("ask_timeout_action must be allow or deny"));
+    }
+    srv.interceptor
+        .set_judge_config(&req)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    ok_json(json!({ "ok": true }))
 }
 
 pub async fn intercept_judge_usage(

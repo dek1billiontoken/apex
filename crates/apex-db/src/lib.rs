@@ -74,6 +74,7 @@ pub mod task_scope;
 pub mod task_scope_egress;
 pub mod task_templates;
 pub mod tasks;
+pub mod testpg;
 pub mod tool_usage;
 pub mod tools;
 pub mod traffic_rewrite;

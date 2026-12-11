@@ -94,6 +94,18 @@ pub fn container_workdir(task_dir: &str, working_dir: &str) -> String {
     format!("/workspace/{}", rel_str.trim_start_matches('/'))
 }
 
+/// Drops env entries the sandbox must not receive (invalid names, forbidden or
+/// reserved names, HOME/XDG_CACHE_HOME, oversized or NUL-bearing values), as Go's
+/// `ExecInSandbox` does with `sandbox.FilterPanelEnv`. Output is sorted `KEY=value`.
+pub fn filter_panel_env_vec(env: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = apex_sandbox::validate::filter_panel_env(env)
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    out.sort();
+    out
+}
+
 pub fn exec_in_sandbox(
     info: Option<&ApexSandboxRunInfo>,
     argv: Vec<String>,
@@ -124,7 +136,7 @@ pub fn exec_in_sandbox(
         argv,
         workdir: container_workdir(&fresh.task_dir, working_dir),
         timeout_ms,
-        env,
+        env: filter_panel_env_vec(&env),
         scope_domains: fresh.scope_domains,
         scope_cidrs: fresh.scope_cidrs,
     };
@@ -278,4 +290,26 @@ pub fn sandbox_webfetch_schema_placeholder() -> Value {
         json!({ "type": "string", "description": "URL to fetch" }),
     );
     json!({ "type": "object", "properties": props, "required": ["url"] })
+}
+
+#[cfg(test)]
+mod filter_env_tests {
+    use super::filter_panel_env_vec;
+
+    #[test]
+    fn exec_env_is_filtered_like_go() {
+        let got = filter_panel_env_vec(&[
+            "FOO=bar".into(),
+            "HOME=/root".into(),
+            "XDG_CACHE_HOME=/x".into(),
+            "1BAD=x".into(),
+            "noequals".into(),
+            "NUL=a\0b".into(),
+            "ZED=1".into(),
+        ]);
+        assert!(got.contains(&"FOO=bar".to_string()));
+        assert!(got.contains(&"ZED=1".to_string()));
+        assert!(!got.iter().any(|e| e.starts_with("HOME=") || e.starts_with("XDG_CACHE_HOME=")));
+        assert!(!got.iter().any(|e| e.starts_with("1BAD") || e.starts_with("NUL=") || e == "noequals"));
+    }
 }

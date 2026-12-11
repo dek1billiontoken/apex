@@ -156,20 +156,7 @@ impl Scheduler {
     /// Reconciles running vs queued tasks against `max_concurrent_tasks` and
     /// promotes queued tasks as slots become available.
     pub async fn reconcile_concurrency(&self, srv: &Server) {
-        let tasks = match srv.db().list_tasks().await {
-            Ok(t) => t,
-            Err(_) => return,
-        };
-        let running = tasks.iter().filter(|t| t.status == "running").count();
-        let queued: Vec<i64> = tasks
-            .iter()
-            .filter(|t| t.status == "queued")
-            .map(|t| t.id)
-            .collect();
-        let slots = compute_admission_slots(running, queued.len(), self.cfg.max_concurrent_tasks);
-        for task_id in queued.into_iter().take(slots) {
-            let _ = srv.orchestrator.resume_task_run(task_id).await;
-        }
+        srv.runtime.reconcile_concurrency().await;
     }
 
     pub async fn step(&self, srv: &Server) {

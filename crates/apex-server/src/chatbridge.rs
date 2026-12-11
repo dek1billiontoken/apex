@@ -1,4 +1,6 @@
-use apex_chatbridge::{Access, Command, Decision, Identity, Request, Router};
+use apex_chatbridge::{
+    Access, CallbackFn, Command, CommandFn, Decision, Identity, Request, Router,
+};
 use apex_db::DB;
 use apex_notify::{CallContext, ConfigMap};
 use chrono::{DateTime, Utc};
@@ -45,6 +47,54 @@ impl Default for ChatBridgeStatus {
     }
 }
 
+/// What a bridge answers besides the built-in commands: its task commands, the
+/// handler for plain text and the handler for button presses
+/// (`chatBridgeHandlerSet`).
+#[derive(Default, Clone)]
+pub struct ChatBridgeHandlerSet {
+    pub commands: Vec<Command>,
+    pub text: Option<CommandFn>,
+    pub callback: Option<CallbackFn>,
+}
+
+/// Builds the handler set of one bridge kind (`chatBridgeHandlers(kind)`).
+pub type HandlerFactory = Arc<dyn Fn(&str) -> ChatBridgeHandlerSet + Send + Sync>;
+
+/// How long a send to the chat app may take (`chatBridgeSendWait`).
+pub const CHAT_BRIDGE_SEND_WAIT: Duration = Duration::from_secs(15);
+
+/// The log prefix of a bridge kind (`chatBridgeLogTag`).
+pub fn chat_bridge_log_tag(kind: &str) -> String {
+    if kind == apex_chatbridge::KIND_TELEGRAM {
+        "[tgbot]".to_string()
+    } else {
+        format!("[chatbridge:{kind}]")
+    }
+}
+
+/// Re-applies the access rule of the Router to a request that was authorized
+/// earlier: the chat must still be allowed, and in a shared chat so must the user
+/// (`stillAllowed`).
+pub fn still_allowed(b: &apex_db::chat_bridges::ChatBridge, req: &Request) -> bool {
+    if !b.allowed_chats.iter().any(|c| c == &req.chat_id) {
+        return false;
+    }
+    req.chat_type == apex_chatbridge::CHAT_TYPE_PRIVATE
+        || b.allowed_users.iter().any(|u| u == &req.user_id)
+}
+
+/// The bridge is off or the chat is no longer allowed (`errChatBridgeGone`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatBridgeGone;
+
+impl std::fmt::Display for ChatBridgeGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the bridge is off or the chat is no longer allowed")
+    }
+}
+
+impl std::error::Error for ChatBridgeGone {}
+
 struct ChatBridgeState {
     wake: Arc<Notify>,
     poll_ctx: Option<CallContext>,
@@ -73,6 +123,7 @@ pub struct ChatBridgeRunner {
     db: Arc<DB>,
     state: Mutex<HashMap<String, ChatBridgeState>>,
     cancel: CancellationToken,
+    handlers: Mutex<Option<HandlerFactory>>,
 }
 
 impl ChatBridgeRunner {
@@ -81,7 +132,60 @@ impl ChatBridgeRunner {
             db,
             state: Mutex::new(HashMap::new()),
             cancel: CancellationToken::new(),
+            handlers: Mutex::new(None),
         })
+    }
+
+    /// Sets where the task commands, the text handler and the button handler of
+    /// each bridge come from. Takes effect for routers built afterwards.
+    pub fn set_handlers(&self, factory: HandlerFactory) {
+        *self.handlers.lock() = Some(factory);
+    }
+
+    /// Cancelled when the runner is stopped; background loops that belong to the
+    /// bridges (the approval pusher) end with it.
+    pub fn cancel_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    pub fn db(&self) -> &Arc<DB> {
+        &self.db
+    }
+
+    /// Loads an enabled bridge with its transport and configuration, for work
+    /// outside the poll loop. Fails with [`ChatBridgeGone`] when the bridge is
+    /// missing or disabled.
+    pub async fn open_bridge(
+        &self,
+        kind: &str,
+    ) -> Result<(Box<dyn apex_chatbridge::Transport>, ConfigMap, apex_db::chat_bridges::ChatBridge), ChatBridgeGone>
+    {
+        let tr = apex_chatbridge::get_transport(kind).ok_or(ChatBridgeGone)?;
+        let b = match self.db.chat_bridge_by_kind(kind).await {
+            Ok(b) if b.enabled => b,
+            _ => return Err(ChatBridgeGone),
+        };
+        let cfg = b.config.as_object().cloned().ok_or(ChatBridgeGone)?;
+        Ok((tr, cfg, b))
+    }
+
+    /// Sends `text` to the chat of `req` outside the poll loop, for an answer that
+    /// arrives after its command returned (a main-agent turn). It re-reads the
+    /// bridge first: if the bridge was disabled, or the chat or the user who asked
+    /// lost access in the meantime, the answer is dropped with [`ChatBridgeGone`].
+    pub async fn deliver(&self, req: &Request, text: &str) -> Result<(), String> {
+        let (tr, cfg, b) = self.open_bridge(&req.kind).await.map_err(|e| e.to_string())?;
+        if !still_allowed(&b, req) {
+            return Err(ChatBridgeGone.to_string());
+        }
+        let chat_id = req.chat_id.clone();
+        let text = text.to_string();
+        tokio::task::spawn_blocking(move || {
+            tr.send(&CallContext::background(), &cfg, &chat_id, &text)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     pub fn stop(&self) {
@@ -222,6 +326,12 @@ impl ChatBridgeRunner {
             let mut router_val = Router::new();
             router_val.bot_user_name = me.username.clone();
             router_val.commands = default_chat_bridge_commands();
+            if let Some(factory) = self.handlers.lock().clone() {
+                let set = factory(kind);
+                router_val.commands.extend(set.commands);
+                router_val.text = set.text;
+                router_val.callback = set.callback;
+            }
             let r = Arc::new(router_val);
             if prev_bot_id.as_deref() == Some(me.id.as_str()) {
                 r.keep_refusals(existing_router.as_deref());

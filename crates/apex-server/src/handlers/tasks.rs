@@ -1,11 +1,13 @@
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::error::{created_json, ok_json, ApiError, ApiResult};
+use crate::task_control;
 use crate::Server;
 
 pub async fn list_tasks(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
@@ -66,6 +68,15 @@ pub async fn create_task(
         .db()
         .create_task_with_options(&body.description, &body.goal, opts)
         .await?;
+    // Admission (concurrency limit, FIFO queue) and the engine start run in the
+    // background: the response does not wait for the first planner round.
+    let rt = srv.runtime.clone();
+    let task_id = task.id;
+    tokio::spawn(async move {
+        if let Err(e) = rt.admit_new_task(task_id).await {
+            tracing::warn!(task_id, err = %e, "[admission] could not queue the new task");
+        }
+    });
     created_json(task)
 }
 
@@ -81,13 +92,76 @@ pub async fn get_task(
     ok_json(task)
 }
 
+/// Response body of `DELETE /api/tasks/{id}`: Go `DeleteTaskResult`, with the
+/// counts from the database cascade.
+#[derive(Serialize)]
+pub struct DeleteTaskResponse {
+    pub deleted: String,
+    pub assets_deleted: i64,
+    pub assets_detached: i64,
+    pub traffic_deleted: i64,
+    pub files_deleted: bool,
+    pub findings_deleted: i64,
+    pub llm_records_deleted: i64,
+}
+
+/// Deletes a task: delete barrier, stop the main-agent chat, drain running
+/// operations (bounded), remove sandbox resources and the rows, then stop and
+/// join the task's loops (Go `pgDeleteTask`). A failure before the commit
+/// restores the execution barrier from the persisted row.
 pub async fn delete_task(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
-) -> ApiResult<StatusCode> {
-    srv.engine.cancel_task(id);
-    srv.db().delete_task(id).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> ApiResult<Json<DeleteTaskResponse>> {
+    const DRAIN: std::time::Duration = std::time::Duration::from_secs(10);
+    {
+        let _conc = srv.engine.conc.lock().await;
+        if srv.engine.is_deleting(id) || !srv.engine.begin_delete(id) {
+            return Err(ApiError::conflict("task is being deleted"));
+        }
+    }
+    let abort = |srv: Arc<Server>| async move {
+        let _conc = srv.engine.conc.lock().await;
+        let keep = match srv.db().get_task(id).await {
+            Ok(Some(t)) => t.paused || t.queued,
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        srv.engine.abort_delete(id, keep);
+    };
+    srv.engine.cancel_chat(&format!("task:{id}"));
+    if !srv.runtime.wait_task_quiescent(id, DRAIN).await {
+        abort(srv.clone()).await;
+        return Err(ApiError::conflict(
+            "task still has running agents; deletion cancelled",
+        ));
+    }
+    if let Some(client) = &srv.sandbox_client
+        && srv.sandbox_mode == apex_sandbox::MODE_REQUIRED
+    {
+        match tokio::time::timeout(std::time::Duration::from_secs(10), client.delete(&id.to_string())).await {
+            Ok(Err(e)) => tracing::warn!(task_id = id, err = %e, "[sandbox] delete task container resources"),
+            Err(_) => tracing::warn!(task_id = id, "[sandbox] delete task container resources timed out"),
+            Ok(Ok(_)) => {}
+        }
+    }
+    let counts = match srv.db().delete_task(id).await {
+        Ok(counts) => counts,
+        Err(e) => {
+            abort(srv.clone()).await;
+            return Err(e.into());
+        }
+    };
+    srv.runtime.stop_task(id).await;
+    Ok(Json(DeleteTaskResponse {
+        deleted: id.to_string(),
+        assets_deleted: counts.assets_deleted,
+        assets_detached: counts.assets_detached,
+        traffic_deleted: 0,
+        files_deleted: false,
+        findings_deleted: counts.findings_deleted,
+        llm_records_deleted: counts.llm_records_deleted,
+    }))
 }
 
 pub async fn task_outcome(
@@ -311,6 +385,9 @@ pub struct ControlBody {
     pub action: String,
     #[serde(default)]
     pub mode: String,
+    /// Required for an intent cancel (the deletion reason).
+    #[serde(default)]
+    pub reason: String,
 }
 
 pub async fn control_task(
@@ -318,35 +395,60 @@ pub async fn control_task(
     Path(id): Path<i64>,
     Json(body): Json<ControlBody>,
 ) -> ApiResult<Json<Value>> {
-    apply_task_control(&srv, id, &body.action, &body.mode).await?;
+    if matches!(body.action.as_str(), "pause" | "resume" | "resume_planning") {
+        let result = task_control::apply_task_control(&srv, id, &body.action).await?;
+        return ok_json(json!({
+            "ok": true,
+            "task_id": id,
+            "action": body.action,
+            "id": result.id,
+            "paused": result.paused,
+            "queued": result.queued,
+            "status": result.status,
+        }));
+    }
+    apply_legacy_task_control(&srv, id, &body.action, &body.mode).await?;
     ok_json(json!({ "ok": true, "task_id": id, "action": body.action }))
 }
 
 #[derive(Deserialize)]
 pub struct BatchControlBody {
-    pub task_ids: Vec<i64>,
-    pub action: String,
     #[serde(default)]
-    pub mode: String,
+    pub task_ids: Vec<String>,
+    #[serde(default)]
+    pub action: String,
 }
 
 pub async fn control_tasks_batch(
     State(srv): State<Arc<Server>>,
-    Json(body): Json<BatchControlBody>,
+    raw: Bytes,
 ) -> ApiResult<Json<Value>> {
-    for &id in &body.task_ids {
-        let _ = apply_task_control(&srv, id, &body.action, &body.mode).await;
+    if raw.len() > task_control::MAX_BATCH_CONTROL_BODY {
+        return Err(ApiError::bad_request(
+            "bad json: http: request body too large",
+        ));
     }
-    ok_json(json!({ "ok": true, "count": body.task_ids.len() }))
+    let body: BatchControlBody = serde_json::from_slice(&raw)
+        .map_err(|e| ApiError::bad_request(format!("bad json: {e}")))?;
+    if body.action != "pause" && body.action != "resume" {
+        return Err(ApiError::bad_request("action must be pause|resume"));
+    }
+    let ids = task_control::normalize_batch_task_ids(&body.task_ids);
+    if ids.is_empty() || ids.len() > task_control::MAX_BATCH_CONTROL_IDS {
+        return Err(ApiError::bad_request(format!(
+            "task_ids count must be 1-{}",
+            task_control::MAX_BATCH_CONTROL_IDS
+        )));
+    }
+    let items = task_control::control_batch_items(&srv, &ids, &body.action).await;
+    ok_json(json!({ "items": items }))
 }
 
-async fn apply_task_control(srv: &Server, id: i64, action: &str, mode: &str) -> ApiResult<()> {
+/// The pre-existing control actions that are not part of the Go
+/// `applyTaskControl` (start/enqueue and stop/cancel).
+async fn apply_legacy_task_control(srv: &Server, id: i64, action: &str, mode: &str) -> ApiResult<()> {
     match action {
-        "pause" => {
-            srv.db().set_paused(id, true).await?;
-            srv.engine.cancel_task(id);
-        }
-        "resume" | "start" | "enqueue" => {
+        "start" | "enqueue" => {
             srv.db().set_paused(id, false).await?;
             let m = if mode.is_empty() { "explore" } else { mode };
             srv.db().enqueue(id, m).await?;
@@ -830,33 +932,98 @@ pub async fn update_task_llm_profiles(
     ok_json(task)
 }
 
+/// `GET /api/tasks/{id}/llm/resolution`: which LLM the main agent, planner and
+/// worker of a task will use, and why (Go `taskLLMResolutionHandler`).
 pub async fn task_llm_resolution(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
+    use crate::task_resolution::{resolve_task_role_llm, EnvironmentLlm, TaskChain};
     let task = srv
         .db()
         .get_task(id)
         .await?
         .ok_or_else(|| ApiError::not_found("task not found"))?;
-    ok_json(json!({
-        "task_id": id,
-        "llm_profile_ids": task.llm_profile_ids,
-        "active_llm_profile_id": task.active_llm_profile_id,
-        "llm_failover_state": task.llm_failover_state,
-        "llm_failover_reason": task.llm_failover_reason,
-    }))
+    let db = srv.db();
+    let internal = |what: &str, e: apex_db::DbError| ApiError::internal(format!("{what}: {e}"));
+    let global = db
+        .active_profile()
+        .await
+        .map_err(|e| internal("load global LLM profile", e))?;
+    let chain_profile = match (task.llm_profile_ids.is_empty(), task.active_llm_profile_id) {
+        (false, Some(pid)) => Some(
+            db.profile_by_id(pid)
+                .await
+                .map_err(|e| internal("load task LLM profile", e))?,
+        ),
+        _ => None,
+    };
+    let env_cfg = apex_agent::provider::ProviderConfig::from_env();
+    let mut roles = serde_json::Map::new();
+    for role in ["mainagent", "planner", "worker"] {
+        let agent = db
+            .get_agent_by_key(role)
+            .await
+            .map_err(|e| internal(&format!("load agent {role:?}"), e))?;
+        let agent_profile = match agent.and_then(|a| a.llm_profile_id) {
+            Some(pid) => db
+                .profile_by_id(pid)
+                .await
+                .map_err(|e| internal("load agent LLM profile", e))?,
+            None => None,
+        };
+        let chain = if task.llm_profile_ids.is_empty() {
+            TaskChain::Unset
+        } else if task.active_llm_profile_id.is_none() {
+            TaskChain::Exhausted
+        } else {
+            TaskChain::Active(chain_profile.as_ref().and_then(|p| p.as_ref()))
+        };
+        let env = env_cfg.as_ref().map(|c| EnvironmentLlm {
+            name: "",
+            format: c.provider(),
+            model: &c.model,
+        });
+        let r = resolve_task_role_llm(
+            agent_profile.as_ref(),
+            chain,
+            global.as_ref(),
+            env,
+            crate::conversations::load_profile_usable,
+        );
+        roles.insert(role.to_string(), serde_json::to_value(r).unwrap_or(Value::Null));
+    }
+    ok_json(Value::Object(roles))
 }
 
 pub async fn control_intent(
     State(srv): State<Arc<Server>>,
-    Path((_id, iid)): Path<(i64, i64)>,
+    Path((id, iid)): Path<(i64, i64)>,
     Json(body): Json<ControlBody>,
 ) -> ApiResult<Json<Value>> {
-    if body.action == "stop" || body.action == "cancel" {
-        srv.engine.cancel_intent(iid);
+    if srv.db().get_task(id).await?.is_none() {
+        return Err(ApiError::not_found("task not found"));
     }
-    ok_json(json!({ "ok": true, "intent_id": iid, "action": body.action }))
+    let Some(_op) = srv.engine.begin_task_op_guard(id) else {
+        return Err(ApiError::conflict("task is being deleted; cannot control intents"));
+    };
+    if iid <= 0 {
+        return Err(ApiError::bad_request("bad intent id"));
+    }
+    if body.action == "stop" {
+        // Legacy alias kept from the earlier port: stop the intent's run.
+        srv.engine.cancel_intent(iid);
+        return ok_json(json!({ "ok": true, "intent_id": iid, "action": body.action }));
+    }
+    if !matches!(body.action.as_str(), "pause" | "resume" | "cancel") {
+        return Err(ApiError::bad_request("action must be pause|resume|cancel"));
+    }
+    // Every control failure is reported as a conflict with its message.
+    let result =
+        task_control::apply_intent_control(&srv, id, iid, &body.action, &body.reason, &body.mode)
+            .await
+            .map_err(|e| ApiError::conflict(e.message))?;
+    ok_json(result)
 }
 
 #[derive(Deserialize)]

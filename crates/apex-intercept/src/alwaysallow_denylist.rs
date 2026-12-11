@@ -207,3 +207,40 @@ pub fn is_denylisted_command(cmd: &str) -> bool {
 pub fn is_denylisted_tool(tool: &str) -> bool {
     ALWAYS_ALLOW_DENYLIST_TOOLS.contains(tool.trim())
 }
+
+/// Derives the argv pattern an "always allow" of a pending call would create:
+/// Bash only, one simple command, a non-empty prefix whose program is not
+/// denylisted (Go: `AlwaysAllowPrefix`).
+pub fn always_allow_prefix(tool_name: &str, input: &[u8]) -> Result<Vec<String>, String> {
+    if tool_name != "Bash" {
+        return Err("always allow applies to Bash commands only".to_string());
+    }
+    #[derive(serde::Deserialize)]
+    struct In {
+        #[serde(default)]
+        command: String,
+    }
+    let parsed: In = serde_json::from_slice(input)
+        .map_err(|e| format!("the tool input is not a Bash call: {}", e))?;
+    let prefix = crate::argv::argv_prefix(&parsed.command)
+        .map_err(|e| format!("no prefix can be derived from this command: {}", e))?;
+    if prefix.is_empty() {
+        return Err("no prefix can be derived from this command".to_string());
+    }
+    crate::argv::check_argv_allow(&prefix)?;
+    Ok(prefix)
+}
+
+#[cfg(test)]
+mod always_allow_tests {
+    use super::*;
+
+    #[test]
+    fn prefix_is_bash_only_and_denylist_checked() {
+        assert!(always_allow_prefix("Write", b"{}").is_err());
+        assert!(always_allow_prefix("Bash", b"not json").is_err());
+        assert!(always_allow_prefix("Bash", br#"{"command":"bash -c id"}"#).is_err());
+        let p = always_allow_prefix("Bash", br#"{"command":"nmap -sV 10.0.0.1"}"#).unwrap();
+        assert_eq!(p.first().map(String::as_str), Some("nmap"));
+    }
+}

@@ -539,22 +539,9 @@ impl Provider for HttpProvider {
         } else {
             req.model.clone()
         };
-        let url = match self.config.format {
-            Format::Anthropic => format!("{}/v1/messages", self.config.base_url.trim_end_matches('/')),
-            Format::OpenAI => format!("{}/v1/chat/completions", self.config.base_url.trim_end_matches('/')),
-            Format::OpenAIResponses => format!("{}/v1/responses", self.config.base_url.trim_end_matches('/')),
-        };
-        let mut body = serde_json::json!({
-            "model": model,
-            "max_tokens": if req.max_tokens == 0 { 4096 } else { req.max_tokens },
-        });
-        if !req.system.is_empty() {
-            body["system"] = Value::String(join_system(&req.system));
-        }
-        if let Some(temp) = req.temperature {
-            body["temperature"] = Value::from(temp);
-        }
-        let mut builder = self.client.post(&url).json(&body);
+        let wire = crate::llm_wire::build_request(&self.config, &model, &req)?;
+        let url = crate::llm_wire::endpoint(self.config.format, &self.config.base_url, &wire.path);
+        let mut builder = self.client.post(&url).json(&wire.body);
         if !self.config.api_key.is_empty() {
             match self.config.format {
                 Format::Anthropic => {
@@ -588,26 +575,6 @@ impl Provider for HttpProvider {
             });
         }
         let v: Value = serde_json::from_str(&text).map_err(|e| LlmError::Other(e.to_string()))?;
-        let out_text = v
-            .get("content")
-            .and_then(|c| c.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|b| b.get("text"))
-            .and_then(|t| t.as_str())
-            .or_else(|| {
-                v.get("choices")
-                    .and_then(|c| c.as_array())
-                    .and_then(|arr| arr.first())
-                    .and_then(|c| c.get("message"))
-                    .and_then(|m| m.get("content"))
-                    .and_then(|t| t.as_str())
-            })
-            .unwrap_or("")
-            .to_string();
-        Ok((
-            assistant_text(out_text),
-            v.get("stop_reason").and_then(|s| s.as_str()).unwrap_or("end_turn").to_string(),
-            Usage::default(),
-        ))
+        crate::llm_wire::parse_response(self.config.format, &v)
     }
 }

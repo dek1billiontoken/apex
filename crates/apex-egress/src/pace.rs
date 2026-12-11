@@ -21,7 +21,15 @@ pub fn mark_proxy_url(raw: &str) -> String {
     }
     let _ = u.set_username(PACE_USER);
     let _ = u.set_password(Some(PACE_USER));
-    u.to_string()
+    let out = u.to_string();
+    // Go's url.String keeps an empty path; the url crate normalizes it to "/".
+    let authority = raw.split_once("://").map_or(raw, |(_, rest)| rest);
+    if !authority.contains(['/', '?', '#']) {
+        if let Some(trimmed) = out.strip_suffix('/') {
+            return trimmed.to_string();
+        }
+    }
+    out
 }
 
 /// IsPaceMarker reports whether a Proxy-Authorization value is Basic
