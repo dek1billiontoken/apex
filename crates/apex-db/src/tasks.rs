@@ -761,9 +761,10 @@ WHERE id=$1",
         Ok(deadline)
     }
 
-    pub async fn delete_task(&self, id: i64) -> Result<()> {
-        self.delete_task_cascade(id, false, false, false).await?;
-        Ok(())
+    /// Deletes a task without the optional cascades (assets, findings, LLM
+    /// records); the returned counts are the cascade's own, all zero here.
+    pub async fn delete_task(&self, id: i64) -> Result<TaskDeleteResult> {
+        self.delete_task_cascade(id, false, false, false).await
     }
 
     pub async fn delete_task_cascade(

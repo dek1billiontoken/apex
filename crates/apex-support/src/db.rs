@@ -439,6 +439,7 @@ pub struct DBFinding {
     pub traffic_count: usize,
     pub evidence_version: i64,
     pub report_evidence_version: i64,
+    #[serde(default)]
     pub traffic_bindings: Vec<TrafficBinding>,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }

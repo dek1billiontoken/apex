@@ -2,7 +2,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -92,6 +92,19 @@ pub async fn get_task(
     ok_json(task)
 }
 
+/// Response body of `DELETE /api/tasks/{id}`: Go `DeleteTaskResult`, with the
+/// counts from the database cascade.
+#[derive(Serialize)]
+pub struct DeleteTaskResponse {
+    pub deleted: String,
+    pub assets_deleted: i64,
+    pub assets_detached: i64,
+    pub traffic_deleted: i64,
+    pub files_deleted: bool,
+    pub findings_deleted: i64,
+    pub llm_records_deleted: i64,
+}
+
 /// Deletes a task: delete barrier, stop the main-agent chat, drain running
 /// operations (bounded), remove sandbox resources and the rows, then stop and
 /// join the task's loops (Go `pgDeleteTask`). A failure before the commit
@@ -99,7 +112,7 @@ pub async fn get_task(
 pub async fn delete_task(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Json<DeleteTaskResponse>> {
     const DRAIN: std::time::Duration = std::time::Duration::from_secs(10);
     {
         let _conc = srv.engine.conc.lock().await;
@@ -132,12 +145,23 @@ pub async fn delete_task(
             Ok(Ok(_)) => {}
         }
     }
-    if let Err(e) = srv.db().delete_task(id).await {
-        abort(srv.clone()).await;
-        return Err(e.into());
-    }
+    let counts = match srv.db().delete_task(id).await {
+        Ok(counts) => counts,
+        Err(e) => {
+            abort(srv.clone()).await;
+            return Err(e.into());
+        }
+    };
     srv.runtime.stop_task(id).await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(DeleteTaskResponse {
+        deleted: id.to_string(),
+        assets_deleted: counts.assets_deleted,
+        assets_detached: counts.assets_detached,
+        traffic_deleted: 0,
+        files_deleted: false,
+        findings_deleted: counts.findings_deleted,
+        llm_records_deleted: counts.llm_records_deleted,
+    }))
 }
 
 pub async fn task_outcome(

@@ -1,6 +1,7 @@
 pub mod customtool;
 pub mod evidence_store;
 pub mod fact_input_schema;
+pub mod finding_export;
 pub mod finding_retest_sandbox;
 pub mod finding_traffic_export;
 pub mod finding_verification;

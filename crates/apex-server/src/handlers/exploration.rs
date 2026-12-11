@@ -6,6 +6,7 @@ use axum::Json;
 use futures::stream::Stream;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -132,54 +133,239 @@ pub async fn finding_stats(
     ok_json(stats)
 }
 
-pub async fn findings_export(
-    State(srv): State<Arc<Server>>,
-    Query(q): Query<TaskQuery>,
-) -> ApiResult<Response> {
-    let rows = srv
-        .db()
-        .list_findings_for_export(q.to_finding_filter(), &[])
-        .await?;
-    let fmt = q.format.as_deref().unwrap_or("markdown");
-    let export_rows: Vec<apex_support::db::DBFinding> = rows
-        .iter()
-        .map(|f| apex_support::db::DBFinding {
-            id: f.id,
-            vuln_class: f.vuln_class.clone(),
-            name: f.name.clone(),
-            severity: f.severity.clone(),
-            summary: f.summary.clone(),
-            evidence: f.evidence.clone(),
-            status: f.status.clone(),
-            report_state: f.report_state.clone(),
-            report: f.report.clone(),
-            created_at: f.created_at,
-            task_description: f.task_description.clone(),
-            ..Default::default()
-        })
-        .collect();
-    if fmt.eq_ignore_ascii_case("csv") {
-        let csv = apex_report::findings_csv(&export_rows);
-        return Ok(Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
-            .header(
-                header::CONTENT_DISPOSITION,
-                "attachment; filename=\"findings.csv\"",
-            )
-            .body(axum::body::Body::from(csv))
-            .unwrap());
+#[derive(Deserialize, Default)]
+pub struct FindingsExportQuery {
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub ids: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub severity: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub report_state: Option<String>,
+    #[serde(default)]
+    pub verification_status: Option<String>,
+    #[serde(default)]
+    pub vulnclass: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub asset_scope: Option<String>,
+    #[serde(default)]
+    pub company: Option<String>,
+}
+
+/// Go `normFilter`: the UI sends `all` for "no filter".
+fn norm_filter(v: Option<&str>) -> String {
+    match v {
+        None | Some("all") => String::new(),
+        Some(s) => s.to_string(),
     }
-    let md = apex_report::findings_markdown(&export_rows, chrono::Utc::now());
-    Ok(Response::builder()
+}
+
+/// Go `findingFilterFromQuery`, the filter shared by the findings list and export.
+fn finding_filter_from_export_query(q: &FindingsExportQuery) -> apex_db::findings::FindingFilter {
+    let mut f = apex_db::findings::FindingFilter::default();
+    f.severity = norm_filter(q.severity.as_deref());
+    f.status = norm_filter(q.status.as_deref());
+    f.report_state = norm_filter(q.report_state.as_deref());
+    f.verification_status = norm_filter(q.verification_status.as_deref());
+    f.vuln_class = norm_filter(q.vulnclass.as_deref());
+    f.task_id = norm_filter(q.task_id.as_deref());
+    f.query = q.q.clone().unwrap_or_default();
+    f.sort = q.sort.clone().unwrap_or_default();
+    f.asset_scope = q.asset_scope.as_deref().unwrap_or("").trim().to_string();
+    f.company = q.company.as_deref().unwrap_or("").trim().to_string();
+    f
+}
+
+/// Go `findingsExport` id list: comma-separated positive ids, at least one.
+fn parse_export_ids(raw: &str) -> ApiResult<Vec<i64>> {
+    let mut ids = Vec::new();
+    for part in raw.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        match part.parse::<i64>() {
+            Ok(id) if id > 0 => ids.push(id),
+            _ => return Err(ApiError::bad_request(format!("bad finding id: {part}"))),
+        }
+    }
+    if ids.is_empty() {
+        return Err(ApiError::bad_request("no findings selected"));
+    }
+    Ok(ids)
+}
+
+/// Go `setDownload`: an attachment response with the given type and name.
+fn download_response(content_type: &str, filename: &str, body: Vec<u8>) -> ApiResult<Response> {
+    Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "text/markdown; charset=utf-8")
+        .header(header::CONTENT_TYPE, content_type)
         .header(
             header::CONTENT_DISPOSITION,
-            "attachment; filename=\"findings.md\"",
+            format!("attachment; filename=\"{filename}\""),
         )
-        .body(axum::body::Body::from(md))
-        .unwrap())
+        .body(axum::body::Body::from(body))
+        .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+/// The report helpers (`apex_report`) read the `apex_support` row type.
+fn report_rows(fs: &[apex_db::findings::DBFinding]) -> Vec<apex_support::db::DBFinding> {
+    fs.iter()
+        .map(|f| apex_support::db::DBFinding {
+            id: f.id,
+            name: f.name.clone(),
+            vuln_class: f.vuln_class.clone(),
+            severity: f.severity.clone(),
+            status: f.status.clone(),
+            report_state: f.report_state.clone(),
+            task_description: f.task_description.clone(),
+            summary: f.summary.clone(),
+            evidence: f.evidence.clone(),
+            report: f.report.clone(),
+            poe_level: f.poe_level,
+            verification_status: f.verification_status.clone(),
+            verification_note: f.verification_note.clone(),
+            confidence_rationale: f.confidence_rationale.clone(),
+            counterevidence: f.counterevidence.clone(),
+            traffic_count: f.traffic_count as usize,
+            evidence_version: f.evidence_version,
+            report_evidence_version: f.report_evidence_version,
+            traffic_bindings: f
+                .traffic_bindings
+                .iter()
+                .map(|b| apex_support::db::TrafficBinding {
+                    id: b.id,
+                    role: b.role.clone(),
+                    note: b.note.clone(),
+                    snapshot: apex_support::db::TrafficSnapshot {
+                        method: b.snapshot.method.clone(),
+                        url: b.snapshot.url.clone(),
+                        status: u16::try_from(b.snapshot.status).unwrap_or(0),
+                    },
+                })
+                .collect(),
+            created_at: f.created_at,
+        })
+        .collect()
+}
+
+/// Go `findingsExport`. Scope, ids, filters, staging, formats, headers and
+/// status codes follow the Go handler; the access check is the route's
+/// `Perm::Authenticated`, as in Go.
+pub async fn findings_export(
+    State(srv): State<Arc<Server>>,
+    Query(q): Query<FindingsExportQuery>,
+) -> ApiResult<Response> {
+    let scope = q.scope.as_deref().unwrap_or("");
+    let format = q.format.as_deref().unwrap_or("");
+    let (ids, filter) = match scope {
+        "selected" => (
+            parse_export_ids(q.ids.as_deref().unwrap_or(""))?,
+            Default::default(),
+        ),
+        // Empty filter = no conditions added.
+        "all" => (Vec::new(), Default::default()),
+        "filtered" | "" => (Vec::new(), finding_filter_from_export_query(&q)),
+        other => return Err(ApiError::bad_request(format!("bad scope: {other}"))),
+    };
+
+    let rows = srv
+        .db()
+        .list_findings_for_export(filter, &ids)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    let stage = tempfile::Builder::new()
+        .prefix("apex-finding-export-")
+        .tempdir()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let fs = srv
+        .evidence
+        .stage_findings_export(rows, stage.path().to_path_buf(), format == "md-zip")
+        .await
+        .map_err(evidence_error)?;
+
+    let now = chrono::Utc::now();
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    match format {
+        "md-single" => download_response(
+            "text/markdown; charset=utf-8",
+            &format!("findings-{stamp}.md"),
+            apex_report::findings_markdown(&report_rows(&fs), now).into_bytes(),
+        ),
+        "md-zip" => {
+            let path = stage.path().join("findings.zip");
+            let build_path = path.clone();
+            let stage_dir = stage.path().to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                crate::finding_traffic_export::build_findings_evidence_zip(
+                    &build_path,
+                    &fs,
+                    &stage_dir,
+                    now,
+                )
+            })
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+            let bytes = tokio::fs::read(&path)
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            download_response(
+                "application/zip",
+                &format!("findings-{stamp}.zip"),
+                bytes,
+            )
+        }
+        "csv" => download_response(
+            "text/csv; charset=utf-8",
+            &format!("findings-{stamp}.csv"),
+            apex_report::findings_csv(&report_rows(&fs)),
+        ),
+        "json" => {
+            let mut asset_ids: Vec<i64> = fs.iter().flat_map(|f| f.asset_ids.iter().copied()).collect();
+            asset_ids.retain(|id| *id > 0);
+            asset_ids.sort_unstable();
+            asset_ids.dedup();
+            let assets: HashMap<i64, apex_db::assets::Asset> = match srv
+                .db()
+                .assets()
+                .get_by_ids(&asset_ids)
+                .await
+            {
+                Ok(list) => list.into_iter().map(|a| (a.id, a)).collect(),
+                Err(e) => {
+                    tracing::warn!(err = %e, "[findings] resolve assets");
+                    HashMap::new()
+                }
+            };
+            let mut out: Vec<Value> = Vec::with_capacity(fs.len());
+            for mut f in fs {
+                for b in &mut f.traffic_bindings {
+                    b.snapshot.req_head.clear();
+                    b.snapshot.resp_head.clear();
+                }
+                out.push(crate::finding_export::finding_export_dto(&f, &assets));
+            }
+            // Go's json.Encoder with SetIndent("", "  ") appends a newline.
+            let mut body = serde_json::to_vec_pretty(&out)
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            body.push(b'\n');
+            download_response("application/json; charset=utf-8", &format!("findings-{stamp}.json"), body)
+        }
+        other => Err(ApiError::bad_request(format!("bad format: {other}"))),
+    }
 }
 
 pub async fn get_finding(
