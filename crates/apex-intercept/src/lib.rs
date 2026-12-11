@@ -44,6 +44,7 @@ pub use intercept::{
     Completer, DecideError, Decision, Interceptor, JudgeConfig, Reviewer, DEFAULT_ENABLED_TOOLS,
     JUDGE_MODE_CLOSED, JUDGE_MODE_FREEFORM,
 };
+pub use alwaysallow_denylist::always_allow_prefix;
 pub use stateful_guard::{
     check_stateful_tool, classify_http_action, record_stateful_read_only, stateful_guard_enabled,
     stateful_lease_ttl, touch_stateful_heartbeat, LeaseStatus, StatefulActor, StatefulTargetGuard,
