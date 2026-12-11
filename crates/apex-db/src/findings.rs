@@ -130,7 +130,7 @@ pub const FINDING_UNASSIGNED_TASK: &str = "__unassigned__";
 const FINDING_SELECT_COLS: &str = "f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.name, ''), f.severity, f.summary,
        f.evidence, f.worker, f.asset_ids::text, COALESCE(f.status, 'pending'), COALESCE(f.report_state, 'none'), f.created_at,
        COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
-       f.poe_level, COALESCE(f.verification_status, 'unverified'), COALESCE(f.verification_note, ''),
+       f.poe_level::int, COALESCE(f.verification_status, 'unverified'), COALESCE(f.verification_note, ''),
        COALESCE(f.counterevidence, ''), COALESCE(f.confidence_rationale, ''),
        (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id)";
 

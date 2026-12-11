@@ -39,8 +39,11 @@ impl ApexTraffic {
     {
         let _w = self.wmu.lock();
         for id in ids {
-            let ex = self.read_one_evidence(id)?;
-            consume(ex)?;
+            // Go wraps both lookup and consumer failures as "traffic <id>: ...".
+            let ex = self
+                .read_one_evidence(id)
+                .map_err(|e| anyhow::anyhow!("traffic {id}: {e}"))?;
+            consume(ex).map_err(|e| anyhow::anyhow!("traffic {id}: {e}"))?;
         }
         Ok(())
     }

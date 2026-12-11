@@ -114,20 +114,89 @@ impl TrafficEvidenceSnapshot {
     }
 }
 
+/// Snapshot identity: SHA-256 of the snapshot's canonical JSON with `id`,
+/// provenance (`rewritten`, `rewrite_rule_ids`) and `created_at` neutralised.
+/// Byte-compatible with Go's `db.TrafficSnapshotID`: field order of the Go
+/// struct, `created_at` as Go's zero `time.Time`, and `encoding/json`'s HTML
+/// escaping (`<`, `>`, `&`, U+2028, U+2029), so ids written by ARTEX still
+/// verify (archive restore compares them).
 pub fn traffic_snapshot_id(snapshot: &TrafficEvidenceSnapshot) -> String {
-    let mut s = snapshot.normalize();
-    s.id.clear();
-    s.created_at = DateTime::<Utc>::from_timestamp(0, 0).unwrap_or_default();
-    s.rewritten = false;
-    s.rewrite_rule_ids.clear();
-    let raw = serde_json::to_vec(&s).unwrap_or_default();
-    let sum = Sha256::digest(&raw);
-    hex::encode(sum)
+    #[derive(Serialize)]
+    struct Canonical<'a> {
+        id: &'a str,
+        source_traffic_id: &'a str,
+        captured_at: i64,
+        url: &'a str,
+        method: &'a str,
+        status: i32,
+        content_type: &'a str,
+        #[serde(skip_serializing_if = "str::is_empty")]
+        req_head: &'a str,
+        #[serde(skip_serializing_if = "str::is_empty")]
+        resp_head: &'a str,
+        req_hash: &'a str,
+        resp_hash: &'a str,
+        req_len: i64,
+        resp_len: i64,
+        created_at: &'a str,
+    }
+    let s = snapshot.normalize();
+    let canonical = Canonical {
+        id: "",
+        source_traffic_id: &s.source_traffic_id,
+        captured_at: s.captured_at,
+        url: &s.url,
+        method: &s.method,
+        status: s.status,
+        content_type: &s.content_type,
+        req_head: &s.req_head,
+        resp_head: &s.resp_head,
+        req_hash: &s.req_hash,
+        resp_hash: &s.resp_hash,
+        req_len: s.req_len,
+        resp_len: s.resp_len,
+        created_at: "0001-01-01T00:00:00Z",
+    };
+    let raw = serde_json::to_string(&canonical).unwrap_or_default();
+    // Structural JSON never contains these characters, so a global replace only
+    // touches string contents.
+    let raw = raw
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    hex::encode(Sha256::digest(raw.as_bytes()))
+}
+
+/// Go's `json:",string"` on an int64: written as a JSON string (JS clients lose
+/// precision above 2^53), read from either a string or a number.
+mod i64_string {
+    use serde::{Deserialize, Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(v: &i64, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(v)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Either {
+            Num(i64),
+            Str(String),
+        }
+        match Either::deserialize(d)? {
+            Either::Num(n) => Ok(n),
+            Either::Str(s) => s.trim().parse().map_err(de::Error::custom),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FindingTrafficBinding {
+    #[serde(with = "i64_string")]
     pub id: i64,
+    #[serde(with = "i64_string")]
     pub finding_id: i64,
     pub snapshot_id: String,
     pub role: String,
@@ -139,6 +208,7 @@ pub struct FindingTrafficBinding {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FindingTraffic {
+    #[serde(with = "i64_string")]
     pub finding_id: i64,
     pub version: i64,
     pub report_version: i64,
@@ -857,6 +927,25 @@ mod tests {
         assert_eq!(traffic_snapshot_id(&a), traffic_snapshot_id(&b));
         a.status = 403;
         assert_ne!(traffic_snapshot_id(&a), traffic_snapshot_id(&b));
+    }
+
+    #[test]
+    fn test_traffic_snapshot_id_matches_go_encoding() {
+        // Go: json.Marshal escapes <, >, & and U+2028/9 and encodes the zero time as year 1.
+        let s = TrafficEvidenceSnapshot {
+            source_traffic_id: "t".to_string(),
+            url: "http://a/?x=<b>&y=\u{2028}".to_string(),
+            method: "GET".to_string(),
+            req_hash: "h1".to_string(),
+            resp_hash: "h2".to_string(),
+            ..Default::default()
+        };
+        let want = concat!(
+            r#"{"id":"","source_traffic_id":"t","captured_at":0,"url":"http://a/?x=\u003cb\u003e\u0026y=\u2028","#,
+            r#""method":"GET","status":0,"content_type":"","req_hash":"h1","resp_hash":"h2","req_len":0,"resp_len":0,"#,
+            r#""created_at":"0001-01-01T00:00:00Z"}"#
+        );
+        assert_eq!(traffic_snapshot_id(&s), hex::encode(Sha256::digest(want.as_bytes())));
     }
 
     #[test]
