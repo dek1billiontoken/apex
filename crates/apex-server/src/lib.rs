@@ -13,10 +13,16 @@ pub mod sharedbrowser_cdp_proxy;
 pub mod sharedbrowser_guard;
 pub mod sync_scopesentry;
 pub mod target_fingerprint;
+pub mod ask_operator;
 pub mod auth;
 pub mod broadcast;
 pub mod buildinfo;
 pub mod chatbridge;
+pub mod chatbridge_api;
+pub mod chatbridge_approvals;
+pub mod chatbridge_commands;
+pub mod chatupload;
+pub mod conversations;
 pub mod datadir_private;
 pub mod egress_guard_export;
 pub mod engine;
@@ -37,6 +43,7 @@ pub mod pathconfine;
 pub mod perm;
 pub mod ready;
 pub mod retarget;
+pub mod rootfs;
 pub mod router;
 pub mod scheduler;
 pub mod task_archives;
@@ -177,8 +184,32 @@ impl Server {
     pub fn start_background_services(self: &Arc<Self>) {
         let _ = self.scheduler.start(self.clone());
         let _ = self.notifier.start();
+        self.install_chat_bridge_handlers();
         let _ = self.chatbridge.start();
         let _ = self.task_archives.start(self.clone());
+    }
+
+    /// Registers the chat bridge commands, the text handler and the approval
+    /// buttons, and starts the approval pusher. Needs a running tokio runtime;
+    /// without one the bridges keep only their built-in commands.
+    fn install_chat_bridge_handlers(self: &Arc<Self>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let backend = Arc::new(chatbridge_commands::DbBridgeBackend::new(
+            self.chatbridge.db().clone(),
+            self.chatbridge.clone(),
+            handle,
+        ));
+        let commands = chatbridge_commands::BridgeCommands::new(backend.clone());
+        let approvals = chatbridge_approvals::ChatBridgeApprovals::new(backend);
+        let mut set = commands.handlers();
+        set.callback = Some(approvals.callback());
+        self.chatbridge.set_handlers(Arc::new(move |_kind: &str| set.clone()));
+        tokio::spawn(chatbridge_approvals::run_chat_bridge_approvals(
+            self.chatbridge.clone(),
+            approvals,
+        ));
     }
 
     /// Signals all background workers to stop cleanly.

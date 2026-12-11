@@ -85,6 +85,11 @@ impl Engine {
         }
     }
 
+    /// Forgets the token of a chat turn that ended on its own (no cancel).
+    pub fn release_chat(&self, key: &str) {
+        self.chat_tokens.lock().remove(key);
+    }
+
     pub fn is_chat_running(&self, key: &str) -> bool {
         self.chat_tokens
             .lock()
