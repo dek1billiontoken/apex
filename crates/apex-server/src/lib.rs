@@ -20,6 +20,8 @@ pub mod sharedbrowser_cdp_proxy;
 pub mod sharedbrowser_guard;
 pub mod sync_scopesentry;
 pub mod target_fingerprint;
+pub mod agent_session;
+pub mod agent_tools;
 pub mod ask_operator;
 pub mod auth;
 pub mod broadcast;
@@ -63,6 +65,7 @@ pub mod task_control;
 pub mod task_llm;
 pub mod runtime_live;
 pub mod task_runtime;
+pub mod tool_registry;
 pub mod traffic_har;
 pub mod traffic_hooks;
 pub mod traffic_ingest;
@@ -141,6 +144,10 @@ pub struct Server {
     pub sandbox_client: Option<Arc<apex_sandbox::Client>>,
     pub sandbox_mode: String,
     pub llm_source: std::sync::OnceLock<Arc<runtime_live::DbTaskLlmSource>>,
+    /// The tool registry (seeded tools, per-run tool factories, role resolution).
+    pub tools: std::sync::OnceLock<Arc<tool_registry::ToolRegistry>>,
+    /// What the live agent sessions run on (set by `runtime_live::install`).
+    pub agent_env: std::sync::OnceLock<Arc<agent_tools::AgentEnv>>,
 }
 
 impl Server {
@@ -203,9 +210,12 @@ impl Server {
             sandbox_client: opts.sandbox_client,
             sandbox_mode: opts.sandbox_mode,
             llm_source: std::sync::OnceLock::new(),
+            tools: std::sync::OnceLock::new(),
+            agent_env: std::sync::OnceLock::new(),
         });
-        // Go: seedFindingWorkflowTools runs in the tool seeding sequence at startup.
-        finding_workflow::seed_finding_workflow_tools(&srv).await;
+        // Go: wireTools + seedOrchestrationTools (which includes seedFindingWorkflowTools).
+        tool_registry::seed_tools(&srv).await;
+        let _ = srv.tools.set(tool_registry::build_registry(&srv));
         let source = runtime_live::install(&srv);
         let _ = srv.llm_source.set(source);
         Ok(srv)

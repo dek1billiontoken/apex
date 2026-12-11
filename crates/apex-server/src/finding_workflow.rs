@@ -34,7 +34,7 @@ const REPORTER_FLAG: &str = "finding_workflow_tools_v2_reporter";
 const LEGACY_TRAFFIC_SEARCH_DESCRIPTION: &str = "Query the target traffic already captured by the recording proxy (host is required; URL substrings or body keywords can further filter). body_contains runs a full-text search across captured request/response headers and bodies, supporting any substring and Chinese (at least 3 characters) — useful for finding passwords, keys, errors, intranet addresses, etc. in responses. Only an ultra-light index (id/method/url/status/resp_len) is returned, without any response content. By default only 3 entries are returned, at most 10 per page; use page to paginate when there are many results (page starts at 0); use traffic_get(id) to see the raw request/response of an entry. Use it first to review visited resources and find endpoints, avoiding repeated curl of the same URL.";
 const LEGACY_TRAFFIC_GET_DESCRIPTION: &str = "Fetch the raw request/response of one captured traffic record by id (truncated when too large). Use together with traffic_search to avoid re-curling. A WebSocket (status 101) or SSE (text/event-stream) record shows only its handshake here; read its messages with traffic_messages.";
 
-const BIND_FINDING_TRAFFIC_DESCRIPTION: &str = "Bind verified real HTTP traffic to an already-registered finding. finding_id is the standalone finding record ID; do not pass an exploration node ID. All refs in a batch succeed or fail together; duplicate refs do not overwrite existing notes. Binding marks any existing report as pending update; do not re-probe or create duplicate findings just to attach more evidence.";
+pub const BIND_FINDING_TRAFFIC_DESCRIPTION: &str = "Bind verified real HTTP traffic to an already-registered finding. finding_id is the standalone finding record ID; do not pass an exploration node ID. All refs in a batch succeed or fail together; duplicate refs do not overwrite existing notes. Binding marks any existing report as pending update; do not re-probe or create duplicate findings just to attach more evidence.";
 
 const READER_AGENTS: &str = r#"["worker","reporter"]"#;
 
@@ -469,7 +469,7 @@ pub fn bind_finding_traffic_schema() -> Value {
     obj_schema(props, &["finding_id", "traffic_refs"])
 }
 
-async fn run_bind_finding_traffic(
+pub async fn run_bind_finding_traffic(
     srv: &Server,
     ctx: &AgentContext,
     bind: &BindFn,
