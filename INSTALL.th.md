@@ -1,6 +1,6 @@
-# การติดตั้ง `apex` / ARTEX
+# การติดตั้ง APEX
 
-`apex` / ARTEX เป็นระบบแบบ Self-hosted รูปแบบที่รองรับอย่างเป็นทางการคือ Docker Compose ซึ่งจะรันระบบหลักและ PostgreSQL ควบคู่กัน คุณจำเป็นต้องมี LLM API Key สำหรับการสำรวจเป้าหมาย แต่หน้าคอนโซลสามารถเปิดใช้งานได้โดยไม่ต้องใส่ Key ตั้งแต่แรก และสามารถมาเพิ่มภายหลังในหน้า UI ได้
+APEX เป็นระบบแบบ Self-hosted รูปแบบที่รองรับอย่างเป็นทางการคือ Docker Compose ซึ่งจะรันระบบหลักและ PostgreSQL ควบคู่กัน คุณจำเป็นต้องมี LLM API Key สำหรับการสำรวจเป้าหมาย แต่หน้าคอนโซลสามารถเปิดใช้งานได้โดยไม่ต้องใส่ Key ตั้งแต่แรก และสามารถมาเพิ่มภายหลังในหน้า UI ได้
 
 | แนวทาง | สิ่งที่ต้องใช้ | เหมาะสำหรับ |
 | :--- | :--- | :--- |
@@ -11,7 +11,7 @@
 ## ความต้องการของระบบ (Requirements)
 
 - Docker Engine พร้อมปลั๊กอิน Compose v2 และ buildx (Docker Desktop มีมาให้ทั้งคู่ หากขาด buildx การ Build จากซอร์สจะหยุดที่ `failed to parse platform`)
-- Rootless Podman สามารถใช้เป็น Container Engine ได้เมื่อ API socket เข้าถึงได้ในรูป Unix socket โดย Runner จะเชื่อมต่อไปที่ `/var/run/docker.sock` ภายในคอนเทนเนอร์เสมอ และ Compose จะ Mount ฝั่งโฮสต์จากตัวแปร `ARTEX_DOCKER_SOCK` (`install.sh` และ `update.sh` จะตรวจหา Socket ของ Rootless Podman ผ่าน `podman info` ตรวจสอบความถูกต้อง และบันทึกลง `.env` ให้อัตโนมัติ) ทั้งนี้ Task networking, cgroup limits และ port publishing ภายใต้ Rootless Podman ยังไม่ได้รับการยืนยันเต็มรูปแบบ (#742)
+- Rootless Podman สามารถใช้เป็น Container Engine ได้เมื่อ API socket เข้าถึงได้ในรูป Unix socket โดย Runner จะเชื่อมต่อไปที่ `/var/run/docker.sock` ภายในคอนเทนเนอร์เสมอ และ Compose จะ Mount ฝั่งโฮสต์จากตัวแปร `APEX_DOCKER_SOCK` (`install.sh` และ `update.sh` จะตรวจหา Socket ของ Rootless Podman ผ่าน `podman info` ตรวจสอบความถูกต้อง และบันทึกลง `.env` ให้อัตโนมัติ) ทั้งนี้ Task networking, cgroup limits และ port publishing ภายใต้ Rootless Podman ยังไม่ได้รับการยืนยันเต็มรูปแบบ (#742)
 - PostgreSQL 16 (เริ่มทำงานอัตโนมัติผ่านไฟล์ Compose; หากใช้ Local binary หรือ Standalone container จำเป็นต้องมีฐานข้อมูลเตรียมไว้ล่วงหน้า)
 - Anthropic หรือ OpenAI-compatible API Key สำหรับการสำรวจ (ตั้งค่าได้ใน `.env` หรือภายหลังใน **System → LLM**)
 - พอร์ต `8787` (คอนโซล) และ `8788` (Recording Proxy) ต้องว่างบนเครื่องโฮสต์
@@ -19,8 +19,8 @@
 ## ตัวเลือกที่ 1: สคริปต์ติดตั้งคลิกเดียว (แนะนำ)
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/dek1billiontoken/apex.git
+cd apex
 ./install.sh
 ```
 
@@ -29,24 +29,24 @@ cd ARTEX
 เปิดเบราว์เซอร์ไปที่ <http://localhost:8787> ในการเข้าใช้งานครั้งแรก หน้า `/setup` จะถามหา One-time Setup Token ที่พิมพ์ไว้ใน Log ตอนเริ่มต้นระบบ:
 
 ```bash
-docker compose logs artex | grep "Setup token"
+docker compose logs apex | grep "Setup token"
 ```
 
 ## ตัวเลือกที่ 2: Docker Compose แบบกำหนดเอง
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/dek1billiontoken/apex.git
+cd apex
 cp .env.example .env            # ตั้งค่า POSTGRES_PASSWORD และ LLM key (ถ้ามี)
-# ตั้งค่า ARTEX_RUNNER_TOKEN ด้วย: Compose จะปฏิเสธการเริ่มทำงานหากค่านี้ว่าง
+# ตั้งค่า APEX_RUNNER_TOKEN ด้วย: Compose จะปฏิเสธการเริ่มทำงานหากค่านี้ว่าง
 # (สร้างด้วย: openssl rand -hex 32)
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose build apex apex-runner
+docker compose --profile build-only build apex-worker apex-egress-proxy
 docker compose up -d
-docker compose logs artex | grep "Setup token"
+docker compose logs apex | grep "Setup token"
 ```
 
-ต้องรันคำสั่ง Build ทั้งสองคำสั่ง: `artex-worker` และ `artex-egress-proxy` เป็นบริการแบบ `build-only` ที่ Runner จะสร้างขึ้นใหม่สำหรับแต่ละ Task หากใช้เพียง `docker compose up -d --build` ระบบจะข้ามการ Build ภาพทั้งสองนี้ และ Task แรกจะล้มเหลวด้วยข้อผิดพลาด `No such image: artex-egress-proxy:local` (#900)
+ต้องรันคำสั่ง Build ทั้งสองคำสั่ง: `apex-worker` และ `apex-egress-proxy` เป็นบริการแบบ `build-only` ที่ Runner จะสร้างขึ้นใหม่สำหรับแต่ละ Task หากใช้เพียง `docker compose up -d --build` ระบบจะข้ามการ Build ภาพทั้งสองนี้ และ Task แรกจะล้มเหลวด้วยข้อผิดพลาด `No such image: apex-egress-proxy:local` (#900)
 
 เปิด <http://localhost:8787> วาง Setup Token แล้วตั้งรหัสผ่านของคอนโซล
 
@@ -54,7 +54,7 @@ docker compose logs artex | grep "Setup token"
 
 ```bash
 docker compose ps
-docker compose port artex 8787
+docker compose port apex 8787
 curl -sS http://127.0.0.1:8787/api/health
 ```
 
@@ -66,12 +66,12 @@ Docker Desktop ให้บริการ Host bind mounts ในลักษ�
 
 ```bash
 # จากการ Checkout โค้ด — ภาพ Sandbox แบบ build-only ต้องสั่ง Build แยก (#900):
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose build apex apex-runner
+docker compose --profile build-only build apex-worker apex-egress-proxy
 docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d
 ```
 
-ใช้คู่พารามิเตอร์ `-f` เดียวกันนี้กับทุกคำสั่งถัดไป (`logs`, `up -d artex`, `down`) สำหรับ Docker Engine ภายใน WSL2 ที่เก็บโค้ดไว้ใต้ `/mnt/c` จะเจอปัญหาเดียวกัน ให้ใช้ Overlay นี้หรือย้ายโฟลเดอร์โปรเจกต์เข้าไปอยู่ใน Native filesystem ของ WSL2 ดูหัวข้อ [Docker Desktop on Windows and macOS](README.th.md#docker-desktop-บน-windows-และ-macos) สำหรับการย้าย `keys` และ `data` ที่มีอยู่เดิม
+ใช้คู่พารามิเตอร์ `-f` เดียวกันนี้กับทุกคำสั่งถัดไป (`logs`, `up -d apex`, `down`) สำหรับ Docker Engine ภายใน WSL2 ที่เก็บโค้ดไว้ใต้ `/mnt/c` จะเจอปัญหาเดียวกัน ให้ใช้ Overlay นี้หรือย้ายโฟลเดอร์โปรเจกต์เข้าไปอยู่ใน Native filesystem ของ WSL2 ดูหัวข้อ [Docker Desktop on Windows and macOS](README.th.md#docker-desktop-บน-windows-และ-macos) สำหรับการย้าย `keys` และ `data` ที่มีอยู่เดิม
 
 ### การเข้าถึงจากเครื่องอื่น
 
@@ -85,11 +85,11 @@ ssh -L 8787:127.0.0.1:8787 user@server
 
 ```bash
 # .env
-ARTEX_BIND_ADDR=0.0.0.0
+APEX_BIND_ADDR=0.0.0.0
 ```
 
 ```bash
-docker compose up -d artex
+docker compose up -d apex
 ```
 
 ควรเปิดเผยพอร์ตเฉพาะเมื่ออยู่หลัง Firewall หรือ Reverse Proxy เท่านั้น เนื่องจาก Setup Token ใช้ป้องกันการเข้ายึดสิทธิ์ครั้งแรก ไม่ได้ใช้ป้องกันตัวคอนโซลหลังจากตั้งค่าแล้ว
@@ -104,10 +104,10 @@ docker compose up -d artex
 
 ### `http://localhost:8787` ไม่ตอบสนอง
 
-1. `docker compose ps` ต้องแสดงสถานะ `postgres` และ `artex` เป็น `running` ไม่ใช่ `restarting`
-2. `docker compose port artex 8787` ต้องแสดง Port mapping หากไม่แสดงอะไรเลย แสดงว่าคุณรันผิดไฟล์ Compose หรือมี Override ที่ลบพอร์ตออก
+1. `docker compose ps` ต้องแสดงสถานะ `postgres` และ `apex` เป็น `running` ไม่ใช่ `restarting`
+2. `docker compose port apex 8787` ต้องแสดง Port mapping หากไม่แสดงอะไรเลย แสดงว่าคุณรันผิดไฟล์ Compose หรือมี Override ที่ลบพอร์ตออก
 3. รัน `curl -sS http://127.0.0.1:8787/api/health` บนเครื่อง Docker host หากคืนค่า `{"ok":true}` แสดงว่าระบบทำงานปกติ ปัญหาอยู่ที่เครือข่ายหรือเบราว์เซอร์
-4. อ่าน Log ตอนเริ่มทำงาน: `docker compose logs --tail=120 artex` (ห้ามแชร์ Setup Token ให้ผู้อื่น)
+4. อ่าน Log ตอนเริ่มทำงาน: `docker compose logs --tail=120 apex` (ห้ามแชร์ Setup Token ให้ผู้อื่น)
 5. หากเบราว์เซอร์ไม่ได้อยู่บนเครื่อง Docker host ดูหัวข้อ [การเข้าถึงจากเครื่องอื่น](#การเข้าถึงจากเครื่องอื่น)
 
 ### คอนเทนเนอร์หลักรีสตาร์ตวนลูป
@@ -145,7 +145,7 @@ ldd /usr/bin/bash
 
 ### มุมขวาบนแสดงคำว่า `dev`
 
-`dev` หมายถึงการ Build นั้นไม่ได้ฝัง Version stamp ไม่ได้หมายความว่าอยู่คนละ Branch การ Build ผ่าน `install.sh` หรือ `update.sh` จะฝัง `ARTEX_VERSION` จาก `git describe` และ `ARTEX_REVISION` จาก `git rev-parse HEAD` ให้อัตโนมัติ
+`dev` หมายถึงการ Build นั้นไม่ได้ฝัง Version stamp ไม่ได้หมายความว่าอยู่คนละ Branch การ Build ผ่าน `install.sh` หรือ `update.sh` จะฝัง `APEX_VERSION` จาก `git describe` และ `APEX_REVISION` จาก `git rev-parse HEAD` ให้อัตโนมัติ
 
 ### พอร์ต 8787 หรือ 8788 ถูกใช้งานอยู่แล้ว
 
@@ -156,14 +156,14 @@ ldd /usr/bin/bash
 Token จะถูกพิมพ์ออกมาตอนเริ่มระบบ สามารถอ่านย้อนหลังจาก Log ของคอนเทนเนอร์ปัจจุบันได้:
 
 ```bash
-docker compose logs artex | grep -i "setup token"
+docker compose logs apex | grep -i "setup token"
 ```
 
 หากตั้งค่าครั้งแรกเสร็จสิ้นแล้ว ให้ใช้รหัสผ่านคอนโซลแทน การรีสตาร์ต Stack จะไม่รีเซ็ตรหัสผ่านที่มีอยู่
 
 ### ไม่สามารถ Pull ภาพจาก GHCR ได้
 
-`ghcr.io/baarai/artex:0.7.1` สามารถ Pull ได้โดยไม่ต้องใช้ Credential หากเกิดข้อผิดพลาด `denied` มักเกิดจากพิมพ์ชื่อ Tag ผิดหรือเป็น Tag เก่ากว่าที่เผยแพร่ ให้ตั้งค่า `ARTEX_IMAGE_TAG` เป็น Tag ที่เผยแพร่แล้ว (`0.7.1` หรือ `latest`) หรือใช้วิธี Build จากซอร์ส
+`ghcr.io/dek1billiontoken/apex:0.7.1` สามารถ Pull ได้โดยไม่ต้องใช้ Credential หากเกิดข้อผิดพลาด `denied` มักเกิดจากพิมพ์ชื่อ Tag ผิดหรือเป็น Tag เก่ากว่าที่เผยแพร่ ให้ตั้งค่า `APEX_IMAGE_TAG` เป็น Tag ที่เผยแพร่แล้ว (`0.7.1` หรือ `latest`) หรือใช้วิธี Build จากซอร์ส
 
 ## การอัปเดตและการสำรองข้อมูล
 

@@ -1,4 +1,4 @@
-# การพัฒนาตัวเองแบบวนซ้ำใน `apex` / ARTEX (Recursive Self-Improvement)
+# การพัฒนาตัวเองแบบวนซ้ำใน APEX (Recursive Self-Improvement)
 
 สถานะ: ใช้สำหรับการวัดผลและ Shadow Memory เท่านั้น ยังไม่มีการค้นหา Harness ไม่มีระบบนำไปใช้อัตโนมัติ และไม่มีโค้ดที่แก้ไขตัวเองได้ในรีโพซิทอรีนี้
 
@@ -37,7 +37,7 @@ PR ของ Loop C ในอนาคตจะได้รับการยอ
 ## สิ่งที่เลเยอร์ปัจจุบันทำอยู่
 
 - `GET /api/tasks/{id}/outcome` (PR #102) บันทึกสิ่งที่ Task ผลิตได้และต้นทุนที่ใช้: จำนวน Finding แยกตาม Disposition และ Severity, ผล Retest, Tokens, Tool Calls, Skill Misses, และ Wall Time
-- `ARTEX_RSI_LESSONS=off|shadow|inject` (PR #104) สกัดบทเรียนที่ผ่าน Evidence Gate จาก Task ที่จบแล้ว และในโหมด `inject` จะต่อท้ายบล็อก Data-not-instructions ที่โค้ดเป็นเจ้าของหลัง System Prompt ของ Planner และ Worker โดยสถานะยังคงเป็น `candidate`
+- `APEX_RSI_LESSONS=off|shadow|inject` (PR #104) สกัดบทเรียนที่ผ่าน Evidence Gate จาก Task ที่จบแล้ว และในโหมด `inject` จะต่อท้ายบล็อก Data-not-instructions ที่โค้ดเป็นเจ้าของหลัง System Prompt ของ Planner และ Worker โดยสถานะยังคงเป็น `candidate`
 - `GET /api/skill-gaps` (PR #106) เปลี่ยนบันทึกการพลาดสกิล (Miss Ledger) ให้เป็น Capability Backlog
 
 ไม่มีส่วนใดในนี้ที่แก้ไขคำสั่งของ Agent โดยอัตโนมัติ Shadow Mode มีไว้เพื่อวัดว่าการดึงข้อมูลช่วยได้จริงหรือไม่ ก่อนที่จะมีการพยายามแก้ไข Harness ใดๆ
@@ -62,4 +62,4 @@ PR ของ Loop C ในอนาคตจะได้รับการยอ
 - **Agentic Harness Engineering:** Observability-Driven Automatic Evolution of Coding-Agent Harnesses, arXiv:2604.25850 (การแก้ไขอิง Observability พร้อมการทำนายที่ตรวจสอบภายหลัง)
 - **A Safety in Self-Evolving Agents survey**, arXiv:2610.00093 (เหตุผลที่คุณสมบัติด้านความปลอดภัยต้องอยู่รอดผ่านการสะสมและการใช้ซ้ำข้ามบริบท ไม่ใช่แค่การคัดกรองตอนเริ่มต้น)
 
-เรานำมาเฉพาะแนวคิดเท่านั้น โค้ดของ `apex` / ARTEX เขียนขึ้นอย่างเป็นอิสระ ไม่ได้คัดลอกซอร์สโค้ดจาก harness2 หรือโปรเจกต์ที่อ้างอิงแต่อย่างใด
+เรานำมาเฉพาะแนวคิดเท่านั้น โค้ดของ APEX เขียนขึ้นอย่างเป็นอิสระ ไม่ได้คัดลอกซอร์สโค้ดจาก harness2 หรือโปรเจกต์ที่อ้างอิงแต่อย่างใด

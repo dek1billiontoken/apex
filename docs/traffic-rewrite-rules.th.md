@@ -38,5 +38,5 @@ Action ที่ตั้ง `"sensitive": true` จะไม่ส่งคื�
 
 - ข้อมูลดั้งเดิมใน `exchanges` จะยังคงเป็นค่าที่ Client ส่งและ Target ตอบกลับมาจริง ส่วนผลการแก้ไขทุก Action จะถูกบันทึกลงตาราง `exchange_rewrites` ใน SQLite (สำหรับ Sensitive action จะเก็บเฉพาะ HMAC fingerprint แทน Plaintext)
 - `traffic_search` ค้นหาเฉพาะข้อมูลดั้งเดิมเท่านั้น; `GET /api/traffic?rewritten=all|rewritten|original` กรองรายการที่ถูกแก้ไขได้
-- ใน **Replay** (`POST /api/traffic/replay`) ค่าเริ่มต้นจะข้าม Rewrite rules (`apply_rules: false`) โดยแนบ Single-use nonce `X-ARTEX-Replay-Nonce` (Proxy จะลบทิ้งก่อนส่งถึง Target) เว้นแต่จะส่ง `"apply_rules": true`
+- ใน **Replay** (`POST /api/traffic/replay`) ค่าเริ่มต้นจะข้าม Rewrite rules (`apply_rules: false`) โดยแนบ Single-use nonce `X-APEX-Replay-Nonce` (Proxy จะลบทิ้งก่อนส่งถึง Target) เว้นแต่จะส่ง `"apply_rules": true`
 - Task archives v2 เก็บ Provenance `rewritten` และ `rewrite_rule_ids` ไว้ใน `traffic/traffic.json` อย่างครบถ้วน

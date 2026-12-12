@@ -1,4 +1,4 @@
-# AI PR Review: การวิเคราะห์ด้วย REA และแผนการผสานรวมเข้ากับ ARTEX
+# AI PR Review: การวิเคราะห์ด้วย REA และแผนการผสานรวมเข้ากับ APEX
 
 สถานะ: งานวิจัย + การออกแบบ ไม่มีการคัดลอกซอร์สโค้ด, prompts หรือสินทรัพย์ที่เป็นกรรมสิทธิ์จากผลิตภัณฑ์อ้างอิงมาไว้ที่นี่ การวิเคราะห์นี้อ้างอิงจาก client bundle สาธารณะที่สังเกตการณ์ด้วย REA, UI ที่ผ่านการยืนยันตัวตนขององค์กรทดลองใช้งาน และเอกสารสาธารณะรวมถึงหน้าการตลาดของผู้จำหน่าย ชื่อฟิลด์และ enum ด้านล่างมาจาก client schema ที่ถูกสร้างขึ้น และเป็นหลักฐานของ wire/data model ไม่ใช่สำเนาของโค้ดฝั่งเซิร์ฟเวอร์
 
@@ -18,7 +18,7 @@
 6. **ผลลัพธ์บน GitHub** — คอมเมนต์แบบ inline บน PR ร่วมกับ check run ที่มีทั้งแบบ annotations หรือ status-only; check จะล้มเหลวเฉพาะเมื่อตั้งค่า `fail_on.severity` ไว้และมีช่องโหว่ที่ open/valid ถึงเกณฑ์นั้น
 7. **การแก้ไข (Remediation)** — agent จะตรวจสอบความสามารถในการโจมตีจริง, เขียนการแก้ไขที่น้อยที่สุด, รันเทสต์, เพิ่ม regression test และเปิด PR จากนั้นการ retest ในภายหลังจะทำเครื่องหมายเป็น `verified_fixed` หรือ `not_fixed`
 
-สำหรับ ARTEX (และ `apex`) ส่วนเพิ่มเติมที่คุ้มค่าที่สุดคือ **ชั้นคัดกรองสิทธิ์ PR/diff**, **ดัชนี code-context + ผู้สมัคร taint**, **รอบการตรวจยืนยัน (validator pass)**, **วงจรชีวิต dedup/triage** และ **ตัวเผยแพร่ check-run** ส่วนกราฟการทดสอบเจาะระบบอัตโนมัติและกลไก finding/retest ที่มีอยู่สามารถนำกลับมาใช้ซ้ำได้โดยไม่ต้องสร้างซ้ำ
+สำหรับ APEX ส่วนเพิ่มเติมที่คุ้มค่าที่สุดคือ **ชั้นคัดกรองสิทธิ์ PR/diff**, **ดัชนี code-context + ผู้สมัคร taint**, **รอบการตรวจยืนยัน (validator pass)**, **วงจรชีวิต dedup/triage** และ **ตัวเผยแพร่ check-run** ส่วนกราฟการทดสอบเจาะระบบอัตโนมัติและกลไก finding/retest ที่มีอยู่สามารถนำกลับมาใช้ซ้ำได้โดยไม่ต้องสร้างซ้ำ
 
 ### 1.1 บริบทของแพลตฟอร์ม
 
@@ -169,7 +169,7 @@ Schema ของ finding เป็นหลักฐานที่ชัดเ�
 
 บันทึกการแก้ไข: `base_commit_sha`, `unified_diff`, `commit_message`, `pr_title`, `pr_body`, `reason`, `summary`, `cost_usd`, `task_id_cli` และ verification `{notes, reproduced, regression_test_added, test_command, test_output}` สถานะการแก้ไข: `dispatched`, `pr_created`, `no_fix`, `false_positive`, `failed`, `stopped_cap_exceeded`, `pr_closed` การยืนยัน: `not_requested`, `pending`, `verified_fixed`, `not_fixed`
 
-## 5. โมเดลข้อมูลที่ควรนำมาเทียบเคียงใน ARTEX
+## 5. โมเดลข้อมูลที่ควรนำมาเทียบเคียงใน APEX
 
 เหล่านี้คือชื่อฟิลด์ฝั่ง client ไม่ใช่ server schema แต่ยังคงเป็นโมเดลเป้าหมายที่มีประโยชน์
 
@@ -189,16 +189,16 @@ Schema ของ finding เป็นหลักฐานที่ชัดเ�
 
 Check ถูกออกแบบให้เป็น **คำแนะนำเป็นค่าเริ่มต้น (advisory by default)** การสแกนที่เสร็จสมบูรณ์จะได้สีเขียว ช่องโหว่จะไม่บล็อก ส่วน `fail_on.severity` เป็นการเปิดใช้ gating โดยนับเฉพาะช่องโหว่ที่ open หรือ confirmed-valid เท่านั้น การ triage จะคำนวณ check ใหม่ทันที และ config จะถูกอ่านจาก default branch
 
-สำหรับ ARTEX นั่นหมายความว่าตัวรัน check ต้องแยก:
+สำหรับ APEX นั่นหมายความว่าตัวรัน check ต้องแยก:
 
 - **ผลลัพธ์การสแกน (Scan outcome)** (`completed`/`failed`/`cancelled`/`skipped`) ออกจาก
 - **ผลลัพธ์การ Gate (Gate outcome)** (`success`/`failure` ตามนโยบาย + สถานะช่องโหว่ปัจจุบัน)
 
 การแยกสองสิ่งนี้ออกจากกันช่วยเลี่ยงความผิดพลาดที่พบบ่อย เช่น ทำให้ check ล้มเหลวเพราะ scanner ล่ม หรือทำให้ผ่านเพราะช่องโหว่ถูกปิดในแพลตฟอร์มแต่ไม่ได้คำนวณผลใหม่
 
-## 7. พิมพ์เขียวการผสานรวมเข้ากับ ARTEX
+## 7. พิมพ์เขียวการผสานรวมเข้ากับ APEX
 
-ARTEX ในปัจจุบันเป็นระบบทดสอบเจาะระบบอัตโนมัติ: Go backend, Next.js UI, PostgreSQL, กราฟคู่ (assets + exploration), planner/worker agents, traffic proxy, findings และ retests แต่ **ยังไม่มี** ระบบย่อยสำหรับตรวจทาน PR บน GitHub การออกแบบต่อไปนี้เพิ่มระบบดังกล่าวเข้ามาโดยไม่เปลี่ยน ARTEX ให้กลายเป็นแพลตฟอร์ม static-analysis เต็มรูปแบบตั้งแต่วันแรก
+APEX ในปัจจุบันเป็นระบบทดสอบเจาะระบบอัตโนมัติ: Go backend, Next.js UI, PostgreSQL, กราฟคู่ (assets + exploration), planner/worker agents, traffic proxy, findings และ retests แต่ **ยังไม่มี** ระบบย่อยสำหรับตรวจทาน PR บน GitHub การออกแบบต่อไปนี้เพิ่มระบบดังกล่าวเข้ามาโดยไม่เปลี่ยน APEX ให้กลายเป็นแพลตฟอร์ม static-analysis เต็มรูปแบบตั้งแต่วันแรก
 
 ### 7.1 หลักการออกแบบ
 
@@ -216,13 +216,13 @@ codereview/
   webhook.go      การยืนยันตัวตน GitHub/GitLab webhook และการปรับรูปแบบเหตุการณ์
   model.go        Scan, CheckRun, PullRequest, Finding, FixRun, enums
   diff.go         การแปลง unified-diff, การจับคู่ hunk→file, ขีดจำกัด 500 ไฟล์
-  config.go       .artex/config.yaml (นโยบายของ repository)
+  config.go       .apex/config.yaml (นโยบายของ repository)
   index.go        snapshot ของ repository + ดัชนี symbol/call-graph
-  rules.go        .artex/rules.md, กฎ org/repo, ตัวกรอง path/author/label
+  rules.go        .apex/rules.md, กฎ org/repo, ตัวกรอง path/author/label
   analyze.go      กฎแบบกำหนดได้แน่นอน + การสกัดผู้สมัคร taint
   review.go       LLM reviewer agent (diff + context)
   validate.go     validator agent (ข้อกล่าวอ้าง, reachability, การตรวจ false-positive)
-  dynamic.go      การตรวจสอบแบบไดนามิกเสริมผ่านเครื่องมือ target/traffic ของ ARTEX
+  dynamic.go      การตรวจสอบแบบไดนามิกเสริมผ่านเครื่องมือ target/traffic ของ APEX
   dedup.go        fingerprints + embeddings + duplicate_of
   publish.go      GitHub check run + inline annotations/comments
   fix.go          การรันแก้ไขและการสร้าง fix-PR
@@ -255,7 +255,7 @@ codereview/
 - `POST /api/codereview/findings/{id}/retest` — หลังจากการแก้ไข
 - `GET /api/codereview/repos/{id}/index` — สถิติ index และภาษาที่ไม่รองรับ
 
-Route ของเซิร์ฟเวอร์ใน ARTEX ใช้รูปแบบ `mux.HandleFunc("METHOD /path/{id}", ...)` ของ Go 1.22+; ให้ทำตามรูปแบบนั้น
+Route ของเซิร์ฟเวอร์ใน APEX ใช้รูปแบบ `mux.HandleFunc("METHOD /path/{id}", ...)` ของ Go 1.22+; ให้ทำตามรูปแบบนั้น
 
 ### 7.5 วงจรชีวิตของ PR (PR lifecycle)
 
@@ -280,7 +280,7 @@ Route ของเซิร์ฟเวอร์ใน ARTEX ใช้รูป�
 - **Fixer** (`codereview/fix.go`): input = ช่องโหว่ที่ผ่านการยืนยันแล้ว + repo snapshot; output = minimal unified diff, commit message, PR title/body, test command และ verification notes
 - **Retester** (`codereview/retest.go`): รันการจำลองซ้ำหรือเทสต์ที่เกี่ยวข้องกับ commit ที่แก้ไขแล้ว; สร้างผลลัพธ์ `verified_fixed` หรือ `not_fixed`
 
-ใช้ `llmpool` ที่มีอยู่ของ ARTEX สำหรับการเลือก provider, งบประมาณ token ต่อการรัน, การลองใหม่ และการบันทึกการใช้งาน เก็บ metadata ของโมเดล/ผู้ให้บริการและต้นทุนต่อการสแกนให้สอดคล้องกับการแสดงผล `LLM calls` / `Tokens (in/out)` ของผลิตภัณฑ์อ้างอิง
+ใช้ `llmpool` ที่มีอยู่ของ APEX สำหรับการเลือก provider, งบประมาณ token ต่อการรัน, การลองใหม่ และการบันทึกการใช้งาน เก็บ metadata ของโมเดล/ผู้ให้บริการและต้นทุนต่อการสแกนให้สอดคล้องกับการแสดงผล `LLM calls` / `Tokens (in/out)` ของผลิตภัณฑ์อ้างอิง
 
 ### 7.7 การวิเคราะห์แบบสถิตสำหรับ Go Codebase
 
@@ -289,7 +289,7 @@ Route ของเซิร์ฟเวอร์ใน ARTEX ใช้รูป�
 - **Tree-sitter** parsers สำหรับภาษาที่รองรับ; บันทึก symbols, imports และ call edges
 - **Call graph** จาก definitions + references (เริ่มจากภายใน repo; ทำเครื่องหมาย unresolved dynamic dispatch เป็น unknown)
 - **Taint rules** สำหรับ sources/sinks ทั่วไป (HTTP handlers, SQL, template rendering, command execution, file paths, deserialization) พร้อม sanitizers ที่ชัดเจน
-- **Custom rules** จาก `.artex/rules.md` และ repo config; อนุญาตการยกเว้น path/label/author
+- **Custom rules** จาก `.apex/rules.md` และ repo config; อนุญาตการยกเว้น path/label/author
 - **Dependency verdicts**: การค้นหา OSV/advisory เสริม ร่วมกับ feed แพ็กเกจที่เป็นอันตรายที่รู้จัก แสดงเป็นหมวดหมู่ finding แยกต่างหาก
 
 อย่าอ้างสิทธิ์ full-program reachability เมื่อ call graph ยังไม่สมบูรณ์ ให้บันทึก `unknown` สำหรับ edge ที่คลี่คลายไม่ได้; สิ่งนี้สะท้อนถึง `unsupported_languages` และข้อจำกัดของ call-graph ในผลิตภัณฑ์อ้างอิง
@@ -315,16 +315,16 @@ Route ของเซิร์ฟเวอร์ใน ARTEX ใช้รูป�
 ### 7.10 ความปลอดภัย, ต้นทุน และขีดจำกัด
 
 - **Prompt injection**: ไฟล์ใน repository, คำอธิบาย PR และกฎต่างๆ เป็นสิ่งที่ไม่น่าเชื่อถือ; อย่าให้สิ่งเหล่านี้เขียนทับคำสั่งระบบ และตัดความลับออกก่อนส่งให้โมเดล
-- **Code execution**: การตรวจสอบยืนยันรันในขอบเขต sandbox/proxy ที่มีอยู่ของ ARTEX; ห้ามรันโค้ด repo บนเครื่องเซิร์ฟเวอร์
+- **Code execution**: การตรวจสอบยืนยันรันในขอบเขต sandbox/proxy ที่มีอยู่ของ APEX; ห้ามรันโค้ด repo บนเครื่องเซิร์ฟเวอร์
 - **Public repos**: ใช้การปิดบังข้อมูลก่อนเผยแพร่คอมเมนต์; คอมเมนต์สาธารณะสามารถทำช่องโหว่รั่วไหลได้
 - **Idempotency**: `(repo, head_sha)` คือ key ของการสแกน; คำสั่ง triage เป็นแบบ idempotent ตาม finding/state
 - **Cost control**: งบประมาณ token และ credit ต่อ PR; fail closed เป็น `skipped` เมื่องบหมด แทนที่จะสแกนบางส่วนแล้วเผยแพร่ check ที่ทำให้เข้าใจผิด
-- **Config trust**: อ่าน `.artex/config.yaml` จาก default branch ไม่ใช่ PR head; config ที่ไม่ถูกต้องจะ fail open
+- **Config trust**: อ่าน `.apex/config.yaml` จาก default branch ไม่ใช่ PR head; config ที่ไม่ถูกต้องจะ fail open
 - **Audit**: บันทึกผลสรุป check, เกณฑ์นโยบาย, สถานะของช่องโหว่ และ timestamp ของการคำนวณใหม่
 
-### 7.11 แผนผังการนำกลับมาใช้ใหม่สำหรับ ARTEX
+### 7.11 แผนผังการนำกลับมาใช้ใหม่สำหรับ APEX
 
-| คอมโพเนนต์ของ ARTEX | การนำกลับมาใช้ใหม่ |
+| คอมโพเนนต์ของ APEX | การนำกลับมาใช้ใหม่ |
 | --- | --- |
 | `db/findings.go`, ตาราง `findings` | คำศัพท์สถานะ, รายการ, การจัดกลุ่ม, การแจ้งเตือน; ขยายเพิ่มหรือเทียบเคียงใน `cr_findings` |
 | `db/finding_retests.go`, `agent/retester.go` | วงจรชีวิต retest และผลตัดสิน `reproduced`/`fixed`/`inconclusive` |
@@ -366,13 +366,13 @@ Target URLs + คำแนะนำการยืนยันตัวตน, �
 - ไม่มีโค้ดของ repository รันอยู่นอก sandbox
 - การเปลี่ยนสถานะทั้งหมดมองเห็นได้และตรวจสอบได้
 
-## 8. การเทียบเคียง: พฤติกรรมอ้างอิง → การอิมพลีเมนต์ใน ARTEX
+## 8. การเทียบเคียง: พฤติกรรมอ้างอิง → การอิมพลีเมนต์ใน APEX
 
-| พฤติกรรมอ้างอิง | การอิมพลีเมนต์ใน ARTEX |
+| พฤติกรรมอ้างอิง | การอิมพลีเมนต์ใน APEX |
 | --- | --- |
 | GitHub App webhook + check run | `codereview/webhook.go` + `publish.go` ใหม่; การติดตั้ง GitHub App เก็บใน `cr_repositories` |
 | Repo indexing + call graph | `codereview/index.go`; tree-sitter symbols + call edges; บันทึกใน `cr_symbols`/`cr_call_edges` |
-| Threat model + rules | ใช้เอกสารบริบท/บริบทงานของ ARTEX ซ้ำ; เพิ่มตัวโหลด `.artex/rules.md` |
+| Threat model + rules | ใช้เอกสารบริบท/บริบทงานของ APEX ซ้ำ; เพิ่มตัวโหลด `.apex/rules.md` |
 | Taint findings | กฎ taint ใน `codereview/analyze.go`; เก็บ `taint_path` JSONB |
 | Reviewer/validator agents | `codereview/review.go` + `validate.go`; ใช้ `llmpool` ซ้ำ |
 | Dynamic verification | `codereview/dynamic.go`; ใช้ `traffic`/intercept + sandbox ซ้ำ |
@@ -399,4 +399,4 @@ Target URLs + คำแนะนำการยืนยันตัวตน, �
 
 ## 11. สัญญาอนุญาตและการใช้งาน
 
-เอกสารนี้เป็นการวิเคราะห์ดั้งเดิมเพื่อการทำงานร่วมกันและการวิจัย ผลิตภัณฑ์อ้างอิงเป็นซอฟต์แวร์กรรมสิทธิ์; ห้ามคัดลอกโค้ด, prompts หรือสินทรัพย์ของผลิตภัณฑ์นั้น ชื่อฟิลด์ที่จำลองขึ้นใหม่เป็นข้อสังเกตตามข้อเท็จจริงจาก client schema สาธารณะ การอิมพลีเมนต์ใดๆ ใน ARTEX ควรเขียนขึ้นอย่างอิสระตามข้อกำหนดเชิงพฤติกรรมนี้ และตรวจสอบความเข้ากันได้ด้านสัญญาอนุญาต/กฎหมายก่อนแจกจ่ายต่อ Continuous red teaming ถูกโฆษณาเป็นผลิตภัณฑ์ที่สามแต่ไม่มีเอกสารทางเทคนิคสาธารณะ เอกสารนี้จึงถือว่ากลไกภายในของส่วนนั้นเป็นสิ่งที่ไม่ทราบและอยู่นอกขอบเขต
+เอกสารนี้เป็นการวิเคราะห์ดั้งเดิมเพื่อการทำงานร่วมกันและการวิจัย ผลิตภัณฑ์อ้างอิงเป็นซอฟต์แวร์กรรมสิทธิ์; ห้ามคัดลอกโค้ด, prompts หรือสินทรัพย์ของผลิตภัณฑ์นั้น ชื่อฟิลด์ที่จำลองขึ้นใหม่เป็นข้อสังเกตตามข้อเท็จจริงจาก client schema สาธารณะ การอิมพลีเมนต์ใดๆ ใน APEX ควรเขียนขึ้นอย่างอิสระตามข้อกำหนดเชิงพฤติกรรมนี้ และตรวจสอบความเข้ากันได้ด้านสัญญาอนุญาต/กฎหมายก่อนแจกจ่ายต่อ Continuous red teaming ถูกโฆษณาเป็นผลิตภัณฑ์ที่สามแต่ไม่มีเอกสารทางเทคนิคสาธารณะ เอกสารนี้จึงถือว่ากลไกภายในของส่วนนั้นเป็นสิ่งที่ไม่ทราบและอยู่นอกขอบเขต

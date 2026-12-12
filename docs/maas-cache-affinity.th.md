@@ -51,7 +51,7 @@ Endpoint `POST /api/llm/policy` แบบอ่านอย่างเดีย
 | `ark.cn-beijing.volces.com/api/v3` | Chat, Responses | ไม่มี | เฉพาะ Key | [Context caching](https://console.volcengine.com/ark/region:cn-beijing/docs/context-cache) |
 | `api.openai.com/v1` | Chat, Responses | ไม่มี | ไม่มี; มี explicit session key ให้ใช้ | ค่าเริ่มต้นแบบระมัดระวัง; ผู้ใช้สามารถ opt in ได้ |
 
-การรองรับ routing field ไม่ได้พิสูจน์ว่าทุกโมเดลจะแคชหรือคำขอหนึ่งๆ จะ hit เสมอไป การรองรับของโมเดล, ความยาว/ความเสถียรของ prefix, การถูกขับออก (eviction) และภาระงานยังคงมีผล ส่วน TokenHub Responses/Anthropic automatic affinity, Ark Messages metadata, Gemini cache resources และ gateway ที่ไม่รู้จักถูกกันไว้นอกตารางเริ่มต้นนี้อย่างตั้งใจ OpenRouter สามารถเปลี่ยนเส้นทาง provider ที่ไม่พร้อมใช้งานได้เอง; ARTEX ไม่ได้สร้างการรีเซ็ตเซสชันฝั่ง client แบบทั่วไปสำหรับแพลตฟอร์มอื่น
+การรองรับ routing field ไม่ได้พิสูจน์ว่าทุกโมเดลจะแคชหรือคำขอหนึ่งๆ จะ hit เสมอไป การรองรับของโมเดล, ความยาว/ความเสถียรของ prefix, การถูกขับออก (eviction) และภาระงานยังคงมีผล ส่วน TokenHub Responses/Anthropic automatic affinity, Ark Messages metadata, Gemini cache resources และ gateway ที่ไม่รู้จักถูกกันไว้นอกตารางเริ่มต้นนี้อย่างตั้งใจ OpenRouter สามารถเปลี่ยนเส้นทาง provider ที่ไม่พร้อมใช้งานได้เอง; APEX ไม่ได้สร้างการรีเซ็ตเซสชันฝั่ง client แบบทั่วไปสำหรับแพลตฟอร์มอื่น
 
 ## พฤติกรรมคำขอและการกู้คืน (Request and recovery behavior)
 
@@ -65,4 +65,4 @@ Bindings ที่หมุนเวียนแล้วจะถูกเก�
 
 การเปลี่ยนแปลงใน provider, profile/API และ settings UI เป็นหน่วยการตรวจทานที่แยกจากกัน อินพุตของโปรไฟล์และการแสดงตัวอย่างร่างจะปรับมาตรฐานตัวเลือกก่อนสร้างหรือตรวจสอบ provider; client เก่ายังคงความหมายของฟิลด์ที่ละไว้และ header ที่ถูกล้างอย่างชัดเจนไว้
 
-ส่วนนี้ใช้ release ทางการ `github.com/BaaRai/Norma v0.4.13` ตัวเดียวกับ main โดย cache keys ระดับคำขอถูกนำไปใช้โดย ARTEX transport; ส่วน endpoint fallback สะท้อนถึง SDK release ที่ปักหมุดไว้นั้นและถูกส่งให้ SDK อย่างชัดเจน ไม่มี fork ส่วนตัวหรือ SDK ที่ยังไม่เผยแพร่เป็นข้อกำหนดเบื้องต้น
+ส่วนนี้ใช้ release ทางการ `github.com/BaaRai/Norma v0.4.13` ตัวเดียวกับ main โดย cache keys ระดับคำขอถูกนำไปใช้โดย APEX transport; ส่วน endpoint fallback สะท้อนถึง SDK release ที่ปักหมุดไว้นั้นและถูกส่งให้ SDK อย่างชัดเจน ไม่มี fork ส่วนตัวหรือ SDK ที่ยังไม่เผยแพร่เป็นข้อกำหนดเบื้องต้น

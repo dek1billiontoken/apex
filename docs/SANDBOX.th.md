@@ -1,21 +1,21 @@
 # สถาปัตยกรรม Container Sandbox (`SANDBOX`)
 
-Sandbox overlay แยกส่วน **Panel** ที่มีสิทธิ์สูง (`apex` / `artex` ซึ่งถือ PostgreSQL credentials, `jwt.key`, `secret.key`, `config.json` และ LLM keys) ออกจากคอนเทนเนอร์ **Worker** แบบใช้แล้วทิ้งประจำแต่ละ Task (`artex-worker:local`)
+Sandbox overlay แยกส่วน **Panel** ที่มีสิทธิ์สูง (`apex` ซึ่งถือ PostgreSQL credentials, `jwt.key`, `secret.key`, `config.json` และ LLM keys) ออกจากคอนเทนเนอร์ **Worker** แบบใช้แล้วทิ้งประจำแต่ละ Task (`apex-worker:local`)
 
 ## คอมโพเนนต์หลัก
 
-1. **`artex` / `apex` (Panel):** ให้บริการ API, UI และ DB-only tools (`report_finding`, `insert_assets`, `record_fact`) ไม่ Mount `/var/run/docker.sock` และไม่รันคำสั่ง Agent บนเครื่อง Panel เมื่อ `ARTEX_SANDBOX=required` (ค่าเริ่มต้น)
-2. **`artex-runner` / `apex-runner` (`:8789` บนเครือข่ายภายใน `runner-net`):** เป็นบริการ **เดียว** ที่ Mount Engine socket (ค่าฝั่งโฮสต์จาก `ARTEX_DOCKER_SOCK` ค่าเริ่มต้น `/var/run/docker.sock`) ต้องยืนยันตัวตนด้วย `Authorization: Bearer $ARTEX_RUNNER_TOKEN` ในทุก Endpoint รวมถึง `GET /v1/health` ทำหน้าที่สร้างและติดตาม Worker + Egress Proxy ประจำ Task ด้วย Docker label (`artex.task=<id>`)
-3. **`artex-worker-<id>` (`artex-worker:local`):** รันด้วย UID/GID `10001:10001`, `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, `--pids-limit 512`, `--memory 2g`, `--cpus 2`, มี `tmpfs` แบบจำกัดขนาดที่ `/tmp` และ `/home/exec`, Mount **เฉพาะ** `/app/data/tasks/<id>:/workspace:rw` และเชื่อมต่อ **เฉพาะ** เครือข่ายภายใน `artex-task-<id>` (`internal: true`)
-4. **`artex-egress-<id>` (`artex-egress-proxy:local`):** เชื่อมต่อระหว่าง `artex-task-<id>` กับ `egress-net` บังคับใช้ Domain suffix และ CIDR allowlists (ปฏิเสธเป็นค่าเริ่มต้น และบล็อก RFC1918, Loopback, Link-local, Cloud metadata `169.254.169.254`, `fd00:ec2::254`, `168.63.129.16`, `100.100.100.200`, `fd20:ce::254`, Gateway/Subnet ของเครือข่าย Docker และ NAT64 ผ่าน `ARTEX_NEVER_CIDRS`) ทั้งบน HTTP/HTTPS CONNECT (`:3128`) และ SOCKS5 (`:1080`) พร้อม DNS Pinning และบันทึก JSONL audit log ลง `/app/data/egress-audit/<id>/egress.jsonl`
+1. **`apex` (Panel):** ให้บริการ API, UI และ DB-only tools (`report_finding`, `insert_assets`, `record_fact`) ไม่ Mount `/var/run/docker.sock` และไม่รันคำสั่ง Agent บนเครื่อง Panel เมื่อ `APEX_SANDBOX=required` (ค่าเริ่มต้น)
+2. **`apex-runner` (`:8789` บนเครือข่ายภายใน `runner-net`):** เป็นบริการ **เดียว** ที่ Mount Engine socket (ค่าฝั่งโฮสต์จาก `APEX_DOCKER_SOCK` ค่าเริ่มต้น `/var/run/docker.sock`) ต้องยืนยันตัวตนด้วย `Authorization: Bearer $APEX_RUNNER_TOKEN` ในทุก Endpoint รวมถึง `GET /v1/health` ทำหน้าที่สร้างและติดตาม Worker + Egress Proxy ประจำ Task ด้วย Docker label (`apex.task=<id>`)
+3. **`apex-worker-<id>` (`apex-worker:local`):** รันด้วย UID/GID `10001:10001`, `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, `--pids-limit 512`, `--memory 2g`, `--cpus 2`, มี `tmpfs` แบบจำกัดขนาดที่ `/tmp` และ `/home/exec`, Mount **เฉพาะ** `/app/data/tasks/<id>:/workspace:rw` และเชื่อมต่อ **เฉพาะ** เครือข่ายภายใน `apex-task-<id>` (`internal: true`)
+4. **`apex-egress-<id>` (`apex-egress-proxy:local`):** เชื่อมต่อระหว่าง `apex-task-<id>` กับ `egress-net` บังคับใช้ Domain suffix และ CIDR allowlists (ปฏิเสธเป็นค่าเริ่มต้น และบล็อก RFC1918, Loopback, Link-local, Cloud metadata `169.254.169.254`, `fd00:ec2::254`, `168.63.129.16`, `100.100.100.200`, `fd20:ce::254`, Gateway/Subnet ของเครือข่าย Docker และ NAT64 ผ่าน `APEX_NEVER_CIDRS`) ทั้งบน HTTP/HTTPS CONNECT (`:3128`) และ SOCKS5 (`:1080`) พร้อม DNS Pinning และบันทึก JSONL audit log ลง `/app/data/egress-audit/<id>/egress.jsonl`
 
-## การเปิดใช้งาน Sandbox (`ARTEX_SANDBOX=required` เป็นค่าเริ่มต้น)
+## การเปิดใช้งาน Sandbox (`APEX_SANDBOX=required` เป็นค่าเริ่มต้น)
 
-ตั้งแต่รุ่นนี้เป็นต้นไป `ARTEX_SANDBOX` มีค่าเริ่มต้นเป็น **`required`** หาก `runner` ไม่พร้อมใช้งาน ระบบจะปฏิเสธการเริ่ม Task ใหม่และ Pause Task ที่กำลังรันอยู่โดยไม่มี Fallback ไปรันบน Panel หากต้องการปิดชั่วคราวสำหรับการพัฒนาในเครื่อง ให้ตั้ง `ARTEX_SANDBOX=off` (ระบบจะแสดงแบนเนอร์เตือนและบันทึก `sandbox=off` ลงใน Event log ของทุก Task)
+ตั้งแต่รุ่นนี้เป็นต้นไป `APEX_SANDBOX` มีค่าเริ่มต้นเป็น **`required`** หาก `runner` ไม่พร้อมใช้งาน ระบบจะปฏิเสธการเริ่ม Task ใหม่และ Pause Task ที่กำลังรันอยู่โดยไม่มี Fallback ไปรันบน Panel หากต้องการปิดชั่วคราวสำหรับการพัฒนาในเครื่อง ให้ตั้ง `APEX_SANDBOX=off` (ระบบจะแสดงแบนเนอร์เตือนและบันทึก `sandbox=off` ลงใน Event log ของทุก Task)
 
 ### เครื่องมือในโหมด `required` และ `apex-nmap`
 
-Worker image มี Bash, curl, DNS utilities, Git, jq, Nmap และ Python โดยคำสั่ง `nmap` บน PATH ของ Worker (`/usr/local/bin/nmap`) คือตัวชิม `apex-nmap` (`cmd/artex-nmap`) ที่ทำ TCP connect scan ผ่าน SOCKS5 (`ALL_PROXY`) ของ Task Egress Proxy เนื่องจาก Worker ไม่มี Default route และ stock `/usr/bin/nmap` ไม่สนใจ `ALL_PROXY`:
+Worker image มี Bash, curl, DNS utilities, Git, jq, Nmap และ Python โดยคำสั่ง `nmap` บน PATH ของ Worker (`/usr/local/bin/nmap`) คือตัวชิม `apex-nmap` (`cmd/apex-nmap`) ที่ทำ TCP connect scan ผ่าน SOCKS5 (`ALL_PROXY`) ของ Task Egress Proxy เนื่องจาก Worker ไม่มี Default route และ stock `/usr/bin/nmap` ไม่สนใจ `ALL_PROXY`:
 - พอร์ตจะรายงานว่า `open` เฉพาะเมื่อ Proxy เชื่อมต่อสำเร็จเท่านั้น พอร์ตอื่นทั้งหมดจะรายงานว่า `inconclusive` (เพราะ Proxy ปฏิเสธทั้งพอร์ตที่ปิด ถูกกรอง และอยู่นอก Scope เหมือนกัน)
 - รองรับ `-sT -Pn -n -6 -p -oN -oX --open --reason -v -d -T --max-rate --max-retries --unprivileged` จำกัดสูงสุด 1,024 connections ต่อรอบ, 16 in-flight, 10 วินาทีต่อการเชื่อมต่อ และ 5 นาทีต่อรอบ ปฏิเสธโหมด Raw packet (`-sS`, `-sU`, `-O`, `-A`, `-sV`, `-sC`, `--script`)
 

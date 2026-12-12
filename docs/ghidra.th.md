@@ -1,6 +1,6 @@
 # การวิเคราะห์ไบนารีแบบ Static ด้วย Ghidra
 
-`apex` / ARTEX สามารถวิเคราะห์ Native binaries ผ่าน Ghidra Sidecar แบบ Self-hosted ได้: Agent จะอัปโหลดไฟล์จาก Run directory รอ `analyzeHeadless` ทำงานเสร็จ แล้วจึง Decompile ฟังก์ชัน อ่าน Strings/Imports และจัดอันดับ Attack surface โดย Sidecar จะวิเคราะห์ไฟล์แบบ Static เท่านั้น **ไม่มีการรันไฟล์ไบนารี**
+APEX สามารถวิเคราะห์ Native binaries ผ่าน Ghidra Sidecar แบบ Self-hosted ได้: Agent จะอัปโหลดไฟล์จาก Run directory รอ `analyzeHeadless` ทำงานเสร็จ แล้วจึง Decompile ฟังก์ชัน อ่าน Strings/Imports และจัดอันดับ Attack surface โดย Sidecar จะวิเคราะห์ไฟล์แบบ Static เท่านั้น **ไม่มีการรันไฟล์ไบนารี**
 
 บริการนี้เป็นส่วนเสริม (Optional) หากไม่ตั้งค่า เครื่องมือ `ghidra_*` จะตอบกลับว่า "Ghidra is not configured" และระบบส่วนอื่นทำงานตามปกติ
 
@@ -12,12 +12,12 @@
 docker compose -f docker-compose.yml -f docker-compose.ghidra.yml up -d
 ```
 
-Sidecar เข้าถึงได้เฉพาะภายในเครือข่าย Compose (`http://ghidra:9090`) และไม่เปิดพอร์ตบนโฮสต์โดยเจตนา (เพราะตัว Image ไม่มี Authentication ในตัว) หากต้องการใช้ Sidecar ภายนอก ให้ตั้ง `ARTEX_GHIDRA_URL` (และ `ARTEX_GHIDRA_API_KEY` หากอยู่หลัง Auth Proxy) ใน `.env`
+Sidecar เข้าถึงได้เฉพาะภายในเครือข่าย Compose (`http://ghidra:9090`) และไม่เปิดพอร์ตบนโฮสต์โดยเจตนา (เพราะตัว Image ไม่มี Authentication ในตัว) หากต้องการใช้ Sidecar ภายนอก ให้ตั้ง `APEX_GHIDRA_URL` (และ `APEX_GHIDRA_API_KEY` หากอยู่หลัง Auth Proxy) ใน `.env`
 
 | ตัวแปร | ความหมาย |
 | :--- | :--- |
-| `ARTEX_GHIDRA_URL` | Base URL ของ Sidecar (ค่าว่าง = ปิดการใช้งาน) |
-| `ARTEX_GHIDRA_API_KEY` | ส่งเป็น `Authorization: Bearer …` เมื่อไม่ว่าง |
+| `APEX_GHIDRA_URL` | Base URL ของ Sidecar (ค่าว่าง = ปิดการใช้งาน) |
+| `APEX_GHIDRA_API_KEY` | ส่งเป็น `Authorization: Bearer …` เมื่อไม่ว่าง |
 
 > หมายเหตุ: ภาพ Sidecar เผยแพร่เฉพาะสถาปัตยกรรม `linux/amd64` บนโฮสต์ ARM64 จะรันผ่าน Emulation ซึ่งช้ากว่าปกติหลายเท่า
 

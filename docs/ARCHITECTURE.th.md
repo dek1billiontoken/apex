@@ -1,6 +1,6 @@
-# สถาปัตยกรรม `apex` / ARTEX (คู่มือระดับโค้ด)
+# สถาปัตยกรรม APEX (คู่มือระดับโค้ด)
 
-ส่วน [Architecture](https://github.com/BaaRai/ARTEX#architecture) ใน README แสดงแผนภาพคอมโพเนนต์และภาพรวมระดับสูง เอกสารนี้บันทึกแผนผังระดับโค้ด การไหลของการทำงาน และขอบเขตความน่าเชื่อถือ (Trust boundaries) ที่อาจมองข้ามได้ง่ายเมื่ออ่านแต่ละแพ็กเกจแยกกัน
+ส่วน [Architecture](https://github.com/dek1billiontoken/apex#architecture) ใน README แสดงแผนภาพคอมโพเนนต์และภาพรวมระดับสูง เอกสารนี้บันทึกแผนผังระดับโค้ด การไหลของการทำงาน และขอบเขตความน่าเชื่อถือ (Trust boundaries) ที่อาจมองข้ามได้ง่ายเมื่ออ่านแต่ละแพ็กเกจแยกกัน
 
 ## 1. กราฟทั้งสอง (The two graphs)
 
@@ -19,7 +19,7 @@ Anchors ผูก Finding เข้ากับ Assets ที่ใช้พิ�
 
 | แพ็กเกจ / Crate | ความรับผิดชอบ | หมายเหตุ |
 | :--- | :--- | :--- |
-| `cmd/artex` (`apex`) | จุดเริ่มต้นของ Process | Flags (`-addr`, `-data`, `-proxy`), Startup config snapshot, Signal handling, Graceful drain |
+| `cmd/apex` | จุดเริ่มต้นของ Process | Flags (`-addr`, `-data`, `-proxy`), Startup config snapshot, Signal handling, Graceful drain |
 | `config` (`apex-config`) | อ่านไฟล์ Config + Env | `Path`, `Load`, `PostgresDSN`, `SkillDir`, `KeyDir`, `Redact` (Env ชนะไฟล์) |
 | `db` (`apex-db`) | Persistence ทั้งหมด | `DB`, Stores ที่เป็นอิสระจาก Manager; คอลัมน์ลับเข้ารหัส AES-256-GCM ใน `secrets.go` |
 | `agent` (`apex-agent`) | บทบาท LLM และเครื่องมือ | `goals`, `planner`, `worker`, `mainagent`, `retester`; `ToolSet` ใน `tools.go`; `toolcatalog.go` |
@@ -60,7 +60,7 @@ Frontend อยู่ใน `web/` (Next.js 16, React 19) และถูกฝ�
 
 | ขอบเขต | การอิมพลีเมนต์ |
 | :--- | :--- |
-| **Tool output → model** | Nonce-tagged markers รอบผลลัพธ์เครื่องมือ (เปิดเป็นค่าเริ่มต้น; ปิดด้วย `ARTEX_UNTRUSTED_BOUNDARY=0`) ดู `agent/untrusted_boundary.go` |
+| **Tool output → model** | Nonce-tagged markers รอบผลลัพธ์เครื่องมือ (เปิดเป็นค่าเริ่มต้น; ปิดด้วย `APEX_UNTRUSTED_BOUNDARY=0`) ดู `agent/untrusted_boundary.go` |
 | **Command → host** | กฎ Allow จับคู่ Simple command ของ Bash ที่มี Prefix ตรงตามลำดับเท่านั้น (Pipeline, Redirection, Wrapper เช่น `env`, `sudo`, `xargs`, `find -exec`, `sh -c` จะไม่ได้รับ Allow ต่อ) ส่วน Deny และ Ask ตรวจลึกเข้าไปใน Wrapper และ Pipeline ด้วย |
 | **URL → network** | Target gate + `PinnedDialer` + `RedirectCheck`: ตรวจ Scope กับ DNS ที่ Resolve ใหม่ ณ เวลา Dial |
 | **Secrets → disk/log** | `db/secrets.go` เข้ารหัสคอลัมน์ลับด้วย AES-256-GCM แยก Nonce ต่อค่า และ AAD `table.column`; `jwt.key` อยู่ใน `KeyDir()` เท่านั้น และ Log พิมพ์เฉพาะ `config.Redact(dsn)` |
