@@ -444,10 +444,40 @@ pub async fn auth_login(
     ok_json(json!({ "token": token }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, Default)]
 pub struct ChangePasswordBody {
+    #[serde(default)]
     pub current_password: String,
+    #[serde(default)]
+    pub old_password: String,
     pub new_password: String,
+}
+
+impl ChangePasswordBody {
+    pub fn resolved_current_password(&self) -> &str {
+        if !self.current_password.is_empty() {
+            &self.current_password
+        } else {
+            &self.old_password
+        }
+    }
+}
+
+/// Validates the stored password state and current password for
+/// `POST /api/auth/change-password`. Returns `403 Forbidden` (not `401`) on
+/// mismatch so the frontend does not confuse a wrong current password with an
+/// expired session.
+pub fn verify_change_password_credentials(
+    current_password: &str,
+    stored_hash: &str,
+) -> ApiResult<()> {
+    if stored_hash.trim().is_empty() {
+        return Err(ApiError::bad_request("Password not initialized"));
+    }
+    if !verify_password(current_password, stored_hash) {
+        return Err(ApiError::forbidden("Current password is incorrect"));
+    }
+    Ok(())
 }
 
 pub async fn auth_change_password(
@@ -464,12 +494,7 @@ pub async fn auth_change_password(
         .await
         .map_err(|_| ApiError::service_unavailable("Data source temporarily unavailable, please retry later"))?
         .unwrap_or_default();
-    if stored.trim().is_empty() {
-        return Err(ApiError::bad_request("Password not initialized"));
-    }
-    if !verify_password(&body.current_password, &stored) {
-        return Err(ApiError::unauthorized("Current password is incorrect"));
-    }
+    verify_change_password_credentials(body.resolved_current_password(), &stored)?;
     let new_hash = hash_password(&body.new_password);
     let ver = srv
         .db()
@@ -482,7 +507,7 @@ pub async fn auth_change_password(
         .auth
         .issue_session(srv.db(), &headers, None, &srv.trusted_proxies)
         .await?;
-    ok_json(json!({ "token": token }))
+    ok_json(json!({ "ok": true, "token": token }))
 }
 
 pub async fn auth_logout(
@@ -502,6 +527,8 @@ pub async fn auth_logout(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::IntoResponse;
+    use http_body_util::BodyExt;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     #[test]
@@ -515,6 +542,58 @@ mod tests {
         assert!(verify_password("correct-horse-battery-staple", &hash));
         assert!(!verify_password("wrong-password", &hash));
         assert!(!verify_password("anything", "not-a-valid-hash"));
+    }
+
+    #[test]
+    fn change_password_body_accepts_current_old_and_dual_keys() {
+        let current_only: ChangePasswordBody = serde_json::from_value(json!({
+            "current_password": "correct-horse-battery-staple",
+            "new_password": "new-horse-battery-staple"
+        }))
+        .unwrap();
+        assert_eq!(
+            current_only.resolved_current_password(),
+            "correct-horse-battery-staple"
+        );
+
+        let old_only: ChangePasswordBody = serde_json::from_value(json!({
+            "old_password": "legacy-horse-battery-staple",
+            "new_password": "new-horse-battery-staple"
+        }))
+        .unwrap();
+        assert_eq!(
+            old_only.resolved_current_password(),
+            "legacy-horse-battery-staple"
+        );
+
+        // Frontend sends both keys in the same payload (web/src/lib/api.ts).
+        let dual: ChangePasswordBody = serde_json::from_value(json!({
+            "old_password": "old-password-value",
+            "current_password": "current-password-value",
+            "new_password": "new-horse-battery-staple"
+        }))
+        .unwrap();
+        assert_eq!(dual.resolved_current_password(), "current-password-value");
+    }
+
+    #[tokio::test]
+    async fn change_password_wrong_current_returns_403_forbidden() {
+        let stored = hash_password("correct-horse-battery-staple");
+        assert!(verify_change_password_credentials("correct-horse-battery-staple", &stored).is_ok());
+
+        let err = verify_change_password_credentials("wrong-current-password", &stored).unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
+        assert_eq!(err.message, "Current password is incorrect");
+
+        let resp = err.into_response();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed["error"], json!("Current password is incorrect"));
+
+        let uninit = verify_change_password_credentials("anything", "   ").unwrap_err();
+        assert_eq!(uninit.status, StatusCode::BAD_REQUEST);
+        assert_eq!(uninit.message, "Password not initialized");
     }
 
     #[test]
