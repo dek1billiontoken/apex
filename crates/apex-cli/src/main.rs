@@ -130,6 +130,21 @@ impl Default for CliArgs {
     }
 }
 
+/// Normalizes Go-style `:port` listen addresses (e.g. `:8787`, `:8788` passed by
+/// the Dockerfile CMD) to `0.0.0.0:port` before `SocketAddr` parsing / binding.
+/// Explicit IPv4/IPv6 addresses (e.g. `0.0.0.0:8787`, `127.0.0.1:8787`,
+/// `[::]:8787`) and empty strings (used to disable `-proxy`) are preserved.
+pub fn normalize_listen_addr(addr: &str) -> String {
+    let trimmed = addr.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with(':') && !trimmed.starts_with("::") && trimmed.len() > 1 {
+        return format!("0.0.0.0{trimmed}");
+    }
+    trimmed.to_string()
+}
+
 fn parse_bool_flag(inline: Option<String>, flag: &str) -> Result<bool, String> {
     match inline {
         None => Ok(true),
@@ -166,9 +181,13 @@ pub fn parse_args(args: &[String]) -> Result<CliArgs, String> {
             };
 
         match flag {
-            "-addr" | "--addr" => cfg.addr = take_val(&mut i, flag, inline)?,
+            "-addr" | "--addr" => {
+                cfg.addr = normalize_listen_addr(&take_val(&mut i, flag, inline)?);
+            }
             "-data" | "--data" => cfg.data_dir = PathBuf::from(take_val(&mut i, flag, inline)?),
-            "-proxy" | "--proxy" => cfg.proxy = take_val(&mut i, flag, inline)?,
+            "-proxy" | "--proxy" => {
+                cfg.proxy = normalize_listen_addr(&take_val(&mut i, flag, inline)?);
+            }
             "-exec-uid" | "--exec-uid" => {
                 let v = take_val(&mut i, flag, inline)?;
                 cfg.exec_uid = v.parse().map_err(|_| format!("invalid exec-uid {v:?}"))?;
@@ -547,10 +566,11 @@ async fn main() -> ExitCode {
         }
     };
 
-    let listener = match tokio::net::TcpListener::bind(&cfg.addr).await {
+    let bind_addr = normalize_listen_addr(&cfg.addr);
+    let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
         Ok(l) => l,
         Err(e) => {
-            error!(addr = %cfg.addr, err = %e, "bind HTTP listener failed");
+            error!(addr = %bind_addr, err = %e, "bind HTTP listener failed");
             return ExitCode::from(1);
         }
     };
@@ -889,5 +909,40 @@ mod tests {
         let code2 = run_export_egress_guard_scope(",,,", &mut buf2).await;
         assert_eq!(code2, ExitCode::from(2));
         assert!(buf2.is_empty());
+    }
+
+    #[test]
+    fn normalize_listen_addr_variants() {
+        use std::net::SocketAddr;
+
+        assert_eq!(normalize_listen_addr(":8787"), "0.0.0.0:8787");
+        assert_eq!(normalize_listen_addr(":8788"), "0.0.0.0:8788");
+        assert_eq!(normalize_listen_addr("  :8787  "), "0.0.0.0:8787");
+        assert_eq!(normalize_listen_addr("0.0.0.0:8787"), "0.0.0.0:8787");
+        assert_eq!(normalize_listen_addr("127.0.0.1:8787"), "127.0.0.1:8787");
+        assert_eq!(normalize_listen_addr("[::]:8787"), "[::]:8787");
+        assert_eq!(normalize_listen_addr(""), "");
+        assert_eq!(normalize_listen_addr("   "), "");
+
+        for raw in [":8787", "0.0.0.0:8787", "127.0.0.1:8787", "[::]:8787"] {
+            let norm = normalize_listen_addr(raw);
+            assert!(
+                norm.parse::<SocketAddr>().is_ok(),
+                "normalized addr {norm:?} from {raw:?} should parse as SocketAddr"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_args_normalizes_go_style_listen_addrs() {
+        let cfg = parse_args(&s(&["apex", "-addr", ":8787", "-proxy", ":8788"]))
+            .expect("dockerfile style args");
+        assert_eq!(cfg.addr, "0.0.0.0:8787");
+        assert_eq!(cfg.proxy, "0.0.0.0:8788");
+
+        let cfg_v6 = parse_args(&s(&["apex", "--addr=[::]:8787", "--proxy="]))
+            .expect("ipv6 and disabled proxy");
+        assert_eq!(cfg_v6.addr, "[::]:8787");
+        assert_eq!(cfg_v6.proxy, "");
     }
 }
