@@ -31,6 +31,9 @@ services:
       args:
         APEX_VERSION: ${APEX_VERSION:-${ARTEX_VERSION:-dev}}
         APEX_REVISION: ${APEX_REVISION:-${ARTEX_REVISION:-}}
+    # Rust apex-cli binds SocketAddr directly and requires an explicit host IP
+    # (unlike Go's ":8787" shorthand in Dockerfile CMD).
+    command: ["-addr", "0.0.0.0:8787", "-proxy", "0.0.0.0:8788"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
     image: apex:local
@@ -69,6 +72,8 @@ services:
       ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
       ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
       ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
+      ARTEX_TAMPER_HOOKS_ENABLED: ${APEX_TAMPER_HOOKS_ENABLED:-${ARTEX_TAMPER_HOOKS_ENABLED:-}}
+      APEX_TAMPER_HOOKS_ENABLED: ${APEX_TAMPER_HOOKS_ENABLED:-${ARTEX_TAMPER_HOOKS_ENABLED:-}}
       ARTEX_WEBUI_DIR: /app/webui
       # Sandbox execution (both APEX_* and ARTEX_* env vars for compatibility).
       ARTEX_SANDBOX: ${APEX_SANDBOX:-${ARTEX_SANDBOX:-required}}
@@ -84,6 +89,12 @@ services:
       - ./data:/app/data
       - ./keys:/app/keys
       - ./skills:/app/skills
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8787/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
     logging: *default-logging
     restart: unless-stopped
 
@@ -110,17 +121,20 @@ services:
       APEX_EGRESS_PROXY_IMAGE: ${APEX_EGRESS_PROXY_IMAGE:-${ARTEX_EGRESS_PROXY_IMAGE:-apex-egress-proxy:local}}
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
       APEX_WORKSPACE_ROOT: /app/data/tasks
-      ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}
+      ARTEX_HOST_WORKSPACE_ROOT: ${APEX_HOST_WORKSPACE_ROOT:-${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}}
+      APEX_HOST_WORKSPACE_ROOT: ${APEX_HOST_WORKSPACE_ROOT:-${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}}
       ARTEX_AUDIT_ROOT: /app/data/egress-audit
       APEX_AUDIT_ROOT: /app/data/egress-audit
-      ARTEX_HOST_AUDIT_ROOT: ${ARTEX_HOST_AUDIT_ROOT:-./data/egress-audit}
+      ARTEX_HOST_AUDIT_ROOT: ${APEX_HOST_AUDIT_ROOT:-${ARTEX_HOST_AUDIT_ROOT:-./data/egress-audit}}
+      APEX_HOST_AUDIT_ROOT: ${APEX_HOST_AUDIT_ROOT:-${ARTEX_HOST_AUDIT_ROOT:-./data/egress-audit}}
       ARTEX_TASK_NET_PREFIX: ${APEX_TASK_NET_PREFIX:-${ARTEX_TASK_NET_PREFIX:-apex-task-}}
       APEX_TASK_NET_PREFIX: ${APEX_TASK_NET_PREFIX:-${ARTEX_TASK_NET_PREFIX:-apex-task-}}
       ARTEX_EGRESS_NET: ${APEX_EGRESS_NET:-${ARTEX_EGRESS_NET:-egress-net}}
       APEX_EGRESS_NET: ${APEX_EGRESS_NET:-${ARTEX_EGRESS_NET:-egress-net}}
-      ARTEX_TASK_DNS: ${ARTEX_TASK_DNS:-}
+      ARTEX_TASK_DNS: ${APEX_TASK_DNS:-${ARTEX_TASK_DNS:-}}
+      APEX_TASK_DNS: ${APEX_TASK_DNS:-${ARTEX_TASK_DNS:-}}
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $$ARTEX_RUNNER_TOKEN\" http://127.0.0.1:8789/v1/health"]
+      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $${APEX_RUNNER_TOKEN:-$$ARTEX_RUNNER_TOKEN}\" http://127.0.0.1:8789/v1/health"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -145,7 +159,7 @@ networks:
   runner-net:
     internal: true
   egress-net:
-    name: ${ARTEX_EGRESS_NET:-egress-net}
+    name: ${APEX_EGRESS_NET:-${ARTEX_EGRESS_NET:-egress-net}}
     driver: bridge
 
 volumes:

@@ -22,11 +22,20 @@ use crate::manager::Manager;
 use crate::Server;
 
 pub const TAMPER_HOOKS_ENABLED_ENV: &str = "ARTEX_TAMPER_HOOKS_ENABLED";
+pub const APEX_TAMPER_HOOKS_ENABLED_ENV: &str = "APEX_TAMPER_HOOKS_ENABLED";
+
+fn tamper_hooks_enabled_from_values(apex: Option<&str>, artex: Option<&str>) -> bool {
+    let raw = apex
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or_else(|| artex.map(str::trim).filter(|v| !v.is_empty()));
+    raw == Some("1")
+}
 
 pub fn tamper_hooks_enabled_from_env() -> bool {
-    std::env::var(TAMPER_HOOKS_ENABLED_ENV)
-        .map(|v| v.trim() == "1")
-        .unwrap_or(false)
+    let apex = std::env::var(APEX_TAMPER_HOOKS_ENABLED_ENV).ok();
+    let artex = std::env::var(TAMPER_HOOKS_ENABLED_ENV).ok();
+    tamper_hooks_enabled_from_values(apex.as_deref(), artex.as_deref())
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -601,5 +610,15 @@ func OnRequest(req *Request) error {
         assert_eq!(spec.id, 42);
         assert_eq!(spec.phase, Phase::Response);
         assert_eq!(spec.matchers.host, "example.test");
+    }
+
+    #[test]
+    fn tamper_hooks_env_prefers_apex_and_falls_back_to_artex() {
+        assert!(!tamper_hooks_enabled_from_values(None, None));
+        assert!(tamper_hooks_enabled_from_values(None, Some("1")));
+        assert!(tamper_hooks_enabled_from_values(Some(""), Some(" 1 ")));
+        assert!(tamper_hooks_enabled_from_values(Some("1"), None));
+        assert!(!tamper_hooks_enabled_from_values(Some("0"), Some("1")));
+        assert!(!tamper_hooks_enabled_from_values(Some("true"), Some("1")));
     }
 }
