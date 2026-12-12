@@ -26,9 +26,13 @@ pub struct LimitQuery {
     pub limit: Option<i64>,
 }
 
+pub fn format_rules_response<T: serde::Serialize>(rules: Vec<T>) -> Value {
+    json!({ "rules": rules })
+}
+
 pub async fn intercept_list_rules(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
     let rules = srv.db().list_intercept_rules().await?;
-    ok_json(rules)
+    ok_json(format_rules_response(rules))
 }
 
 /// One rule as the form posts it (Go: `interceptRuleReq`).
@@ -224,7 +228,7 @@ pub async fn task_intercept_toggle_rule(
 
 pub async fn asset_intercept_list_rules(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
     let rules = srv.db().list_asset_intercept_rules().await?;
-    ok_json(rules)
+    ok_json(format_rules_response(rules))
 }
 
 pub async fn asset_intercept_create_rule(
@@ -678,13 +682,101 @@ pub async fn intercept_set_judge_config(
     ok_json(json!({ "ok": true }))
 }
 
+#[derive(Deserialize, Default, Debug, Clone)]
+pub struct JudgeUsageQuery {
+    #[serde(default)]
+    pub days: Option<i64>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+pub fn resolve_judge_usage_days(q: &JudgeUsageQuery) -> i32 {
+    let raw = q
+        .days
+        .filter(|&d| d > 0)
+        .or_else(|| q.limit.filter(|&l| l > 0))
+        .unwrap_or(30);
+    raw.min(i32::MAX as i64) as i32
+}
+
 pub async fn intercept_judge_usage(
     State(srv): State<Arc<Server>>,
-    Query(q): Query<LimitQuery>,
+    Query(q): Query<JudgeUsageQuery>,
 ) -> ApiResult<Json<Value>> {
-    let stats = srv
-        .db()
-        .judge_usage_stats(q.limit.unwrap_or(30) as i32)
-        .await?;
+    let days = resolve_judge_usage_days(&q);
+    let stats = srv.db().judge_usage_stats(days).await?;
     ok_json(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apex_db::asset_intercept::AssetInterceptRule;
+    use apex_db::intercept::InterceptRule;
+    use chrono::Utc;
+
+    #[test]
+    fn judge_usage_query_prefers_days_falls_back_to_limit_and_default_30() {
+        let by_days: JudgeUsageQuery = serde_json::from_value(json!({ "days": 7 })).unwrap();
+        assert_eq!(resolve_judge_usage_days(&by_days), 7);
+
+        let both: JudgeUsageQuery =
+            serde_json::from_value(json!({ "days": 14, "limit": 90 })).unwrap();
+        assert_eq!(resolve_judge_usage_days(&both), 14);
+
+        let by_limit: JudgeUsageQuery = serde_json::from_value(json!({ "limit": 60 })).unwrap();
+        assert_eq!(resolve_judge_usage_days(&by_limit), 60);
+
+        let invalid_days: JudgeUsageQuery =
+            serde_json::from_value(json!({ "days": 0, "limit": 45 })).unwrap();
+        assert_eq!(resolve_judge_usage_days(&invalid_days), 45);
+
+        let empty: JudgeUsageQuery = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(resolve_judge_usage_days(&empty), 30);
+
+        let negative: JudgeUsageQuery =
+            serde_json::from_value(json!({ "days": -3, "limit": -1 })).unwrap();
+        assert_eq!(resolve_judge_usage_days(&negative), 30);
+    }
+
+    #[test]
+    fn rules_list_responses_wrap_under_rules_key() {
+        let now = Utc::now();
+        let intercept_rule = InterceptRule {
+            id: 1,
+            name: "Block rm -rf".into(),
+            enabled: true,
+            priority: 10,
+            match_target: "tool_input".into(),
+            match_type: "string".into(),
+            pattern: "rm -rf".into(),
+            action: "deny".into(),
+            message: "destructive command".into(),
+            timeout_enabled: false,
+            timeout_seconds: 0,
+            timeout_action: String::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        let wrapped = format_rules_response(vec![intercept_rule]);
+        assert_eq!(wrapped["rules"].as_array().unwrap().len(), 1);
+        assert_eq!(wrapped["rules"][0]["id"], json!(1));
+        assert_eq!(wrapped["rules"][0]["name"], json!("Block rm -rf"));
+
+        let asset_rule = AssetInterceptRule {
+            id: 2,
+            enabled: true,
+            kind: "cidr".into(),
+            pattern: "169.254.0.0/16".into(),
+            note: "metadata range".into(),
+            builtin: true,
+            action: String::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        let wrapped_assets = format_rules_response(vec![asset_rule]);
+        assert_eq!(wrapped_assets["rules"].as_array().unwrap().len(), 1);
+        assert_eq!(wrapped_assets["rules"][0]["id"], json!(2));
+        assert_eq!(wrapped_assets["rules"][0]["pattern"], json!("169.254.0.0/16"));
+    }
 }

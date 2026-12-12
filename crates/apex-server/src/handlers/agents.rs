@@ -96,26 +96,132 @@ pub async fn create_agent(
     created_json(json!({ "key": body.key, "name": body.name, "role": body.role }))
 }
 
+/// Formats the full `AgentDetail` payload for `GET /api/agents/{key}`, keeping
+/// legacy top-level fields (`key`, `name`, `role`, `prompt`, `enabled`) alongside
+/// the nested `agent` object and prompt/version/visibility/wrapup aggregates
+/// expected by `web/src/lib/types.ts` and `web/src/lib/api.ts`.
+pub fn format_agent_detail(
+    agent: &apex_db::config::Agent,
+    prompt: &str,
+    variables: &[apex_db::config::PromptVar],
+    versions: &[apex_db::config::PromptVersion],
+    mcp_visible: &[i64],
+    skill_visible: &[String],
+    llm_profiles: &[apex_db::config::LLMProfile],
+) -> Value {
+    let agent_dto = json!({
+        "id": agent.id.to_string(),
+        "key": agent.key,
+        "name": agent.name,
+        "description": agent.description,
+        "role": agent.role,
+        "builtin": agent.builtin,
+        "enabled": agent.enabled,
+        "llm_profile_id": agent.llm_profile_id,
+        "max_turns": agent.max_turns,
+        "run_seconds": agent.run_seconds,
+        "web_search": agent.web_search,
+        "interactive_shell": agent.interactive_shell,
+        "trigger_run_mode": agent.trigger_run_mode,
+        "trigger_merge_mode": agent.trigger_merge_mode,
+        "trigger_max_parallel": agent.trigger_max_parallel,
+        "mcp_count": mcp_visible.len(),
+        "skill_count": skill_visible.len(),
+    });
+
+    let profile_dtos: Vec<Value> = llm_profiles
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "name": p.name,
+                "model": p.model,
+                "is_default": p.is_default,
+            })
+        })
+        .collect();
+
+    let wrapup_default = apex_agent::wrapup::wrapup_default(&agent.key);
+    let wrapup_max_turns_default = apex_agent::wrapup::wrapup_turns_default(&agent.key);
+    let task_timeout_wrapup_default = apex_agent::wrapup::task_timeout_wrapup_default(&agent.key);
+    let task_timeout_wrapup_supported = !task_timeout_wrapup_default.is_empty();
+
+    json!({
+        "agent": agent_dto,
+        "key": agent.key,
+        "name": agent.name,
+        "role": agent.role,
+        "prompt": prompt,
+        "enabled": agent.enabled,
+        "variables": variables,
+        "versions": versions,
+        "visibility": {
+            "mcp": mcp_visible,
+            "skill": skill_visible,
+        },
+        "llm_profiles": profile_dtos,
+        "wrapup_prompt": agent.wrapup_prompt,
+        "wrapup_default": wrapup_default,
+        "wrapup_max_turns": agent.wrapup_max_turns,
+        "wrapup_max_turns_default": wrapup_max_turns_default,
+        "task_timeout_wrapup_supported": task_timeout_wrapup_supported,
+        "task_timeout_wrapup_prompt": agent.task_timeout_wrapup_prompt,
+        "task_timeout_wrapup_default": task_timeout_wrapup_default,
+        "task_timeout_wrapup_max_turns": agent.task_timeout_wrapup_max_turns,
+        "task_timeout_wrapup_max_turns_default": wrapup_max_turns_default,
+    })
+}
+
 pub async fn get_agent(
     State(srv): State<Arc<Server>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let row: Option<(String, String, String, String, bool)> = sqlx::query_as(
-        "SELECT key, name, COALESCE(role, ''), COALESCE(prompt, ''), COALESCE(enabled, true) FROM agents WHERE key = $1",
-    )
-    .bind(&key)
-    .fetch_optional(&srv.db().pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    let (key, name, role, prompt, enabled) =
-        row.ok_or_else(|| ApiError::not_found("agent not found"))?;
-    ok_json(json!({
-        "key": key,
-        "name": name,
-        "role": role,
-        "prompt": prompt,
-        "enabled": enabled,
-    }))
+    let mut agent = srv
+        .db()
+        .get_agent_by_key(&key)
+        .await?
+        .ok_or_else(|| ApiError::not_found("agent not found"))?;
+    if agent.wrapup_prompt.is_empty() {
+        if let Ok(Some(saved)) = srv.db().get_setting(&format!("agent.{key}.wrapup")).await {
+            agent.wrapup_prompt = saved;
+        }
+    }
+    if agent.task_timeout_wrapup_prompt.is_empty() {
+        if let Ok(Some(saved)) = srv
+            .db()
+            .get_setting(&format!("agent.{key}.task_timeout_wrapup"))
+            .await
+        {
+            agent.task_timeout_wrapup_prompt = saved;
+        }
+    }
+    let prompt = srv.db().current_prompt(agent.id).await.unwrap_or_default();
+    let variables = srv.db().prompt_vars(agent.id).await.unwrap_or_default();
+    let versions = srv
+        .db()
+        .list_prompt_versions(agent.id)
+        .await
+        .unwrap_or_default();
+    let mcp = srv
+        .db()
+        .agent_visible(agent.id, "mcp")
+        .await
+        .unwrap_or_default();
+    let skill = srv
+        .db()
+        .agent_skill_names(agent.id)
+        .await
+        .unwrap_or_default();
+    let profiles = srv.db().list_profiles().await.unwrap_or_default();
+    ok_json(format_agent_detail(
+        &agent,
+        &prompt,
+        &variables,
+        &versions,
+        &mcp,
+        &skill,
+        &profiles,
+    ))
 }
 
 pub async fn update_agent(
@@ -2549,5 +2655,107 @@ mod tests {
         // Response shape returns `{ agents: string[] }`.
         let formatted = format_visibility_agents(vec![1, 4, 9]);
         assert_eq!(formatted, json!({ "agents": ["1", "4", "9"] }));
+    }
+
+    #[test]
+    fn format_agent_detail_includes_nested_agent_and_backward_compat_fields() {
+        use apex_db::config::{Agent, LLMProfile, PromptVar, PromptVersion};
+        use chrono::Utc;
+
+        let worker = Agent {
+            id: 7,
+            key: "worker".into(),
+            name: "Worker Agent".into(),
+            description: "Executes exploration intents".into(),
+            role: "worker".into(),
+            builtin: true,
+            enabled: true,
+            llm_profile_id: Some(3),
+            max_turns: 40,
+            run_seconds: 900,
+            web_search: true,
+            interactive_shell: false,
+            wrapup_prompt: "Custom wrapup".into(),
+            wrapup_max_turns: 2,
+            task_timeout_wrapup_prompt: "Custom timeout wrapup".into(),
+            task_timeout_wrapup_max_turns: 1,
+            trigger_run_mode: "serial".into(),
+            trigger_merge_mode: "all".into(),
+            trigger_max_parallel: 5,
+        };
+        let vars = vec![PromptVar {
+            name: "Goal".into(),
+            description: "Current task objective".into(),
+            example: "Audit login API".into(),
+            source: "exploration".into(),
+        }];
+        let versions = vec![PromptVersion {
+            version: 2,
+            template_text: "You are the worker v2".into(),
+            note: "tightened scope".into(),
+            ts: Utc::now(),
+        }];
+        let profiles = vec![LLMProfile {
+            id: 3,
+            name: "Primary".into(),
+            model: "claude-sonnet-4-5".into(),
+            is_default: true,
+            ..Default::default()
+        }];
+
+        let detail = format_agent_detail(
+            &worker,
+            "You are the worker v2",
+            &vars,
+            &versions,
+            &[1, 4],
+            &["api-recon".to_string(), "sqli-audit".to_string()],
+            &profiles,
+        );
+
+        // Backward-compatible top-level fields.
+        assert_eq!(detail["key"], json!("worker"));
+        assert_eq!(detail["name"], json!("Worker Agent"));
+        assert_eq!(detail["role"], json!("worker"));
+        assert_eq!(detail["prompt"], json!("You are the worker v2"));
+        assert_eq!(detail["enabled"], json!(true));
+
+        // Nested `agent` DTO matching `web/src/lib/types.ts`.
+        assert_eq!(detail["agent"]["id"], json!("7"));
+        assert_eq!(detail["agent"]["key"], json!("worker"));
+        assert_eq!(detail["agent"]["builtin"], json!(true));
+        assert_eq!(detail["agent"]["llm_profile_id"], json!(3));
+        assert_eq!(detail["agent"]["max_turns"], json!(40));
+        assert_eq!(detail["agent"]["run_seconds"], json!(900));
+        assert_eq!(detail["agent"]["mcp_count"], json!(2));
+        assert_eq!(detail["agent"]["skill_count"], json!(2));
+
+        // Aggregate detail fields.
+        assert_eq!(detail["variables"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["variables"][0]["name"], json!("Goal"));
+        assert_eq!(detail["versions"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["versions"][0]["version"], json!(2));
+        assert_eq!(
+            detail["visibility"],
+            json!({ "mcp": [1, 4], "skill": ["api-recon", "sqli-audit"] })
+        );
+        assert_eq!(detail["llm_profiles"][0]["id"], json!(3));
+        assert_eq!(detail["wrapup_prompt"], json!("Custom wrapup"));
+        assert_eq!(detail["task_timeout_wrapup_supported"], json!(true));
+
+        // Non-worker/planner agents report task_timeout_wrapup_supported = false.
+        let main_agent = Agent {
+            id: 2,
+            key: "mainagent".into(),
+            name: "Main Agent".into(),
+            role: "main".into(),
+            builtin: true,
+            enabled: true,
+            ..Default::default()
+        };
+        let main_detail =
+            format_agent_detail(&main_agent, "Main prompt", &[], &[], &[], &[], &[]);
+        assert_eq!(main_detail["task_timeout_wrapup_supported"], json!(false));
+        assert_eq!(main_detail["visibility"], json!({ "mcp": [], "skill": [] }));
     }
 }
