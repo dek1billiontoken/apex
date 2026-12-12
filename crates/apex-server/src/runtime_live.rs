@@ -18,11 +18,16 @@ use apex_db::DB;
 use apex_db::exploration::Activity;
 use apex_db::task_context::TaskLLMTransition;
 use apex_llmpool::health::Registry;
-use apex_support::llm::{self, CompletionRequest, Context, Provider};
+use apex_llmrec::{RecordStore, Recorder};
+use apex_support::llm::{
+    self, CompletionRequest, Context, LlmError, Message, Provider, StreamResult, Usage,
+};
 use async_trait::async_trait;
 use futures::future::BoxFuture;
+use futures::stream::StreamExt;
 use parking_lot::Mutex;
 use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 use tracing::warn;
 
 use crate::Server;
@@ -46,16 +51,356 @@ use crate::task_runtime::{
 };
 use crate::tool_registry::RunScope;
 
-/// Builds a provider from a resolved config.
-pub fn provider_from_config(cfg: &ProviderConfig) -> Arc<dyn Provider> {
-    llm::new_provider(llm::Config {
+/// Builds the low-level wire config for a resolved [`ProviderConfig`].
+pub fn llm_config_from_provider_config(cfg: &ProviderConfig) -> llm::Config {
+    llm::Config {
         format: cfg.format.wire_format(),
         base_url: cfg.base_url.clone(),
         api_key: cfg.api_key.clone(),
         model: cfg.model.clone(),
         custom_headers: parse_custom_headers(&cfg.custom_headers),
         extra_body: HashMap::new(),
-    })
+    }
+}
+
+/// Builds a provider from a resolved config.
+pub fn provider_from_config(cfg: &ProviderConfig) -> Arc<dyn Provider> {
+    llm::new_provider(llm_config_from_provider_config(cfg))
+}
+
+/// Wraps a wire [`Provider`] so that whenever an [`apex_llmrec::Capture`] is
+/// active on the task (i.e. full LLM recording is enabled), the exact JSON
+/// request payload built by `apex_support::llm_wire::build_request` and any
+/// HTTP error status/body are recorded into `raw_request` / `raw_response`.
+/// Zero overhead when recording is off.
+pub struct WireCaptureProvider {
+    inner: Arc<dyn Provider>,
+    cfg: llm::Config,
+}
+
+impl WireCaptureProvider {
+    pub fn wrap(inner: Arc<dyn Provider>, cfg: llm::Config) -> Arc<dyn Provider> {
+        Arc::new(Self { inner, cfg })
+    }
+
+    fn capture_wire_request(&self, req: &CompletionRequest) {
+        let Some(capt) = apex_llmrec::current_capture() else {
+            return;
+        };
+        let model = if !req.model.is_empty() {
+            req.model.as_str()
+        } else {
+            self.cfg.model.as_str()
+        };
+        if let Ok(wire) = apex_support::llm_wire::build_request(&self.cfg, model, req)
+            && let Ok(raw) = serde_json::to_string(&wire.body)
+        {
+            capt.set_request(&raw);
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for WireCaptureProvider {
+    async fn stream(&self, ctx: &Context, req: CompletionRequest) -> StreamResult {
+        self.capture_wire_request(&req);
+        let capt = apex_llmrec::current_capture();
+        let inner = self.inner.stream(ctx, req).await;
+        match capt {
+            None => inner,
+            Some(c) => inner
+                .map(move |item| {
+                    if let Err(LlmError::HttpStatus { status, ref body, .. }) = item {
+                        c.record_attempt_bytes(status, body.as_bytes());
+                    }
+                    item
+                })
+                .boxed(),
+        }
+    }
+
+    async fn complete(
+        &self,
+        ctx: &Context,
+        req: CompletionRequest,
+    ) -> Result<(Message, String, Usage), LlmError> {
+        self.capture_wire_request(&req);
+        let res = self.inner.complete(ctx, req).await;
+        if let Err(LlmError::HttpStatus { status, ref body, .. }) = res
+            && let Some(capt) = apex_llmrec::current_capture()
+        {
+            capt.record_attempt_bytes(status, body.as_bytes());
+        }
+        res
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Postgres RecordStore (non-blocking, error-tolerant live persistence)
+// ---------------------------------------------------------------------------
+
+const MAX_INFLIGHT_RECORD_WRITES: usize = 64;
+const RECORD_SETTING_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn parse_bool_flag(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Resolves whether full prompt/response recording (`llm_records`) is enabled.
+/// Precedence:
+/// 1. Explicit env override (`APEX_LLM_RECORD` / `ARTEX_LLM_RECORD`)
+/// 2. `"llm_record"` field inside `"app.settings"` JSON (frontend settings API)
+/// 3. Standalone `"llm_record"` DB setting (ARTEX legacy key)
+/// 4. Default `false` (`llm_usage` is always recorded regardless of this toggle).
+pub fn parse_llm_record_setting(
+    env_val: Option<&str>,
+    app_settings_json: Option<&str>,
+    standalone_val: Option<&str>,
+) -> bool {
+    if let Some(v) = env_val.and_then(parse_bool_flag) {
+        return v;
+    }
+    if let Some(raw) = app_settings_json
+        && let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw)
+        && let Some(val) = map.get("llm_record")
+    {
+        match val {
+            serde_json::Value::Bool(b) => return *b,
+            serde_json::Value::String(s) => {
+                if let Some(b) = parse_bool_flag(s) {
+                    return b;
+                }
+            }
+            serde_json::Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    return i != 0;
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(v) = standalone_val.and_then(parse_bool_flag) {
+        return v;
+    }
+    false
+}
+
+fn clamp_i32(v: i32) -> i32 {
+    v.max(0)
+}
+
+fn clamp_i64_to_i32(v: i64) -> i32 {
+    v.clamp(0, i32::MAX as i64) as i32
+}
+
+fn clamp_usize_to_i32(v: usize) -> i32 {
+    v.min(i32::MAX as usize) as i32
+}
+
+/// Converts an `apex_llmrec` usage row to the Postgres `llm_usage` row.
+pub fn to_pg_usage(row: &apex_support::db::LLMUsage) -> apex_db::llm_usage::LLMUsage {
+    apex_db::llm_usage::LLMUsage {
+        task_id: row.task_id.clone(),
+        exploration_id: row.exploration_id.max(0),
+        worker: row.worker.clone(),
+        model: row.model.clone(),
+        profile_name: row.profile_name.clone(),
+        latency_ms: clamp_i32(row.latency_ms),
+        input_tokens: clamp_i64_to_i32(row.input_tokens),
+        output_tokens: clamp_i64_to_i32(row.output_tokens),
+        cache_read: clamp_i64_to_i32(row.cache_read),
+        cache_write: clamp_i64_to_i32(row.cache_write),
+        status: if row.status.is_empty() {
+            "ok".to_string()
+        } else {
+            row.status.clone()
+        },
+    }
+}
+
+/// Converts an `apex_llmrec` record row to the Postgres `llm_records` row.
+/// Clamps numeric fields to non-negative `i32` bounds because the Postgres
+/// `llm_records` columns are `INTEGER` (`INT4`).
+pub fn to_pg_record(row: &apex_support::db::LLMRecord) -> apex_db::commands::LLMRecord {
+    apex_db::commands::LLMRecord {
+        id: 0,
+        ts: chrono::Utc::now(),
+        model: row.model.clone(),
+        profile_name: row.profile_name.clone(),
+        session_id: row.session_id.clone(),
+        task_id: row.task_id.clone(),
+        worker: row.worker.clone(),
+        latency_ms: clamp_i32(row.latency_ms) as i64,
+        input_tokens: clamp_i64_to_i32(row.input_tokens) as i64,
+        output_tokens: clamp_i64_to_i32(row.output_tokens) as i64,
+        cache_read: clamp_i64_to_i32(row.cache_read) as i64,
+        cache_write: clamp_i64_to_i32(row.cache_write) as i64,
+        status: if row.status.is_empty() {
+            "ok".to_string()
+        } else {
+            row.status.clone()
+        },
+        error: row.error.clone(),
+        request_body: row.request_body.clone(),
+        response_body: row.response_body.clone(),
+        raw_request: row.raw_request.clone(),
+        raw_response: row.raw_response.clone(),
+    }
+}
+
+/// Converts an `apex_llmrec` context telemetry row to Postgres `llm_context`.
+pub fn to_pg_context(row: &apex_support::db::LLMContext) -> apex_db::llm_context::LLMContext {
+    apex_db::llm_context::LLMContext {
+        task_id: row.task_id.clone(),
+        worker: row.worker.clone(),
+        model: row.model.clone(),
+        profile: row.profile.clone(),
+        tool_count: clamp_usize_to_i32(row.tool_count),
+        message_count: clamp_usize_to_i32(row.message_count),
+        system_static_bytes: row.system_static_bytes.max(0),
+        system_dynamic_bytes: row.system_dynamic_bytes.max(0),
+        tools_bytes: row.tools_bytes.max(0),
+        messages_user_bytes: row.messages_user_bytes.max(0),
+        messages_assistant_bytes: row.messages_assistant_bytes.max(0),
+        messages_other_bytes: row.messages_other_bytes.max(0),
+        tool_result_bytes: row.tool_result_bytes.max(0),
+        last_message_bytes: row.last_message_bytes.max(0),
+        input_tokens: clamp_i64_to_i32(row.input_tokens),
+        output_tokens: clamp_i64_to_i32(row.output_tokens),
+        cache_read: clamp_i64_to_i32(row.cache_read),
+        cache_write: clamp_i64_to_i32(row.cache_write),
+        status: if row.status.is_empty() {
+            "ok".to_string()
+        } else {
+            row.status.clone()
+        },
+    }
+}
+
+/// Non-blocking, error-tolerant Postgres sink for [`apex_llmrec::Recorder`].
+/// Every DB write runs in a bounded background task so Postgres latency or
+/// transient errors never stall or fail a live LLM call.
+pub struct PostgresRecordStore {
+    db: Arc<DB>,
+    sem: Arc<Semaphore>,
+}
+
+impl PostgresRecordStore {
+    pub fn new(db: Arc<DB>) -> Self {
+        Self {
+            db,
+            sem: Arc::new(Semaphore::new(MAX_INFLIGHT_RECORD_WRITES)),
+        }
+    }
+}
+
+#[async_trait]
+impl RecordStore for PostgresRecordStore {
+    async fn insert_llm_usage(&self, row: &apex_support::db::LLMUsage) -> Result<(), String> {
+        let Ok(permit) = self.sem.clone().try_acquire_owned() else {
+            warn!("[llmusage] dropping usage write: background write queue saturated");
+            return Ok(());
+        };
+        let db = self.db.clone();
+        let pg = to_pg_usage(row);
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(err) = db.insert_llm_usage(&pg).await {
+                warn!(
+                    err = %err,
+                    task_id = %pg.task_id,
+                    worker = %pg.worker,
+                    model = %pg.model,
+                    "[llmusage] postgres insert failed"
+                );
+            }
+        });
+        Ok(())
+    }
+
+    async fn insert_llm_record(&self, row: &apex_support::db::LLMRecord) -> Result<(), String> {
+        let Ok(permit) = self.sem.clone().try_acquire_owned() else {
+            warn!("[llmrec] dropping record write: background write queue saturated");
+            return Ok(());
+        };
+        let db = self.db.clone();
+        let pg = to_pg_record(row);
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(err) = db.insert_llm_record(&pg).await {
+                warn!(
+                    err = %err,
+                    task_id = %pg.task_id,
+                    session_id = %pg.session_id,
+                    model = %pg.model,
+                    "[llmrec] postgres insert failed"
+                );
+            }
+        });
+        Ok(())
+    }
+
+    async fn insert_llm_context(&self, row: &apex_support::db::LLMContext) -> Result<(), String> {
+        let Ok(permit) = self.sem.clone().try_acquire_owned() else {
+            warn!("[llmctx] dropping context write: background write queue saturated");
+            return Ok(());
+        };
+        let db = self.db.clone();
+        let pg = to_pg_context(row);
+        tokio::spawn(async move {
+            let _permit = permit;
+            if let Err(err) = db.insert_llm_context(&pg).await {
+                warn!(
+                    err = %err,
+                    task_id = %pg.task_id,
+                    worker = %pg.worker,
+                    "[llmctx] postgres insert failed"
+                );
+            }
+        });
+        Ok(())
+    }
+
+    async fn record_bodies_enabled(&self) -> bool {
+        let env_val = std::env::var("APEX_LLM_RECORD")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| {
+                std::env::var("ARTEX_LLM_RECORD")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            });
+        if let Some(ref v) = env_val
+            && let Some(b) = parse_bool_flag(v)
+        {
+            return b;
+        }
+        let app_settings = tokio::time::timeout(
+            RECORD_SETTING_LOOKUP_TIMEOUT,
+            self.db.get_setting("app.settings"),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .flatten();
+        let standalone = tokio::time::timeout(
+            RECORD_SETTING_LOOKUP_TIMEOUT,
+            self.db.get_setting("llm_record"),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .flatten();
+        parse_llm_record_setting(
+            env_val.as_deref(),
+            app_settings.as_deref(),
+            standalone.as_deref(),
+        )
+    }
 }
 
 /// Custom headers are stored as a JSON object or as `Name: value` lines.
@@ -111,15 +456,38 @@ type Built = (Arc<dyn Provider>, ProviderConfig);
 
 pub struct DbTaskLlmSource {
     db: Arc<DB>,
+    record_store: Arc<dyn RecordStore>,
     cache: Mutex<HashMap<i64, Built>>,
 }
 
 impl DbTaskLlmSource {
     pub fn new(db: Arc<DB>) -> Arc<Self> {
+        let record_store: Arc<dyn RecordStore> = Arc::new(PostgresRecordStore::new(db.clone()));
+        Self::with_record_store(db, record_store)
+    }
+
+    pub fn with_record_store(db: Arc<DB>, record_store: Arc<dyn RecordStore>) -> Arc<Self> {
         Arc::new(Self {
             db,
+            record_store,
             cache: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Wraps a resolved config's wire provider with wire-capture and the live
+    /// [`Recorder`] backed by `self.record_store`.
+    pub fn wrap_provider(&self, cfg: &ProviderConfig, profile_name: &str) -> Arc<dyn Provider> {
+        let wire_cfg = llm_config_from_provider_config(cfg);
+        let inner = WireCaptureProvider::wrap(llm::new_provider(wire_cfg.clone()), wire_cfg);
+        Recorder::wrap_with_store(
+            inner,
+            Some(self.record_store.clone()),
+            &cfg.model,
+            profile_name,
+            &cfg.thinking_type,
+            &cfg.reasoning_effort,
+            None,
+        )
     }
 
     /// Forgets the built providers (a profile changed).
@@ -151,16 +519,7 @@ impl TaskLlmSource for DbTaskLlmSource {
         }
         let p = self.db.profile_by_id(profile_id).await.ok()??;
         let cfg = config_from_profile(&p)?;
-        let inner = provider_from_config(&cfg);
-        let wrapped: Arc<dyn Provider> = apex_llmrec::recorder::Recorder::wrap(
-            inner,
-            None, // the recorder only knows the sqlite stand-in store, not Postgres
-            &cfg.model,
-            &p.name,
-            &cfg.thinking_type,
-            &cfg.reasoning_effort,
-            None,
-        );
+        let wrapped = self.wrap_provider(&cfg, &p.name);
         self.cache
             .lock()
             .insert(profile_id, (wrapped.clone(), cfg.clone()));
@@ -187,8 +546,9 @@ impl TaskLlmSource for DbTaskLlmSource {
         if cfg.api_key.is_empty() && cfg.needs_api_key() {
             return None;
         }
+        let provider = self.wrap_provider(&cfg, "");
         Some(ResolvedProvider {
-            provider: provider_from_config(&cfg),
+            provider,
             cfg,
             profile_id: 0,
             pooled: false,
@@ -528,9 +888,19 @@ impl AgentBackend for LlmAgentBackend {
             },
         ));
         let emit = req.emit.clone();
+        let task_id_str = task.id.to_string();
         let res = apex_support::transcript::with_session_id(
             session_id,
-            run_in_place(spec, move |a| emit(to_db_activity(a))),
+            apex_llmrec::with_task_id(
+                &task_id_str,
+                apex_llmrec::with_exploration_id(
+                    task.exploration_id,
+                    apex_llmrec::with_worker(
+                        "planner",
+                        run_in_place(spec, move |a| emit(to_db_activity(a))),
+                    ),
+                ),
+            ),
         )
         .await;
         if let Some(f) = &res.fault {
@@ -664,9 +1034,19 @@ impl AgentBackend for LlmAgentBackend {
             },
         ));
         let emit = req.emit.clone();
+        let task_id_str = task.id.to_string();
         let res = apex_support::transcript::with_session_id(
             session_id.clone(),
-            run_in_place(spec, move |a| emit(to_db_activity(a))),
+            apex_llmrec::with_task_id(
+                &task_id_str,
+                apex_llmrec::with_exploration_id(
+                    task.exploration_id,
+                    apex_llmrec::with_worker(
+                        "worker",
+                        run_in_place(spec, move |a| emit(to_db_activity(a))),
+                    ),
+                ),
+            ),
         )
         .await;
         if let Err(e) = transcripts.save(&session_id, &res.messages) {
@@ -752,9 +1132,19 @@ impl AgentBackend for LlmAgentBackend {
             },
         ));
         let emit = req.emit.clone();
+        let task_id_str = task.id.to_string();
         let res = apex_support::transcript::with_session_id(
             session_id.clone(),
-            run_in_place(spec, move |a| emit(to_db_activity(a))),
+            apex_llmrec::with_task_id(
+                &task_id_str,
+                apex_llmrec::with_exploration_id(
+                    task.exploration_id,
+                    apex_llmrec::with_worker(
+                        "mainagent",
+                        run_in_place(spec, move |a| emit(to_db_activity(a))),
+                    ),
+                ),
+            ),
         )
         .await;
         if let Some(f) = &res.fault {
@@ -1062,6 +1452,12 @@ impl ConversationRunner for RuntimeConversationRunner {
                 600
             };
             let ctx = Context::with_cancel(run.cancel.clone());
+            let session_id = format!("conv{}", c.id);
+            let conv_worker = if c.agent_key.trim().is_empty() {
+                "chat"
+            } else {
+                c.agent_key.trim()
+            };
             // A tool-capable turn when the registry binds tools to this agent.
             if let Some(env) = srv.agent_env.get().cloned()
                 && let Some(reg) = env.registry.clone()
@@ -1071,7 +1467,7 @@ impl ConversationRunner for RuntimeConversationRunner {
                     task_id: 0,
                     exploration_id: 0,
                     intent_id: 0,
-                    session_id: format!("conv{}", c.id),
+                    session_id: session_id.clone(),
                 };
                 let tools = reg.resolve(&scope, Vec::new()).await;
                 if !tools.is_empty() {
@@ -1096,7 +1492,14 @@ impl ConversationRunner for RuntimeConversationRunner {
                     let acts: Arc<Mutex<Vec<apex_agent::capture::Activity>>> =
                         Arc::new(Mutex::new(Vec::new()));
                     let sink = acts.clone();
-                    let res = run_in_place(spec, move |a| sink.lock().push(a)).await;
+                    let res = apex_support::transcript::with_session_id(
+                        session_id,
+                        apex_llmrec::with_worker(
+                            conv_worker,
+                            run_in_place(spec, move |a| sink.lock().push(a)),
+                        ),
+                    )
+                    .await;
                     let captured: Vec<_> = std::mem::take(&mut *acts.lock());
                     for a in captured {
                         if !matches!(a.kind.as_str(), "text" | "tool_use" | "tool_result" | "thinking") {
@@ -1127,9 +1530,15 @@ impl ConversationRunner for RuntimeConversationRunner {
                 max_tokens: 4096,
                 ..Default::default()
             };
-            let out = tokio::time::timeout(
-                std::time::Duration::from_secs(secs as u64),
-                resolved.provider.complete(&ctx, creq),
+            let out = apex_support::transcript::with_session_id(
+                session_id,
+                apex_llmrec::with_worker(
+                    conv_worker,
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(secs as u64),
+                        resolved.provider.complete(&ctx, creq),
+                    ),
+                ),
             )
             .await;
             let act = match out {
@@ -1139,6 +1548,8 @@ impl ConversationRunner for RuntimeConversationRunner {
                     summary: msg.text(),
                     input_tokens: i32::try_from(usage.input_tokens).ok(),
                     output_tokens: i32::try_from(usage.output_tokens).ok(),
+                    cache_read_tokens: i32::try_from(usage.cache_read_input_tokens).ok(),
+                    cache_write_tokens: i32::try_from(usage.cache_creation_input_tokens).ok(),
                     ..Default::default()
                 },
                 _ if run.cancel.is_cancelled() => {
@@ -1228,5 +1639,260 @@ mod tests {
         assert!(a.is_error);
         assert_eq!(a.summary, "(error: boom)");
         assert_eq!(a.worker, "planner");
+    }
+
+    #[test]
+    fn llm_record_setting_precedence_and_defaults() {
+        // Default off when nothing configured.
+        assert!(!parse_llm_record_setting(None, None, None));
+        // Standalone DB setting works.
+        assert!(parse_llm_record_setting(None, None, Some("true")));
+        assert!(parse_llm_record_setting(None, None, Some("1")));
+        assert!(!parse_llm_record_setting(None, None, Some("false")));
+        // app.settings JSON wins over standalone DB key.
+        assert!(parse_llm_record_setting(
+            None,
+            Some(r#"{"llm_record":true,"other":1}"#),
+            Some("false"),
+        ));
+        assert!(!parse_llm_record_setting(
+            None,
+            Some(r#"{"llm_record":false}"#),
+            Some("true"),
+        ));
+        // Unset llm_record key inside app.settings falls through to standalone key.
+        assert!(parse_llm_record_setting(
+            None,
+            Some(r#"{"theme":"dark"}"#),
+            Some("true"),
+        ));
+        // Explicit env var wins over both DB settings.
+        assert!(parse_llm_record_setting(
+            Some("true"),
+            Some(r#"{"llm_record":false}"#),
+            Some("false"),
+        ));
+        assert!(!parse_llm_record_setting(
+            Some("0"),
+            Some(r#"{"llm_record":true}"#),
+            Some("true"),
+        ));
+    }
+
+    #[test]
+    fn pg_row_mappers_preserve_attribution_and_clamp_negatives() {
+        let u = apex_support::db::LLMUsage {
+            id: 0,
+            task_id: "12".into(),
+            exploration_id: 34,
+            worker: "worker".into(),
+            model: "claude-sonnet-4".into(),
+            profile_name: "prod".into(),
+            latency_ms: -5,
+            input_tokens: 120,
+            output_tokens: 45,
+            cache_read: 30,
+            cache_write: -1,
+            status: "".into(),
+        };
+        let pg_u = to_pg_usage(&u);
+        assert_eq!(pg_u.task_id, "12");
+        assert_eq!(pg_u.exploration_id, 34);
+        assert_eq!(pg_u.worker, "worker");
+        assert_eq!(pg_u.model, "claude-sonnet-4");
+        assert_eq!(pg_u.profile_name, "prod");
+        assert_eq!(pg_u.latency_ms, 0);
+        assert_eq!(pg_u.input_tokens, 120);
+        assert_eq!(pg_u.output_tokens, 45);
+        assert_eq!(pg_u.cache_read, 30);
+        assert_eq!(pg_u.cache_write, 0);
+        assert_eq!(pg_u.status, "ok");
+
+        let r = apex_support::db::LLMRecord {
+            id: 0,
+            session_id: "conv5".into(),
+            task_id: "".into(),
+            worker: "chat".into(),
+            model: "gpt-5".into(),
+            profile_name: "openai-main".into(),
+            latency_ms: 850,
+            input_tokens: 500,
+            output_tokens: 100,
+            cache_read: 50,
+            cache_write: 0,
+            status: "error".into(),
+            error: "status 429: rate limit".into(),
+            request_body: r#"{"messages":[]}"#.into(),
+            response_body: r#"{"error":"rate limit"}"#.into(),
+            raw_request: r#"{"model":"gpt-5"}"#.into(),
+            raw_response: "attempt 1/1 — HTTP 429".into(),
+        };
+        let pg_r = to_pg_record(&r);
+        assert_eq!(pg_r.session_id, "conv5");
+        assert_eq!(pg_r.worker, "chat");
+        assert_eq!(pg_r.latency_ms, 850);
+        assert_eq!(pg_r.status, "error");
+        assert_eq!(pg_r.error, "status 429: rate limit");
+        assert_eq!(pg_r.raw_request, r#"{"model":"gpt-5"}"#);
+        assert_eq!(pg_r.raw_response, "attempt 1/1 — HTTP 429");
+
+        let c = apex_support::db::LLMContext {
+            id: 0,
+            task_id: "12".into(),
+            worker: "planner".into(),
+            model: "claude-sonnet-4".into(),
+            profile: "prod".into(),
+            tool_count: 8,
+            message_count: 4,
+            system_static_bytes: 1024,
+            system_dynamic_bytes: 256,
+            tools_bytes: 512,
+            messages_user_bytes: 128,
+            messages_assistant_bytes: 256,
+            messages_other_bytes: 0,
+            tool_result_bytes: 64,
+            last_message_bytes: 32,
+            input_tokens: 400,
+            output_tokens: 50,
+            cache_read: 200,
+            cache_write: 100,
+            status: "ok".into(),
+        };
+        let pg_c = to_pg_context(&c);
+        assert_eq!(pg_c.task_id, "12");
+        assert_eq!(pg_c.tool_count, 8);
+        assert_eq!(pg_c.system_static_bytes, 1024);
+        assert_eq!(pg_c.status, "ok");
+    }
+
+    #[tokio::test]
+    async fn wire_capture_provider_populates_raw_request_and_http_error_response() {
+        struct MockWireErr;
+        #[async_trait]
+        impl Provider for MockWireErr {
+            async fn stream(&self, _ctx: &Context, _req: CompletionRequest) -> StreamResult {
+                futures::stream::iter(vec![Err(LlmError::HttpStatus {
+                    provider: "openai".into(),
+                    status: 429,
+                    body: r#"{"error":"rate_limit"}"#.into(),
+                })])
+                .boxed()
+            }
+            async fn complete(
+                &self,
+                _ctx: &Context,
+                _req: CompletionRequest,
+            ) -> Result<(Message, String, Usage), LlmError> {
+                Err(LlmError::HttpStatus {
+                    provider: "openai".into(),
+                    status: 402,
+                    body: r#"{"error":"insufficient_quota"}"#.into(),
+                })
+            }
+        }
+
+        struct VecStore {
+            usages: Mutex<Vec<apex_support::db::LLMUsage>>,
+            records: Mutex<Vec<apex_support::db::LLMRecord>>,
+        }
+        #[async_trait]
+        impl RecordStore for VecStore {
+            async fn insert_llm_usage(
+                &self,
+                row: &apex_support::db::LLMUsage,
+            ) -> Result<(), String> {
+                self.usages.lock().push(row.clone());
+                Ok(())
+            }
+            async fn insert_llm_record(
+                &self,
+                row: &apex_support::db::LLMRecord,
+            ) -> Result<(), String> {
+                self.records.lock().push(row.clone());
+                Ok(())
+            }
+            async fn insert_llm_context(
+                &self,
+                _row: &apex_support::db::LLMContext,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let store = Arc::new(VecStore {
+            usages: Mutex::new(Vec::new()),
+            records: Mutex::new(Vec::new()),
+        });
+        let wire_cfg = llm::Config {
+            format: llm::Format::OpenAI,
+            model: "gpt-5".into(),
+            ..Default::default()
+        };
+        let wrapped = Recorder::wrap_with_store(
+            WireCaptureProvider::wrap(Arc::new(MockWireErr), wire_cfg),
+            Some(store.clone()),
+            "gpt-5",
+            "openai-prod",
+            "",
+            "",
+            None,
+        );
+
+        let req = CompletionRequest {
+            system: vec!["You are helpful.".into()],
+            messages: vec![llm::user_text("ping")],
+            max_tokens: 256,
+            ..Default::default()
+        };
+        let err = apex_support::transcript::with_session_id(
+            "conv9".into(),
+            apex_llmrec::with_worker("chat", wrapped.complete(&Context::background(), req)),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("insufficient_quota"));
+
+        let usages = store.usages.lock();
+        assert_eq!(usages.len(), 1);
+        assert_eq!(usages[0].worker, "chat");
+        assert_eq!(usages[0].model, "gpt-5");
+        assert_eq!(usages[0].profile_name, "openai-prod");
+        assert_eq!(usages[0].status, "error");
+
+        let recs = store.records.lock();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].session_id, "conv9");
+        assert_eq!(recs[0].status, "error");
+        assert!(recs[0].raw_request.contains(r#""model":"gpt-5""#));
+        assert!(recs[0].raw_request.contains("ping"));
+        assert_eq!(recs[0].raw_response, r#"{"error":"insufficient_quota"}"#);
+        drop(recs);
+        drop(usages);
+
+        // Stream path also captures wire request + HTTP error status body.
+        let mut s = apex_support::transcript::with_session_id(
+            "conv10".into(),
+            apex_llmrec::with_worker(
+                "chat",
+                wrapped.stream(
+                    &Context::background(),
+                    CompletionRequest {
+                        messages: vec![llm::user_text("stream-ping")],
+                        ..Default::default()
+                    },
+                ),
+            ),
+        )
+        .await;
+        let first = s.next().await.expect("stream error event");
+        assert!(first.is_err());
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+
+        let recs = store.records.lock();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[1].session_id, "conv10");
+        assert_eq!(recs[1].status, "error");
+        assert!(recs[1].raw_request.contains("stream-ping"));
+        assert_eq!(recs[1].raw_response, r#"{"error":"rate_limit"}"#);
     }
 }
