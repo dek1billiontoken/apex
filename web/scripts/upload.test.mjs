@@ -14,7 +14,11 @@ const transpile = (file) =>
   }).outputText;
 const output = transpile("src/lib/api.ts");
 // api.ts sends its requests through these two modules; they run for real.
-const helpers = { "@/lib/api-fetch": transpile("src/lib/api-fetch.ts"), "@/lib/auth": transpile("src/lib/auth.ts") };
+const helpers = {
+  "@/lib/api-compat": transpile("src/lib/api-compat.ts"),
+  "@/lib/api-fetch": transpile("src/lib/api-fetch.ts"),
+  "@/lib/auth": transpile("src/lib/auth.ts"),
+};
 const MiB = 1024 * 1024;
 
 function setup(mock = false, respond = () => ({ ok: true, json: async () => ({ attachments: [] }) })) {

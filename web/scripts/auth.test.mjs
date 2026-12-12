@@ -52,6 +52,7 @@ const transpile = (file) =>
   }).outputText;
 const sources = {
   "@/lib/auth": output,
+  "@/lib/api-compat": transpile("../src/lib/api-compat.ts"),
   "@/lib/api-fetch": transpile("../src/lib/api-fetch.ts"),
   "@/lib/api": transpile("../src/lib/api.ts"),
 };

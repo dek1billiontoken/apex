@@ -56,6 +56,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { intlLocale, t } from "@/i18n";
 import { api, openSSE } from "@/lib/api";
+import { unwrapActivitySSEFrame } from "@/lib/api-compat";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { formatBytes, formatDurationMs, formatTokens } from "@/lib/format";
 import { MOCK } from "@/lib/mock/enabled";
@@ -856,13 +857,9 @@ export function SessionsTab({
         esRef.current = es;
         es.onopen = () => dispatch({ type: "taskStatusChanged", patch: { sseLive: true } });
         es.onerror = () => dispatch({ type: "taskStatusChanged", patch: { sseLive: false } }); // EventSource auto-reconnects; DB compensates the gap
-        es.onmessage = (e) => {
-          let a: Activity;
-          try {
-            a = JSON.parse(e.data) as Activity;
-          } catch {
-            return; // ignore malformed frame
-          }
+        const handleActivityEvent = (e: MessageEvent) => {
+          const a = unwrapActivitySSEFrame(e.data, taskId);
+          if (!a) return; // ignore malformed or foreign-task frame
           if ((a.kind === "llm_switch" || a.kind === "llm_failover") && !llmToastSeqRef.current.has(a.seq)) {
             llmToastSeqRef.current.add(a.seq);
             const transition = a.metadata?.llm_transition;
@@ -895,6 +892,11 @@ export function SessionsTab({
             maxKeep: MAX_KEEP,
           });
         };
+        es.onmessage = handleActivityEvent;
+        // APEX Rust backend publishes named SSE `event: activity` frames wrapped in { task_id, activity }.
+        es.addEventListener("activity", handleActivityEvent as EventListener);
+        es.addEventListener("retarget", handleActivityEvent as EventListener);
+        es.addEventListener("target_fingerprint", handleActivityEvent as EventListener);
       })
       .catch((err) => {
         if (!alive || reqTokenRef.current.mainboot !== token) return;

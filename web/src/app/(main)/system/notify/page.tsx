@@ -323,7 +323,7 @@ export default function NotifyPage() {
             <Label htmlFor="n-base">{t("Link-back URL")}</Label>
             <Input
               id="n-base"
-              placeholder="https://artex.example.com"
+              placeholder="https://apex.example.com"
               value={baseURL}
               onChange={(e) => dispatch({ type: "globalsChanged", patch: { baseURL: e.target.value } })}
             />
