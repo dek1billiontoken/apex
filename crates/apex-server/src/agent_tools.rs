@@ -21,9 +21,9 @@ use apex_agent::budget::{
 };
 use apex_agent::tools::{
     ApexToolSet, FACT_PROVENANCE_OPERATOR, FACT_PROVENANCE_RECORDED, FACT_PROVENANCE_UNVERIFIED,
-    FACT_SOURCE_OPERATOR_INPUT, FACT_SOURCE_TARGET_RESPONSE, FACT_SOURCE_TOOL_OUTPUT,
-    FACTS_PAGE_SIZE, clamp_tool_limit, finding_triage_blocks_goal, normalize_fact_source, parse_id,
-    parse_id_list,
+    FACT_SOURCE_INFERENCE, FACT_SOURCE_OPERATOR_INPUT, FACT_SOURCE_TARGET_RESPONSE,
+    FACT_SOURCE_TOOL_OUTPUT, FACTS_PAGE_SIZE, clamp_tool_limit, finding_triage_blocks_goal,
+    normalize_fact_source, parse_id, parse_id_list,
 };
 use apex_db::DB;
 use apex_db::constants::{
@@ -638,12 +638,192 @@ fn planner_write_tools(c: &ToolCtx) -> Vec<Arc<dyn CoreTool>> {
 // worker tools
 // ---------------------------------------------------------------------------
 
+/// Keeps trivial fragments (a bare tool name, "200 OK") from tying a fact to
+/// unrelated activity: a real evidence line quotes the output verbatim.
+const FACT_EVIDENCE_MIN_CHARS: usize = 12;
+/// Bounds the lookup cost of one `record_fact`.
+const FACT_EVIDENCE_MAX_LINES: usize = 20;
+
+/// Splits a fact's evidence into the substantive lines the server can look for
+/// verbatim in the intent's recorded activity (Go `factEvidenceLines`).
+fn fact_evidence_lines(evidence: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for raw in evidence.split('\n') {
+        let line = raw.trim().to_string();
+        if line.chars().count() < FACT_EVIDENCE_MIN_CHARS || seen.contains(&line) {
+            continue;
+        }
+        seen.insert(line.clone());
+        out.push(line);
+        if out.len() == FACT_EVIDENCE_MAX_LINES {
+            break;
+        }
+    }
+    out
+}
+
+/// Every non-blank line of a fact's evidence, trimmed, once each (Go
+/// `factQuotedLines`). `ok` is false when there are more than the line cap: a
+/// tool_output fact is tied to a tool_result only when that result holds all.
+fn fact_quoted_lines(evidence: &str) -> (Vec<String>, bool) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for raw in evidence.split('\n') {
+        let line = raw.trim().to_string();
+        if line.is_empty() || seen.contains(&line) {
+            continue;
+        }
+        seen.insert(line.clone());
+        lines.push(line);
+    }
+    let ok = lines.len() <= FACT_EVIDENCE_MAX_LINES;
+    (lines, ok)
+}
+
+/// The goal-proof binding of Go `factProvenance`: ties a fact to a recorded
+/// activity of its intent before it is stored, so `prove_goal` can trust it.
+/// Returns (provenance, activity_id, note). A claim the server cannot
+/// corroborate stays `unverified` (and the caller downgrades its source /
+/// confidence), so a model that merely labels a fact "observed" cannot use it.
+async fn fact_provenance(
+    c: &ToolCtx,
+    source: &str,
+    evidence: &str,
+    intent: i64,
+) -> (String, i64, String) {
+    if intent <= 0 {
+        return (
+            FACT_PROVENANCE_UNVERIFIED.to_string(),
+            0,
+            "no intent was recorded, so no activity could corroborate the evidence".to_string(),
+        );
+    }
+    let lines = fact_evidence_lines(evidence);
+    if lines.is_empty() {
+        return (
+            FACT_PROVENANCE_UNVERIFIED.to_string(),
+            0,
+            "evidence is missing or too short to quote a recorded activity; a fact proves a goal only when its evidence is tied to one".to_string(),
+        );
+    }
+    let st = c.store();
+    if source == FACT_SOURCE_OPERATOR_INPUT {
+        return match st
+            .operator_activity_containing_quote(intent, evidence.trim())
+            .await
+        {
+            Ok(id) if id > 0 => (FACT_PROVENANCE_OPERATOR.to_string(), id, String::new()),
+            _ => (
+                FACT_PROVENANCE_UNVERIFIED.to_string(),
+                0,
+                "the evidence does not quote a verified operator message in this intent"
+                    .to_string(),
+            ),
+        };
+    }
+    if source == FACT_SOURCE_TOOL_OUTPUT {
+        let (quoted, fits) = fact_quoted_lines(evidence);
+        if !fits {
+            return (
+                FACT_PROVENANCE_UNVERIFIED.to_string(),
+                0,
+                format!(
+                    "evidence has more than {FACT_EVIDENCE_MAX_LINES} lines; quote only the few output lines that prove the fact, each exactly as the tool printed it"
+                ),
+            );
+        }
+        return match st
+            .tool_result_activity_containing_evidence(intent, &lines, &quoted)
+            .await
+        {
+            Err(_) => (
+                FACT_PROVENANCE_UNVERIFIED.to_string(),
+                0,
+                "the recorded tool activity could not be read, so the evidence is unverified".to_string(),
+            ),
+            Ok((_, _, _, true, _)) => (
+                FACT_PROVENANCE_UNVERIFIED.to_string(),
+                0,
+                "the quoted tool output also appears in the input of an earlier tool call of this task (a heredoc, echo, printf, or a file written and read back), and text written into a tool's input is not an observation; quote output the tool produced, not text it was given".to_string(),
+            ),
+            Ok((_, _, _, _, true)) => (
+                FACT_PROVENANCE_UNVERIFIED.to_string(),
+                0,
+                "a line of the evidence is not in the recorded tool_result that holds the rest: every evidence line must quote that one tool output verbatim (a line under 12 characters must be a whole output line); put the command and any commentary in detail, not in evidence".to_string(),
+            ),
+            Ok((id, _, true, _, _)) => (FACT_PROVENANCE_RECORDED.to_string(), id, String::new()),
+            Ok(_) => (
+                FACT_PROVENANCE_UNVERIFIED.to_string(),
+                0,
+                "evidence does not quote any line of this intent's recorded tool_result activity; quote the tool output verbatim instead of paraphrasing it".to_string(),
+            ),
+        };
+    }
+    match st.activity_containing_evidence(intent, &lines).await {
+        Err(_) => (
+            FACT_PROVENANCE_UNVERIFIED.to_string(),
+            0,
+            "the recorded activity could not be read, so the evidence is unverified".to_string(),
+        ),
+        Ok(None) => (
+            FACT_PROVENANCE_UNVERIFIED.to_string(),
+            0,
+            "evidence does not quote any line of this intent's recorded activity; quote the output verbatim instead of paraphrasing it".to_string(),
+        ),
+        Ok(Some((id, _))) if source == FACT_SOURCE_TARGET_RESPONSE => {
+            (FACT_PROVENANCE_RECORDED.to_string(), id, String::new())
+        }
+        Ok(Some((id, _))) => (
+            FACT_PROVENANCE_UNVERIFIED.to_string(),
+            id,
+            "the recorded activity does not establish the source of the quoted text".to_string(),
+        ),
+    }
+}
+
+/// Decides a fact's stored source and confidence from the provenance the server
+/// computed (Go `recordOneFact`). A claim the server could not tie to a recorded
+/// activity (`unverified`) loses the authority its declared source/confidence
+/// imply: its authoritative source collapses to `inference` and an `observed`
+/// label drops to `inferred`, so `prove_goal` refuses it even if the model
+/// labelled it observed. A `tool_output` fact the server verified against a
+/// recorded `tool_result` gets `observed` when the caller left confidence empty,
+/// the exact shape `prove_goal` accepts. Any other empty confidence is `inferred`.
+fn finalize_fact_source_confidence(
+    mut source: String,
+    mut confidence: String,
+    provenance: &str,
+) -> (String, String) {
+    if provenance == FACT_PROVENANCE_UNVERIFIED {
+        if source == FACT_SOURCE_TARGET_RESPONSE
+            || source == FACT_SOURCE_TOOL_OUTPUT
+            || source == FACT_SOURCE_OPERATOR_INPUT
+        {
+            source = FACT_SOURCE_INFERENCE.to_string();
+        }
+        if confidence.eq_ignore_ascii_case("observed") {
+            confidence = "inferred".to_string();
+        }
+    }
+    if confidence.is_empty()
+        && source == FACT_SOURCE_TOOL_OUTPUT
+        && provenance == FACT_PROVENANCE_RECORDED
+    {
+        confidence = "observed".to_string();
+    }
+    if confidence.is_empty() {
+        confidence = "inferred".to_string();
+    }
+    (source, confidence)
+}
+
 async fn record_fact(c: &ToolCtx, raw: &Value) -> Result<i64, String> {
     let summary = s_of(raw, "summary");
     if summary.is_empty() {
         return Err("summary must not be empty: every fact, including each batch item, requires its own one-sentence summary".into());
     }
-    let source = normalize_fact_source(&s_of(raw, "source")).map_err(|e| e.to_string())?;
+    let mut source = normalize_fact_source(&s_of(raw, "source")).map_err(|e| e.to_string())?;
     let intent = match parse_id(raw.get("intent_id")) {
         0 => c.intent_id,
         n => n,
@@ -655,6 +835,13 @@ async fn record_fact(c: &ToolCtx, raw: &Value) -> Result<i64, String> {
             _ => return Err("intent_id must be an intent of this task".into()),
         }
     }
+    let evidence = s_of(raw, "evidence");
+    // Tie the claim to recorded work before storing it.
+    let (provenance, prov_activity, prov_note) =
+        fact_provenance(c, &source, &evidence, intent).await;
+    let confidence;
+    (source, confidence) =
+        finalize_fact_source_confidence(source, s_of(raw, "confidence"), &provenance);
     let mut payload = Map::new();
     payload.insert("summary".into(), json!(summary));
     payload.insert("source".into(), json!(source));
@@ -663,29 +850,27 @@ async fn record_fact(c: &ToolCtx, raw: &Value) -> Result<i64, String> {
         "revisit_condition",
         "test_dimension",
         "detail",
-        "evidence",
     ] {
         let v = s_of(raw, k);
         if !v.is_empty() {
             payload.insert(k.into(), json!(v));
         }
     }
+    if !evidence.is_empty() {
+        payload.insert("evidence".into(), json!(evidence));
+    }
     let sup = parse_id(raw.get("supersedes"));
     if sup > 0 {
         payload.insert("supersedes".into(), json!(sup));
     }
-    let conf = match s_of(raw, "confidence") {
-        c if c.is_empty() => "inferred".to_string(),
-        c => c,
-    };
-    payload.insert("confidence".into(), json!(conf));
-    // Not tied to a recorded activity here: such a fact never proves a goal
-    // (fail closed in prove_goal) until the activity binding exists.
-    payload.insert("provenance".into(), json!(FACT_PROVENANCE_UNVERIFIED));
-    payload.insert(
-        "provenance_note".into(),
-        json!("its evidence is not tied to a recorded activity"),
-    );
+    payload.insert("confidence".into(), json!(confidence));
+    payload.insert("provenance".into(), json!(provenance));
+    if prov_activity > 0 {
+        payload.insert("provenance_activity_id".into(), json!(prov_activity));
+    }
+    if !prov_note.is_empty() {
+        payload.insert("provenance_note".into(), json!(prov_note));
+    }
     let id = st
         .add_node(
             KIND_FACT,
@@ -1211,5 +1396,95 @@ mod tests {
         let t = trusted_tool_names();
         assert!(t.contains("add_intent") && !t.contains("Bash") && !t.contains("WebFetch"));
         assert!(worker_wrapup_disabled().contains(&"Bash".to_string()));
+    }
+
+    #[test]
+    fn fact_evidence_lines_drops_short_and_duplicate_lines() {
+        let ev = "200 OK\nDatabase password exposed: hunter2\n  Database password exposed: hunter2  \ndb_password=hunter2-SMOKE in config.txt";
+        let lines = fact_evidence_lines(ev);
+        // "200 OK" is under the min-char floor and is dropped; the duplicate is
+        // collapsed; the two substantive lines survive, trimmed.
+        assert_eq!(
+            lines,
+            vec![
+                "Database password exposed: hunter2".to_string(),
+                "db_password=hunter2-SMOKE in config.txt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn fact_evidence_lines_caps_the_count() {
+        let ev = (0..30)
+            .map(|i| format!("evidence output line number {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(fact_evidence_lines(&ev).len(), FACT_EVIDENCE_MAX_LINES);
+    }
+
+    #[test]
+    fn fact_quoted_lines_keeps_short_lines_but_flags_overflow() {
+        let (lines, ok) = fact_quoted_lines("200 OK\n\nfound\n200 OK");
+        // Unlike evidence_lines, quoted keeps short lines (a whole output line may
+        // be short); blanks and duplicates still go.
+        assert_eq!(lines, vec!["200 OK".to_string(), "found".to_string()]);
+        assert!(ok);
+        let many = (0..FACT_EVIDENCE_MAX_LINES + 1)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!fact_quoted_lines(&many).1);
+    }
+
+    #[test]
+    fn unverified_fact_loses_its_authoritative_source_and_observed_label() {
+        // An untied tool_output/observed claim collapses to inference/inferred,
+        // so prove_goal refuses it.
+        let (src, conf) = finalize_fact_source_confidence(
+            FACT_SOURCE_TOOL_OUTPUT.to_string(),
+            "observed".to_string(),
+            FACT_PROVENANCE_UNVERIFIED,
+        );
+        assert_eq!(src, FACT_SOURCE_INFERENCE);
+        assert_eq!(conf, "inferred");
+        // target_response and operator_input collapse the same way.
+        let (src, _) = finalize_fact_source_confidence(
+            FACT_SOURCE_TARGET_RESPONSE.to_string(),
+            String::new(),
+            FACT_PROVENANCE_UNVERIFIED,
+        );
+        assert_eq!(src, FACT_SOURCE_INFERENCE);
+    }
+
+    #[test]
+    fn verified_tool_output_fact_gets_observed_when_confidence_empty() {
+        // The exact shape prove_goal accepts: source tool_output tied to a
+        // recorded tool_result, confidence defaulted to observed.
+        let (src, conf) = finalize_fact_source_confidence(
+            FACT_SOURCE_TOOL_OUTPUT.to_string(),
+            String::new(),
+            FACT_PROVENANCE_RECORDED,
+        );
+        assert_eq!(src, FACT_SOURCE_TOOL_OUTPUT);
+        assert_eq!(conf, "observed");
+    }
+
+    #[test]
+    fn caller_confidence_and_recorded_source_are_preserved() {
+        // A recorded fact keeps its declared source; a caller-set confidence is
+        // never overridden; an empty one on a non-tool_output fact is inferred.
+        let (src, conf) = finalize_fact_source_confidence(
+            FACT_SOURCE_TARGET_RESPONSE.to_string(),
+            "inferred".to_string(),
+            FACT_PROVENANCE_RECORDED,
+        );
+        assert_eq!(src, FACT_SOURCE_TARGET_RESPONSE);
+        assert_eq!(conf, "inferred");
+        let (_, conf) = finalize_fact_source_confidence(
+            FACT_SOURCE_INFERENCE.to_string(),
+            String::new(),
+            FACT_PROVENANCE_UNVERIFIED,
+        );
+        assert_eq!(conf, "inferred");
     }
 }
