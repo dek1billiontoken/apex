@@ -72,3 +72,67 @@ pub async fn ingest_traffic(
     let resp = ingest_exchanges(tr, req.exchanges)?;
     ok_json(resp)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apex_traffic::FilterOptions;
+    use tempfile::TempDir;
+
+    fn sample_exchange(url: &str, body: &str) -> ExternalExchange {
+        ExternalExchange {
+            method: "GET".to_string(),
+            url: url.to_string(),
+            status: 200,
+            response_body: body.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn truncate_body_preserves_short_and_utf8_boundaries() {
+        assert_eq!(truncate_body("hello"), "hello");
+
+        let exact = "a".repeat(MAX_INGEST_BODY_SIZE);
+        assert_eq!(truncate_body(&exact), exact);
+
+        // Multi-byte UTF-8 rune straddling MAX_INGEST_BODY_SIZE must not panic or split.
+        let mut s = "a".repeat(MAX_INGEST_BODY_SIZE - 1);
+        s.push('é'); // 2-byte UTF-8 sequence
+        s.push_str("tail");
+        let out = truncate_body(&s);
+        assert!(out.ends_with("\n... [truncated by ingest]"));
+        assert!(out.starts_with(&"a".repeat(MAX_INGEST_BODY_SIZE - 1)));
+        assert!(!out.contains('é'));
+    }
+
+    #[test]
+    fn ingest_exchanges_validates_batch_bounds_and_records_valid_items() {
+        let dir = TempDir::new().unwrap();
+        let tr = ApexTraffic::open(dir.path(), "").unwrap();
+
+        assert!(ingest_exchanges(&tr, vec![]).is_err());
+
+        let too_many = (0..=MAX_INGEST_BATCH)
+            .map(|i| sample_exchange(&format!("http://127.0.0.1:8080/p/{i}"), "ok"))
+            .collect();
+        assert!(ingest_exchanges(&tr, too_many).is_err());
+
+        let mixed = vec![
+            sample_exchange("http://127.0.0.1:8080/secret", "flag=APEX-12345"),
+            sample_exchange("not-a-valid-url", "bad"),
+        ];
+        let resp = ingest_exchanges(&tr, mixed).unwrap();
+        assert_eq!(
+            resp,
+            IngestTrafficResp {
+                ingested: 1,
+                failed: 1,
+            }
+        );
+
+        let (items, total) = tr.filter(&FilterOptions::default()).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(items[0].host, "127.0.0.1");
+    }
+}

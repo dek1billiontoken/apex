@@ -314,8 +314,7 @@ pub async fn assess_finding_verification(
         }
     };
 
-    let evidence_dir = srv.data_dir.join("evidence");
-    evaluate_finding_verification(&finding, &tr.bindings, &evidence_dir, poe, quotes)
+    evaluate_finding_verification(&finding, &tr.bindings, &srv.evidence.dir, poe, quotes)
 }
 
 /// Idempotently adds `poe_level` and `evidence_quotes` properties from
