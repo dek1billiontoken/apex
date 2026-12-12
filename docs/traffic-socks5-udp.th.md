@@ -6,9 +6,9 @@
 
 | ตัวแปรสภาพแวดล้อม | ค่าเริ่มต้น | พฤติกรรม |
 | :--- | :--- | :--- |
-| `ARTEX_SOCKS5_UDP_ENABLED` | ไม่ตั้งค่า (ปิด) | ตั้งเป็น `1`/`true`/`on`/`yes` เพื่อเปิด `UDP ASSOCIATE` |
-| `ARTEX_SOCKS5_ENABLED` | ไม่ตั้งค่า (ปิด) | หากตั้งเป็น `0`/`false`/`off`/`no` จะปิดทั้ง TCP และ UDP |
-| `ARTEX_SOCKS5_ADDR` | `127.0.0.1:1080` | ที่อยู่ TCP control listener (UDP relay socket จะ Bind บน IPv4 interface เดียวกันด้วยพอร์ต `:0`) |
+| `APEX_SOCKS5_UDP_ENABLED` | ไม่ตั้งค่า (ปิด) | ตั้งเป็น `1`/`true`/`on`/`yes` เพื่อเปิด `UDP ASSOCIATE` |
+| `APEX_SOCKS5_ENABLED` | ไม่ตั้งค่า (ปิด) | หากตั้งเป็น `0`/`false`/`off`/`no` จะปิดทั้ง TCP และ UDP |
+| `APEX_SOCKS5_ADDR` | `127.0.0.1:1080` | ที่อยู่ TCP control listener (UDP relay socket จะ Bind บน IPv4 interface เดียวกันด้วยพอร์ต `:0`) |
 
 ## ขอบเขตโปรโตคอลและอายุการเชื่อมต่อ
 - **IPv4 first:** รับเฉพาะ IPv4 (`0x01`) และ Domain (`0x03`, Resolve เป็น IPv4); ปฏิเสธ IPv6 (`0x04`) ด้วย `0x08`

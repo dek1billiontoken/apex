@@ -6,7 +6,7 @@
 
 ## โหมดการทำงาน (Modes)
 
-ระบบจะอ่าน `ARTEX_RSI_LESSONS` เมื่อสร้าง agent bundle ของงาน:
+ระบบจะอ่าน `APEX_RSI_LESSONS` เมื่อสร้าง agent bundle ของงาน:
 
 | ค่า | พฤติกรรม |
 |---|---|

@@ -2,7 +2,7 @@
 
 สถานะ: **ข้อกำหนดเบื้องต้นในการอิมพลีเมนต์ Go/bubblewrap เดิมถูกยกเลิกแล้ว**
 ปรับปรุงให้สอดคล้องกับ main เมื่อ 2026-12-02 ที่ commit
-[`8f91643`](https://github.com/BaaRai/ARTEX/tree/8f91643)
+[`8f91643`](https://github.com/dek1billiontoken/apex/tree/8f91643)
 ยังคงใช้ชื่อไฟล์เดิมไว้เพื่อให้ลิงก์ PR/issue ที่มีอยู่ยังคงใช้งานได้
 เอกสารคู่กัน: [การออกแบบขอบเขต/การตรวจสอบและตารางความคืบหน้า](managed-execution-scope-and-audit.th.md)
 
@@ -11,15 +11,15 @@
 ให้ใช้และเสริมความแข็งแกร่งให้กับ Docker backend ที่ upstream มีอยู่แล้ว อย่านำไบนารี `bwrap` ภายนอก, supervisor/private bridge ตัวที่สอง หรือ dependency สำหรับเลือก runtime ใหม่เข้ามาเพียงเพื่อทำตามแผนเก่าแบบตรงตัว ข้อกำหนดเดิมคือการมีขอบเขตการประมวลผลที่มีการจัดการ (managed execution boundary) ซึ่ง Docker ตอบโจทย์ส่วนสำคัญได้ด้วยวิธีการอิมพลีเมนต์ที่แตกต่างออกไป ทั้งนี้ Docker ไม่ได้ตอบโจทย์ข้อกำหนดด้านนโยบาย (policy), การตรวจสอบ (audit), การอนุญาตการกระทำ (action-authorization) หรือแพลตฟอร์มทั้งหมดที่เคยเสนอไว้โดยอัตโนมัติ
 
 แผนเดิมยังคงดูได้ที่
-[การออกแบบฉบับก่อนหน้า](https://github.com/renaesop/ARTEX/blob/bd3547a3d65a609a2d5483a3593ce1113f7c8de7/docs/bubblewrap-backend-plan.md)
+[การออกแบบฉบับก่อนหน้า](https://github.com/dek1billiontoken/apex/blob/bd3547a3d65a609a2d5483a3593ce1113f7c8de7/docs/bubblewrap-backend-plan.md)
 ซึ่งเก็บไว้เป็นประวัติศาสตร์ ไม่ใช่คำสั่งให้มาแทนที่ค่าเริ่มต้น Docker ในปัจจุบัน การจะเปลี่ยนไปใช้ backend อื่นในอนาคตต้องมีเหตุผลความจำเป็นที่ชัดเจนที่ Docker ยังทำไม่ได้ และต้องผ่านการตรวจรับแยกต่างหาก
 
 ## ขอบเขตการประมวลผลที่อิมพลีเมนต์แล้ว
 
 [การตั้งค่า Compose](../docker-compose.yml) และ
-[สัญญาโหมด Sandbox](../sandbox/types.go) ใน main กำหนดค่าเริ่มต้นเป็น `ARTEX_SANDBOX=required`
+[สัญญาโหมด Sandbox](../sandbox/types.go) ใน main กำหนดค่าเริ่มต้นเป็น `APEX_SANDBOX=required`
 โหมด `off` เป็นโหมดลดระดับความสามารถ (degraded mode) ที่แจ้งเตือนอย่างชัดเจน ไม่ใช่ fallback เมื่อ Docker ล้มเหลว
-ตัว panel จะยืนยันตัวตนกับ `artex-runner` และ runner จะควบคุม Docker ผ่าน socket ของมัน
+ตัว panel จะยืนยันตัวตนกับ `apex-runner` และ runner จะควบคุม Docker ผ่าน socket ของมัน
 ตัว worker จะไม่ได้รับทั้ง socket นั้นและ bearer token ของ runner
 
 สำหรับแต่ละงาน [DockerBackend](../sandbox/docker.go) จะสร้าง:
@@ -50,7 +50,7 @@ HTTP/WebFetch ของ panel ใช้การตรวจสอบขอบ�
 
 ## งานด้าน Lifecycle ที่รวมเข้า main แล้ว
 
-[PR #764](https://github.com/BaaRai/ARTEX/pull/764) ถูกรวมเข้าสู่ baseline นี้แล้ว
+[PR #764](https://github.com/dek1billiontoken/apex/pull/764) ถูกรวมเข้าสู่ baseline นี้แล้ว
 โดยจัดลำดับการเปลี่ยนแปลง lifecycle ของงานแบบ serial, ปฏิเสธการจบ exec ที่พิสูจน์ไม่ได้, ลบ worker ตัวที่เจาะจงหลัง timeout/cancellation/failure, รักษา worker ทดแทนจากการทำความสะอาดที่ล่าช้า และลบ worker ก่อนลบเครือข่ายของมัน หากลบไม่สำเร็จจะเก็บตัวระบุไว้เพื่อลองใหม่
 
 การลบทั้ง container จะยุติการรันอื่นๆ ในงานเดียวกันด้วย แต่ยังคงรักษา workspace ของงานไว้และไม่ยุ่งกับ worker ของงานอื่น การ Pause/Kill สามารถใช้การสแกน process ตาม UID และเก็บ proxy/network ไว้ได้ ส่วนเส้นทางการลบ (deletion) เป็นการดำเนินการคนละแบบ อย่านำการทดสอบการทำความสะอาด process มาอ้างว่าทุก proxy tunnel ที่มีอยู่จะถูกเพิกถอนพร้อมกันทันทีเมื่อแก้ไขขอบเขต การเพิกถอนขอบเขต, ช่องทางที่เปิดค้างไว้นาน และความล้มเหลวของ control-plane/policy ยังคงเป็นกรณีทดสอบที่ต้องแยกต่างหาก
@@ -59,7 +59,7 @@ HTTP/WebFetch ของ panel ใช้การตรวจสอบขอบ�
 [concurrency](../sandbox/exec_concurrency_test.go),
 [delete/kill retry](../sandbox/docker_cleanup_test.go),
 [real Docker containment](../sandbox/docker_e2e_test.go) และ
-[การอิมพลีเมนต์ exec wrapper](../cmd/artex-exec-wrap/main.go)
+[การอิมพลีเมนต์ exec wrapper](../cmd/apex-exec-wrap/main.go)
 
 ## ความเข้ากันได้และการรับรอง (Qualification)
 

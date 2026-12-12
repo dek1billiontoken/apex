@@ -56,7 +56,7 @@ The following items from Section 2 remain open in `crates/apex-server/src/` on `
 | Mismatches fixed or defensively normalized in `web/` | 45 | Via `web/src/lib/api-compat.ts`, `web/src/lib/api.ts`, `change-password-dialog.tsx`, `system/logs/page.tsx`, `sessions-tab.tsx` |
 | Initial backend-only handler/routing gaps (at PR #8) | 26 | See **Post-Merge Parity Update** above for items resolved in PR #12–#14 vs. items targeted in the final parity wave |
 | Backend routes not yet wired in frontend UI | 16 | New Rust endpoints (`POST /api/assets`, `GET /api/companies/{id}`, `POST /api/companies/reattribute`, `/api/skill-gaps`, `/api/tasks/{id}/outcome`, `/lessons*`, `/retarget`, `/coverage/frontier`, `/coverage/waive`, `/api/llm/context/summary`, `/api/traffic/ingest`, `/rewrite-rules*`, `/api/proxy-pool*`, `target-pins*`, `target-gate/exemptions*`) |
-| ARTEX → APEX visible branding updates | 102 | Across 21 source/config files + 5 i18n locale catalogs (`fr`, `pt-BR`, `tr`, `vi`, `zh-CN`); 63 compatibility identifiers deliberately preserved |
+| Pure APEX branding & identifier migration | Complete (100% APEX) | All visible UI branding, i18n locale catalogs (`fr`, `pt-BR`, `tr`, `vi`, `zh-CN`), account username, storage/cookie keys, DOM events, and HAR headers migrated to pure APEX (0 remaining legacy compatibility identifiers) |
 
 ---
 
@@ -157,21 +157,23 @@ Status legend (at initial PR #8 audit; refer to **Post-Merge Parity Update** abo
 
 ---
 
-## 3. ARTEX → APEX Branding Audit
+## 3. Pure APEX Branding & Identifier Audit
 
-### Updated to APEX (102 occurrences across 26 files)
+The repository is now **100% pure APEX**, with all visible UI copy, i18n locale catalogs, runtime identifiers, storage/cookie keys, DOM events, HTTP headers, and documentation standardized on APEX—leaving **no remaining legacy compatibility identifiers**.
+
+### Visible UI, Config & Locale Branding
 - **Package & Dev Config**: `web/package.json` (`"name": "apex-web"`), `web/next.config.mjs` (proxy comment).
 - **App Config & Metadata**: `web/src/config/app-config.ts` (`name`, `copyright`, `meta.title`), `web/src/hooks/use-current-user.ts` (fallback user), `web/src/lib/auth.ts` (JWT `sub` fallback `"APEX"`), `web/src/lib/types.ts` (header/field comments).
 - **Auth & Shell UI**: `web/src/app/(auth)/login/page.tsx` (logo alt, welcome text, Terms of Use & AGPL disclaimer), `web/src/app/(auth)/setup/page.tsx` (logo alt, setup prompt), `web/src/app/(main)/_components/sidebar/app-sidebar.tsx` (logo alt), `web/src/app/(main)/_components/main-content.tsx` (`RELEASES_URL` → `https://github.com/dek1billiontoken/apex/releases`, update banner copy).
 - **Feature & System Pages**: `function/browser/page.tsx`, `function/traffic/_components/tamper-hooks-panel.tsx` (`APEX_TAMPER_HOOKS_ENABLED`), `system/chat-bridge/page.tsx`, `system/logs/page.tsx` (mock startup banner), `system/notify/_components/channel-fields.ts` (`apex@example.com`), `system/notify/page.tsx` (`https://apex.example.com`), `system/settings/noise-profile-card.tsx` (`APEX_NOISE_PROFILE`), `system/settings/page.tsx` (`X-Keenable-Title: APEX`).
-- **API & Mock Data**: `web/src/lib/api.ts` (mock report title `# APEX Penetration Test Report — Acme Corp`, HAR filename `apex-traffic.har`, `X-APEX-HAR-*` primary header with `X-ARTEX-HAR-*` fallback), `web/src/lib/mock/data.ts` (mock User-Agent & prompt strings).
-- **All 5 i18n Catalogs**: `web/src/i18n/locales/{fr,pt-BR,tr,vi,zh-CN}.json` (14 keys + translated values updated per locale).
+- **API & Mock Data**: `web/src/lib/api.ts` (mock report title `# APEX Penetration Test Report — Acme Corp`, HAR filename `apex-traffic.har`, `X-APEX-HAR-*` headers), `web/src/lib/mock/data.ts` (mock User-Agent & prompt strings).
+- **All 5 i18n Catalogs**: `web/src/i18n/locales/{fr,pt-BR,tr,vi,zh-CN}.json` (all keys and translated values standardized on APEX).
 
-### Deliberately Preserved Compatibility Identifiers (63 occurrences)
-- **`ARTEX` account username** (`login/page.tsx:71,125`, `change-password-dialog.tsx:80`): Matches `crates/apex-server/src/auth.rs:30` (`pub const ARTEX_USERNAME: &str = "ARTEX"`).
-- **`artex_token` storage & cookie key** (`auth.ts`, `api-fetch.ts`, `proxy.ts`, `scripts/auth.test.mjs`) and **`artex.locale` i18n key** (`i18n/index.ts`, `scripts/i18n.test.mjs`): Preserves operator login sessions, locale choice, and existing unit tests across upgrades.
-- **Browser `localStorage` preference keys & custom DOM events** (`artex-update-dismissed`, `artex-sidebar-closed-groups`, `artex.chat.*`, `artex_finding_list_preferences`, `artex_task_*`, `artex_chat_send_mode`, `artex-active-company`, `artex:navigation`, `artex:target-gate-posture-refresh`): Preserves saved UI state seamlessly.
-- **`X-ARTEX-HAR-*` header fallback** (`api-compat.ts:553-556`): Kept for backwards compatibility alongside `X-APEX-HAR-*` headers (now mirrored by `handlers/traffic.rs` in PR #14).
+### Pure APEX Runtime & Storage Identifiers (No Legacy Compatibility Fallbacks)
+- **`APEX` account username** (`login/page.tsx`, `change-password-dialog.tsx`): Matches `crates/apex-server/src/auth.rs` (`pub const APEX_USERNAME: &str = "APEX"`).
+- **`apex_token` storage & cookie key** (`auth.ts`, `api-fetch.ts`, `proxy.ts`, `scripts/auth.test.mjs`) and **`apex.locale` i18n key** (`i18n/index.ts`, `scripts/i18n.test.mjs`): Unified across frontend auth, proxy middleware, i18n, and unit tests.
+- **Browser `localStorage` preference keys & custom DOM events** (`apex-update-dismissed`, `apex-sidebar-closed-groups`, `apex.chat.*`, `apex_finding_list_preferences`, `apex_task_*`, `apex_chat_send_mode`, `apex-active-company`, `apex:navigation`, `apex:target-gate-posture-refresh`): Standardized exclusively on `apex` prefixes with zero legacy aliases.
+- **`X-APEX-HAR-*` headers** (`api.ts`, `api-compat.ts`, `handlers/traffic.rs`): Pure `X-APEX-HAR-*` contract with no legacy fallback headers.
 
 ---
 
@@ -193,5 +195,5 @@ Executed in `/tmp/wt-frontend/web` on Node `v18.20.4` using the system `esbuild`
 ## 5. Inter-Agent Coordination Notes
 
 - Posted full backend gap summary by ownership area (`@llm-usage`, `@file-web-tools`, `@mcp-skills`, `@docker-http`) to `/tmp/apex-coord/MESSAGES.log`.
-- Confirmed alignment with `docker-http`'s update adding `APEX_TAMPER_HOOKS_ENABLED` alongside `ARTEX_TAMPER_HOOKS_ENABLED` in `traffic_hooks.rs` (frontend tamper-hooks banner updated to `APEX_TAMPER_HOOKS_ENABLED`).
+- Confirmed alignment with `docker-http`'s update standardizing on `APEX_TAMPER_HOOKS_ENABLED` in `traffic_hooks.rs` (frontend tamper-hooks banner updated to `APEX_TAMPER_HOOKS_ENABLED`).
 - Confirmed `file-web-tools` kept `handlers/agents.rs` and `handlers/workspace.rs` untouched on its branch; backend parity for those handlers subsequently landed in PR #13.

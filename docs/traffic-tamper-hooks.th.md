@@ -1,9 +1,9 @@
 # Constrained Go Tampering Hooks (`traffic-tamper-hooks`)
 
-`apex` / ARTEX รองรับ HTTP Tampering Hooks แบบ Opt-in สำหรับ **Operator เท่านั้น** เขียนด้วย Subset ที่ถูกจำกัดและกำหนดผลลัพธ์ได้แน่นอน (Deterministic) ของภาษา Go (ไม่ต้องใช้ Python runtime หรือ Interpreter ภายนอก) ทำงานภายใน Capture Proxy หลัง Declarative Rewrite Rules
+APEX รองรับ HTTP Tampering Hooks แบบ Opt-in สำหรับ **Operator เท่านั้น** เขียนด้วย Subset ที่ถูกจำกัดและกำหนดผลลัพธ์ได้แน่นอน (Deterministic) ของภาษา Go (ไม่ต้องใช้ Python runtime หรือ Interpreter ภายนอก) ทำงานภายใน Capture Proxy หลัง Declarative Rewrite Rules
 
 ## สวิตช์ควบคุมและสิทธิ์การใช้งาน
-- **Kill switch (`ARTEX_TAMPER_HOOKS_ENABLED=1`, ปิดเป็นค่าเริ่มต้น):** เมื่อไม่ตั้งค่า จะไม่มีการโหลด Hook ใดๆ
+- **Kill switch (`APEX_TAMPER_HOOKS_ENABLED=1`, ปิดเป็นค่าเริ่มต้น):** เมื่อไม่ตั้งค่า จะไม่มีการโหลด Hook ใดๆ
 - **Operator-only & Created disabled:** จัดการผ่าน `/api/traffic/hooks*` เท่านั้น ไม่เปิดให้ Agent ใช้เป็นเครื่องมือ และสร้างในสถานะ `enabled: false` เสมอ
 - **Sealed at rest:** `source` และ `matchers` ในตาราง `traffic_tamper_hooks` และ `traffic_tamper_hook_versions` ถูกเข้ารหัสด้วย AES-256-GCM
 

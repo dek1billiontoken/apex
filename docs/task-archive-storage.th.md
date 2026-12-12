@@ -7,25 +7,25 @@
 ใช้ Private Bucket และแยก Prefix สำหรับแต่ละการติดตั้ง พร้อมเปิดการเข้ารหัสฝั่งเซิร์ฟเวอร์ (SSE) ที่ Bucket ให้ตรงกัน:
 
 ```dotenv
-ARTEX_ARCHIVE_STORAGE=s3
-ARTEX_ARCHIVE_S3_ENDPOINT=https://s3.us-east-1.amazonaws.com
-ARTEX_ARCHIVE_S3_REGION=us-east-1
-ARTEX_ARCHIVE_S3_BUCKET=your-artex-archives
-ARTEX_ARCHIVE_S3_PREFIX=artex/tasks
-ARTEX_ARCHIVE_S3_SSE=AES256
+APEX_ARCHIVE_STORAGE=s3
+APEX_ARCHIVE_S3_ENDPOINT=https://s3.us-east-1.amazonaws.com
+APEX_ARCHIVE_S3_REGION=us-east-1
+APEX_ARCHIVE_S3_BUCKET=your-apex-archives
+APEX_ARCHIVE_S3_PREFIX=apex/tasks
+APEX_ARCHIVE_S3_SSE=AES256
 ```
 
 | ตัวแปร | ความหมาย |
 | :--- | :--- |
-| `ARTEX_ARCHIVE_STORAGE` | `local` (ค่าเริ่มต้น) หรือ `s3` |
-| `ARTEX_ARCHIVE_S3_ENDPOINT` | Origin แบบ HTTPS (อนุญาต Loopback HTTP เฉพาะการทดสอบในเครื่อง) |
-| `ARTEX_ARCHIVE_S3_REGION` | Signing region (ค่าเริ่มต้น `us-east-1`) |
-| `ARTEX_ARCHIVE_S3_BUCKET` | ชื่อ Bucket (จำเป็น) |
-| `ARTEX_ARCHIVE_S3_PREFIX` | Prefix ของ Object (ค่าเริ่มต้น `artex/tasks`) |
-| `ARTEX_ARCHIVE_S3_SSE` | `AES256` (ค่าเริ่มต้น SSE-S3) หรือ `aws:kms` (SSE-KMS) — ไม่มีโหมดไม่เข้ารหัส |
-| `ARTEX_ARCHIVE_S3_KMS_KEY_ID` | KMS Key ARN ฉบับเต็ม (ใช้ได้เฉพาะกับ `aws:kms`) |
-| `ARTEX_ARCHIVE_S3_ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` / `SESSION_TOKEN` | Credential เฉพาะทาง (หากไม่ตั้งจะใช้ AWS SDK default credential chain เช่น EC2/ECS role) |
-| `ARTEX_ARCHIVE_S3_PATH_STYLE` | `true` สำหรับเซิร์ฟเวอร์แบบ Path-style (เช่น MinIO) |
+| `APEX_ARCHIVE_STORAGE` | `local` (ค่าเริ่มต้น) หรือ `s3` |
+| `APEX_ARCHIVE_S3_ENDPOINT` | Origin แบบ HTTPS (อนุญาต Loopback HTTP เฉพาะการทดสอบในเครื่อง) |
+| `APEX_ARCHIVE_S3_REGION` | Signing region (ค่าเริ่มต้น `us-east-1`) |
+| `APEX_ARCHIVE_S3_BUCKET` | ชื่อ Bucket (จำเป็น) |
+| `APEX_ARCHIVE_S3_PREFIX` | Prefix ของ Object (ค่าเริ่มต้น `apex/tasks`) |
+| `APEX_ARCHIVE_S3_SSE` | `AES256` (ค่าเริ่มต้น SSE-S3) หรือ `aws:kms` (SSE-KMS) — ไม่มีโหมดไม่เข้ารหัส |
+| `APEX_ARCHIVE_S3_KMS_KEY_ID` | KMS Key ARN ฉบับเต็ม (ใช้ได้เฉพาะกับ `aws:kms`) |
+| `APEX_ARCHIVE_S3_ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` / `SESSION_TOKEN` | Credential เฉพาะทาง (หากไม่ตั้งจะใช้ AWS SDK default credential chain เช่น EC2/ECS role) |
+| `APEX_ARCHIVE_S3_PATH_STYLE` | `true` สำหรับเซิร์ฟเวอร์แบบ Path-style (เช่น MinIO) |
 
 ## การเข้ารหัส สิทธิ์ และ Credential Isolation
 
@@ -41,4 +41,4 @@ ARTEX_ARCHIVE_S3_SSE=AES256
 
 ## การทดสอบการเชื่อมต่อ
 
-รัน `apex-archive-check` (หรือ `go run ./cmd/artex-archive-check`) เพื่อทดสอบอัปโหลด ตรวจสอบ SHA-256 ดาวน์โหลด และลบ Object ทดสอบขนาดเล็กโดยไม่แตะต้องข้อมูล Task จริง
+รัน `apex-archive-check` (หรือ `go run ./cmd/apex-archive-check`) เพื่อทดสอบอัปโหลด ตรวจสอบ SHA-256 ดาวน์โหลด และลบ Object ทดสอบขนาดเล็กโดยไม่แตะต้องข้อมูล Task จริง

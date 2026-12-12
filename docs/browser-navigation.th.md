@@ -29,7 +29,7 @@ NEXT_PUBLIC_MOCK=1 npm run dev -- --hostname 127.0.0.1 --port 18791
 ในอีกเทอร์มินัลหนึ่ง ให้รัน:
 
 ```sh
-ARTEX_TEST_URL=http://127.0.0.1:18791 python3 web/scripts/navigation-browser.py
+APEX_TEST_URL=http://127.0.0.1:18791 python3 web/scripts/navigation-browser.py
 ```
 
-สคริปต์เบราว์เซอร์จะใช้ demo fixtures ที่มีอยู่ สร้างผลลัพธ์ JSON และภาพหน้าจอไว้ข้างๆ สคริปต์ และจะ exit ด้วยสถานะไม่สำเร็จหากมีเคสใดล้มเหลว สคริปต์นี้ครอบคลุมการกด back, forward, refresh, การเลือก tab ซ้ำๆ, tab ที่ไม่ถูกต้อง, task → finding → contextual return, การเลือก/ร่างแชท, ตัวตรวจสอบ record และไดเรกทอรี workspace โดยสามารถใช้ `ARTEX_TEST_FILTER` เพื่อเลือกเฉพาะเคสที่ชื่อมีข้อความที่ระบุได้ ให้ใช้สคริปต์นี้กับ mock frontend เท่านั้น ห้ามใช้กับชุดข้อมูล production
+สคริปต์เบราว์เซอร์จะใช้ demo fixtures ที่มีอยู่ สร้างผลลัพธ์ JSON และภาพหน้าจอไว้ข้างๆ สคริปต์ และจะ exit ด้วยสถานะไม่สำเร็จหากมีเคสใดล้มเหลว สคริปต์นี้ครอบคลุมการกด back, forward, refresh, การเลือก tab ซ้ำๆ, tab ที่ไม่ถูกต้อง, task → finding → contextual return, การเลือก/ร่างแชท, ตัวตรวจสอบ record และไดเรกทอรี workspace โดยสามารถใช้ `APEX_TEST_FILTER` เพื่อเลือกเฉพาะเคสที่ชื่อมีข้อความที่ระบุได้ ให้ใช้สคริปต์นี้กับ mock frontend เท่านั้น ห้ามใช้กับชุดข้อมูล production

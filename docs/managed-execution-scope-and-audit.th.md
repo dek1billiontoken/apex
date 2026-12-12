@@ -2,14 +2,14 @@
 
 สถานะ: **อิมพลีเมนต์แล้วบางส่วน; Docker เป็น execution backend ในปัจจุบัน**
 ปรับปรุงให้สอดคล้องกับ main เมื่อ 2026-12-02 ที่ commit
-[`8f91643`](https://github.com/BaaRai/ARTEX/tree/8f91643)
+[`8f91643`](https://github.com/dek1billiontoken/apex/tree/8f91643)
 PR นี้อัปเดตเฉพาะการออกแบบและการประเมินความสมบูรณ์เท่านั้น ไม่ได้เปลี่ยนพฤติกรรมรันไทม์, dependency หรือค่าเริ่มต้นใดๆ
 
 ตัวเลือก Go/bubblewrap เดิมเมื่อวันที่ 2026-11-27 และลำดับการส่งมอบ 4 PR แบบตายตัวถูกยกเลิกแล้ว Main มีการอิมพลีเมนต์การแยกส่วนงาน (task isolation) และขอบเขตขาออก (scoped egress) ด้วย Docker อยู่แล้ว จึงไม่มีเหตุผลที่จะต้องสร้าง bubblewrap backend ตัวที่สองขึ้นมาเพื่อตอบสนองข้อกำหนดเดียวกัน **รากฐานการประมวลผลถูกส่งมอบแล้ว แต่ระบบตรวจสอบแบบเต็มและการออกแบบการอนุญาตการกระทำอย่างอิสระยังไม่เสร็จสมบูรณ์** อย่าปิด feature issues เพียงเพราะคำสั่งรันอยู่ใน container แล้ว
 
-การติดตามงาน: [audit #553](https://github.com/BaaRai/ARTEX/issues/553),
-[runtime #554](https://github.com/BaaRai/ARTEX/issues/554),
-[design #555](https://github.com/BaaRai/ARTEX/pull/555)
+การติดตามงาน: [audit #553](https://github.com/dek1billiontoken/apex/issues/553),
+[runtime #554](https://github.com/dek1billiontoken/apex/issues/554),
+[design #555](https://github.com/dek1billiontoken/apex/pull/555)
 คำอธิบายใน issue ยังคงเก็บข้อเสนอเดิมไว้ ส่วนตารางด้านล่างระบุว่าฉบับปรับปรุงนี้แทนที่อะไรและอะไรที่ยังคงเป็นเกณฑ์การตรวจรับ
 
 ## การประเมินความสมบูรณ์ (Completion assessment)
@@ -19,13 +19,13 @@ PR นี้อัปเดตเฉพาะการออกแบบแล�
 
 | ข้อกำหนดเดิม | สถานะปัจจุบัน | หลักฐานและขอบเขตที่ยังเหลืออยู่ |
 | --- | --- | --- |
-| การรันคำสั่งแบบแยกส่วนและไม่มีการ fallback ไปที่ host แบบเงียบๆ | **Main: อิมพลีเมนต์ด้วย Docker แล้ว** | [agent/sandbox.go](../agent/sandbox.go), [server/sandbox.go](../server/sandbox.go), [sandbox/docker.go](../sandbox/docker.go) ค่าเริ่มต้นคือ `ARTEX_SANDBOX=required`; `off` จะลดระดับการแยกส่วนอย่างชัดเจน มีหนึ่ง worker container ต่อหนึ่งงาน ไม่ใช่ต่อหนึ่ง logical worker/run |
+| การรันคำสั่งแบบแยกส่วนและไม่มีการ fallback ไปที่ host แบบเงียบๆ | **Main: อิมพลีเมนต์ด้วย Docker แล้ว** | [agent/sandbox.go](../agent/sandbox.go), [server/sandbox.go](../server/sandbox.go), [sandbox/docker.go](../sandbox/docker.go) ค่าเริ่มต้นคือ `APEX_SANDBOX=required`; `off` จะลดระดับการแยกส่วนอย่างชัดเจน มีหนึ่ง worker container ต่อหนึ่งงาน ไม่ใช่ต่อหนึ่ง logical worker/run |
 | เครือข่ายประมวลผลส่วนตัวและการตรวจสอบขอบเขตก่อน dial สุดท้าย | **Main: อิมพลีเมนต์สำหรับเส้นทางที่ลงทะเบียนแล้ว** | [sandbox/policy.go](../sandbox/policy.go), [sandbox/proxy.go](../sandbox/proxy.go), [docker-compose.yml](../docker-compose.yml) มี internal network ต่อหนึ่งงาน และ domain/CIDR proxy; panel HTTP/WebFetch มีการตรวจสอบขอบเขตแยกต่างหาก นี่ยังไม่ใช่ policy gateway ทั้งหมดที่เสนอไว้ |
 | ขอบเขตของผู้ปฏิบัติงานไม่สามารถถูกขยายด้วยสินทรัพย์ที่ agent ค้นพบ | **Main: อิมพลีเมนต์พร้อมชุดทดสอบถดถอยแล้ว** | [server/sandbox.go](../server/sandbox.go), [scope-drift tests](../server/sandbox_scope_drift_test.go), [company-grant tests](../server/sandbox_company_egress_test.go) ขอบเขตที่ผู้ปฏิบัติงานอนุมัติและ snapshot บริษัทที่อนุมัติ รวมถึงกฎ allow ของ task intercept จะเข้าสู่ขอบเขต egress การอนุมัติจาก target-gate เพียงอย่างเดียวไม่ขยาย task egress |
-| การทำความสะอาดเมื่อล้มเหลว/หมดเวลา และการลบ | **Main: เสริมความแข็งแกร่งโดย #764 ที่รวมแล้ว** | [PR #764](https://github.com/BaaRai/ARTEX/pull/764), [exec cleanup tests](../sandbox/exec_cleanup_test.go), [concurrency tests](../sandbox/exec_concurrency_test.go) การจบงานที่พิสูจน์ไม่ได้/timeout จะลบ worker ที่จับคู่ไว้; Delete จะลบ worker ก่อนลบเครือข่ายและเก็บสถานะการทำความสะอาดที่ล้มเหลวไว้ ทั้งนี้ไม่ได้พิสูจน์พฤติกรรมการเพิกถอนนโยบาย/tunnel ทั้งหมด |
+| การทำความสะอาดเมื่อล้มเหลว/หมดเวลา และการลบ | **Main: เสริมความแข็งแกร่งโดย #764 ที่รวมแล้ว** | [PR #764](https://github.com/dek1billiontoken/apex/pull/764), [exec cleanup tests](../sandbox/exec_cleanup_test.go), [concurrency tests](../sandbox/exec_concurrency_test.go) การจบงานที่พิสูจน์ไม่ได้/timeout จะลบ worker ที่จับคู่ไว้; Delete จะลบ worker ก่อนลบเครือข่ายและเก็บสถานะการทำความสะอาดที่ล้มเหลวไว้ ทั้งนี้ไม่ได้พิสูจน์พฤติกรรมการเพิกถอนนโยบาย/tunnel ทั้งหมด |
 | การกักกันโปรเซสและทรัพยากร | **Main: อิมพลีเมนต์ขีดจำกัดพื้นฐานแล้ว** | worker ที่ไม่ใช่ root, rootfs แบบอ่านอย่างเดียว, ตัด capabilities, no-new-privileges, ขีดจำกัด CPU/memory/PID ของ Docker และจำกัดขนาด output ของ exec โควตาเครือข่ายทั้งงาน, การนับรวมข้ามเส้นทาง panel/MCP/proxy และตาราง capability ที่สมบูรณ์ยังเปิดอยู่ |
 | ข้อมูล metadata การเชื่อมต่อที่อยู่นอกเหนือการควบคุมของ worker | **Main: อิมพลีเมนต์แล้ว** | ไฟล์ `egress.jsonl` ที่เป็นของ proxy เท่านั้น เก็บงาน, host/port, ที่อยู่ที่ resolve ได้, การตัดสินใจ/โปรโตคอล และจำนวนไบต์ โดย CONNECT/SOCKS ใน main เป็นแบบ opaque; log เหล่านี้ไม่ใช่ดัชนี URL แบบเต็ม |
-| การค้นหา HTTP(S) URL/เวลาโดยไม่อาศัย full capture | **Pending PR #596: อิมพลีเมนต์แล้ว ยังไม่รวม** | [#596](https://github.com/BaaRai/ARTEX/pull/596), head ที่ตรวจทาน `203185f` รวมตัวสร้างข้อมูลเดิม, การตรวจสอบ HTTPS ของ Docker, การยืนยันตัวตน task proxy, การเก็บข้อมูลที่เชื่อถือได้ และการค้นหา/UI บน SQLite โปรดอ่านข้อจำกัดด้านล่างก่อนถือว่างาน audit เสร็จสมบูรณ์ |
+| การค้นหา HTTP(S) URL/เวลาโดยไม่อาศัย full capture | **Pending PR #596: อิมพลีเมนต์แล้ว ยังไม่รวม** | [#596](https://github.com/dek1billiontoken/apex/pull/596), head ที่ตรวจทาน `203185f` รวมตัวสร้างข้อมูลเดิม, การตรวจสอบ HTTPS ของ Docker, การยืนยันตัวตน task proxy, การเก็บข้อมูลที่เชื่อถือได้ และการค้นหา/UI บน SQLite โปรดอ่านข้อจำกัดด้านล่างก่อนถือว่างาน audit เสร็จสมบูรณ์ |
 | แหล่งที่มา (provenance) ที่แม่นยำของ task/run/tool/action/policy/approval | **บางส่วน / เปิดอยู่** | #596 มีตัวตนที่เชื่อถือได้ในจุดที่มีข้อมูล; สิ่งที่ Docker สังเกตได้ระบุระดับงาน ไม่ใช่ระดับ worker/run/Bash invocation ที่เจาะจง กราฟร่วมของ policy-revision/approval/evidence ยังไม่ได้อิมพลีเมนต์ |
 | ปลายทางรองที่ระบุตัวได้และการสืบสวน SSRF/RCE | **เปิดอยู่** | ขาดการจัดทำดัชนี submitted-target และ command/artifact, ลิงก์ไปยังการกระทำที่กระตุ้นอย่างแม่นยำ และใบเสร็จที่เชื่อมโยงอิสระ จุดกระโดดที่สองระยะไกล (remote second hop) อยู่นอกขอบเขตเครือข่ายของ Docker |
 | สัญญา action/policy/budget ที่มีอำนาจสูงสุดเพียงหนึ่งเดียวสำหรับทุก executor | **บางส่วน / เปิดอยู่** | มีการตรวจสอบขอบเขต, target gate, judge และงบประมาณของ scheduler อยู่แล้ว กฎ deny/port/protocol/method/path แบบมีชนิด, การอนุญาต indirect-action อิสระ, ความสอดคล้องข้ามเส้นทาง และการเพิกถอนที่มีขอบเขตจำกัดยังต้องการการอิมพลีเมนต์/รับรองเพิ่มเติม |
@@ -79,9 +79,9 @@ Task gate/judge และ proxy เป็นชั้นการบังคั
 ## การอิมพลีเมนต์ Audit ใน #596 ที่รอรวม
 
 การอิมพลีเมนต์ที่ตรวจทานแล้วอยู่ที่
-[`203185f`](https://github.com/renaesop/ARTEX/tree/203185f6dbb23dadafa8e84e25b196aa2dcbdb93)
+[`203185f`](https://github.com/dek1billiontoken/apex/tree/203185f6dbb23dadafa8e84e25b196aa2dcbdb93)
 ยังไม่อยู่ใน main เอกสาร
-[การอิมพลีเมนต์/ความครอบคลุม](https://github.com/renaesop/ARTEX/blob/203185f6dbb23dadafa8e84e25b196aa2dcbdb93/docs/access-audit.md)
+[การอิมพลีเมนต์/ความครอบคลุม](https://github.com/dek1billiontoken/apex/blob/203185f6dbb23dadafa8e84e25b196aa2dcbdb93/docs/access-audit.md)
 เป็นแหล่งอ้างอิงสำหรับส่วนนี้ จะต้องนำมาปรับให้สอดคล้องกับงานใน main ที่เพิ่งรวมเข้าใหม่รวมถึง #764 ก่อน merge; ผลการทดสอบบน branch เดิมไม่ได้รับรองการ rebase ในอนาคต
 
 - `native_http`, WebFetch trace, local execution proxy, recording proxy และการนำเข้าที่ผู้ปฏิบัติงานรายงานถูกติดป้ายกำกับเป็น producer แยกกัน Docker เพิ่มการสังเกต request/response-header/error ของ `docker_egress` ในขณะที่ full capture ปิดอยู่ การเกิด CONNECT เพียงอย่างเดียวไม่ใช่ URL ที่เข้าชม และการได้รับ response ไม่ใช่ข้อพิสูจน์ว่ามีการประมวลผลทางธุรกิจที่ origin
@@ -95,7 +95,7 @@ Task gate/judge และ proxy เป็นชั้นการบังคั
 
 โหมด Docker audit ที่เลือกจะถอดรหัส HTTPS เพื่อสังเกต path ดังนั้น client ที่ทำ Certificate-pinned, mutual-TLS และ HTTP/2-only จะไม่รองรับในเส้นทางการตรวจสอบนี้ และไม่มีการ fallback เป็น opaque HTTPS แบบเงียบๆ Private origin CA แบบกำหนดเองต้องใส่ไว้ใน trust store ของ proxy image โดย `curl -k` ฝั่ง client ไม่ได้ปิดการตรวจสอบฝั่ง upstream ส่วน SOCKS/raw TCP ยังคงเห็นได้แค่ระดับการเชื่อมต่อ ดังนั้นความครอบคลุม URL แบบเต็มจึงยังไม่สมบูรณ์แม้หลัง PR นี้ อย่าเข้าใจผิดว่าการตรวจสอบเท่ากับการบังคับใช้นโยบาย method/path
 
-ให้ deploy image ของ panel, runner และ egress-proxy ที่เข้าคู่กัน #596 จะปฏิเสธ proxy image ที่ไม่พร้อมหรือเก่า และสร้าง worker ก่อนยุค audit ขึ้นมาใหม่เพื่อติดตั้ง trust mount โดยยังคง workspace เดิมไว้ การ rollback ต้องกู้คืน component และ worker ที่เข้ากันได้ ห้ามตั้ง `ARTEX_SANDBOX=off` แบบเงียบๆ หรือลบข้อมูล audit ที่เก็บไว้
+ให้ deploy image ของ panel, runner และ egress-proxy ที่เข้าคู่กัน #596 จะปฏิเสธ proxy image ที่ไม่พร้อมหรือเก่า และสร้าง worker ก่อนยุค audit ขึ้นมาใหม่เพื่อติดตั้ง trust mount โดยยังคง workspace เดิมไว้ การ rollback ต้องกู้คืน component และ worker ที่เข้ากันได้ ห้ามตั้ง `APEX_SANDBOX=off` แบบเงียบๆ หรือลบข้อมูล audit ที่เก็บไว้
 
 ## สัญญาด้านนโยบายและการอนุญาตที่ยังเหลืออยู่
 
@@ -124,7 +124,7 @@ Task gate/judge และ proxy เป็นชั้นการบังคั
 
 **Callback ผ่านช่องทางที่ได้รับอนุญาตยังคงเป็นไปได้** คำสั่งที่ถูกแทรกสามารถใช้ปลายทาง HTTP(S)/SOCKS ที่ได้รับอนุญาตในการถ่ายโอนข้อมูลหรือแลกเปลี่ยนคำสั่งได้ การแยกส่วนงาน, การตรวจสอบ TLS และการ audit ไม่ได้ทำให้ reverse shell เป็นไปไม่ได้ในทุกกรณี ข้อจำกัดที่เข้มงวดกว่านี้ต้องอาศัยนโยบาย action/protocol/target ที่ชัดเจนและการตัดสินใจด้านความเข้ากันได้ที่สอดคล้องกัน
 
-คำขอจาก ARTEX ไปยังเป้าหมาย A ที่ได้รับอนุญาตสามารถชักนำให้ A ติดต่อไปยัง B ได้ ทั้ง Docker และ proxy ในเครื่องไม่ได้ควบคุมเครือข่ายของ A ดังนั้นข้อกำหนดการสืบสวนของ #553 เดิมจึงยังคงเปิดอยู่แม้ว่าจะเก็บคำขอตรงไปยัง A ได้ครบทุกคำขอแล้วก็ตาม:
+คำขอจาก APEX ไปยังเป้าหมาย A ที่ได้รับอนุญาตสามารถชักนำให้ A ติดต่อไปยัง B ได้ ทั้ง Docker และ proxy ในเครื่องไม่ได้ควบคุมเครือข่ายของ A ดังนั้นข้อกำหนดการสืบสวนของ #553 เดิมจึงยังคงเปิดอยู่แม้ว่าจะเก็บคำขอตรงไปยัง A ได้ครบทุกคำขอแล้วก็ตาม:
 
 1. จัดทำดัชนีการอ้างอิง command/script/artifact ที่เป็นไปได้และปลายทางที่ถูกส่งจริงใน query/form/JSON payloads ที่รองรับ ก่อนการปิดบังทั่วไป เก็บการสกัดข้อมูลที่มีขอบเขตจำกัดและมีเวอร์ชัน, โครงสร้างเป้าหมายที่ปลอดภัย, artifact digests และ trusted action IDs ที่แม่นยำ อย่าเก็บ raw bodies/queries ตามอำเภอใจเป็นค่าเริ่มต้น
 2. แยกแยะระหว่าง `command_reference`, `submitted_target`, `network_observation` และ `correlated_receipt` ที่ได้จากแหล่งอิสระ URL ที่ถูกอ้างถึงเฉยๆ ในเอกสารที่ส่งกลับมาไม่ใช่การกระทำหรือการเข้าชม การสกัดข้อมูลไม่ก่อให้เกิดสิทธิ์และต้องไม่ดึง URL ที่สกัดได้หรือรัน artifact นั้น
