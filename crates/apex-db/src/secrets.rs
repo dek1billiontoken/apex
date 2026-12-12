@@ -20,10 +20,10 @@ use crate::proxy_pool::{
 };
 
 pub const SECRET_PREFIX: &str = "enc:v1:";
-pub const SEALED_JSON_KEY: &str = "__artex_enc";
-pub const SECRET_KEY_ENV: &str = "ARTEX_SECRET_KEY";
+pub const SEALED_JSON_KEY: &str = "__apex_enc";
+pub const SECRET_KEY_ENV: &str = "APEX_SECRET_KEY";
 pub const SECRET_KEY_FILE: &str = "secret.key";
-pub const TRAFFIC_TRACE_DOMAIN: &str = "artex-traffic-trace";
+pub const TRAFFIC_TRACE_DOMAIN: &str = "apex-traffic-trace";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SecretColumn {

@@ -18,7 +18,7 @@ pub fn dsn() -> Result<(String, String)> {
 }
 
 pub fn suffix_test_database(suffix: &str) {
-    let Ok(v) = std::env::var("ARTEX_PG_DSN") else {
+    let Ok(v) = std::env::var("APEX_PG_DSN") else {
         return;
     };
     let v = v.trim();
@@ -34,7 +34,7 @@ pub fn suffix_test_database(suffix: &str) {
     let db_name = u.path().trim_start_matches('/').to_string();
     u.set_path(&format!("/{db_name}_{suffix}"));
     unsafe {
-        std::env::set_var("ARTEX_PG_DSN", u.as_str());
+        std::env::set_var("APEX_PG_DSN", u.as_str());
     }
 }
 

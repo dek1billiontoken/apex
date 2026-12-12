@@ -47,11 +47,11 @@ Flags:
   -exec-gid int
         gid that agent processes run as
   -shared-browser
-        opt-in: run a shared browser with live view and operator take-over in the web UI (env ARTEX_SHARED_BROWSER)
+        opt-in: run a shared browser with live view and operator take-over in the web UI (env APEX_SHARED_BROWSER)
   -shared-browser-lock-timeout duration
-        how long an idle operator take-over or ask_operator hold keeps the shared browser before expiring (env ARTEX_SHARED_BROWSER_LOCK_TIMEOUT)
+        how long an idle operator take-over or ask_operator hold keeps the shared browser before expiring (env APEX_SHARED_BROWSER_LOCK_TIMEOUT)
   -dev-insecure-no-isolation
-        DEVELOPMENT ONLY: start even when the agent isolation self-test fails (legacy alias for ARTEX_ALLOW_UNISOLATED=1)
+        DEVELOPMENT ONLY: start even when the agent isolation self-test fails (legacy alias for APEX_ALLOW_UNISOLATED=1)
   -rotate-secrets
         re-encrypt database secrets from -rotate-old-secret-file to -rotate-new-secret-file, invalidate active JWT sessions, and exit
   -rotate-old-secret-file string
@@ -113,9 +113,9 @@ impl Default for CliArgs {
             exec_uid: DEFAULT_EXEC_UID,
             exec_gid: DEFAULT_EXEC_GID,
             exec_priv_explicit: false,
-            shared_browser: env_bool("ARTEX_SHARED_BROWSER", false),
+            shared_browser: env_bool("APEX_SHARED_BROWSER", false),
             shared_browser_lock_timeout: env_duration(
-                "ARTEX_SHARED_BROWSER_LOCK_TIMEOUT",
+                "APEX_SHARED_BROWSER_LOCK_TIMEOUT",
                 DEFAULT_SHARED_BROWSER_LOCK_TIMEOUT,
             ),
             dev_no_isolation: false,
@@ -396,11 +396,11 @@ async fn main() -> ExitCode {
         }
     };
     let key_dir = apex_config::key_dir();
-    let trusted = match parse_trusted_proxies(&env::var("ARTEX_TRUSTED_PROXIES").unwrap_or_default())
+    let trusted = match parse_trusted_proxies(&env::var("APEX_TRUSTED_PROXIES").unwrap_or_default())
     {
         Ok(t) => t,
         Err(e) => {
-            error!(err = %e, "[config] invalid ARTEX_TRUSTED_PROXIES");
+            error!(err = %e, "[config] invalid APEX_TRUSTED_PROXIES");
             return ExitCode::from(1);
         }
     };
@@ -526,13 +526,13 @@ async fn main() -> ExitCode {
                     runner_url = %sandbox_cfg.runner_url,
                     workers = h.workers,
                     version = %h.version,
-                    "[sandbox] ARTEX_SANDBOX=required: connected to runner"
+                    "[sandbox] APEX_SANDBOX=required: connected to runner"
                 );
             }
             _ => {
                 warn!(
                     runner_url = %sandbox_cfg.runner_url,
-                    "[sandbox] ARTEX_SANDBOX=required: runner is currently unavailable"
+                    "[sandbox] APEX_SANDBOX=required: runner is currently unavailable"
                 );
             }
         }
@@ -870,13 +870,13 @@ mod tests {
 
     #[test]
     fn config_snapshot_serializes_redacted_dsn() {
-        let redacted = "postgres://artex:***@localhost:5432/artex?sslmode=disable";
+        let redacted = "postgres://apex:***@localhost:5432/apex?sslmode=disable";
         let snap = ConfigSnapshot {
             version: "test".to_string(),
             config_file: "/etc/apex/config.json".to_string(),
             config_file_found: true,
             pg_dsn: redacted.to_string(),
-            pg_dsn_source: "environment variable ARTEX_PG_DSN".to_string(),
+            pg_dsn_source: "environment variable APEX_PG_DSN".to_string(),
             data_dir: "/tmp/data".to_string(),
             skill_dir: "/tmp/skills".to_string(),
             key_dir: "/tmp/keys".to_string(),

@@ -118,7 +118,7 @@ impl TrafficEvidenceSnapshot {
 /// provenance (`rewritten`, `rewrite_rule_ids`) and `created_at` neutralised.
 /// Byte-compatible with Go's `db.TrafficSnapshotID`: field order of the Go
 /// struct, `created_at` as Go's zero `time.Time`, and `encoding/json`'s HTML
-/// escaping (`<`, `>`, `&`, U+2028, U+2029), so ids written by ARTEX still
+/// escaping (`<`, `>`, `&`, U+2028, U+2029), so ids written by APEX still
 /// verify (archive restore compares them).
 pub fn traffic_snapshot_id(snapshot: &TrafficEvidenceSnapshot) -> String {
     #[derive(Serialize)]

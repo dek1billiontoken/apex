@@ -65,7 +65,7 @@ pub enum ArchiveError {
 impl fmt::Display for ArchiveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidStorageBackend => write!(f, "ARTEX_ARCHIVE_STORAGE must be local or s3"),
+            Self::InvalidStorageBackend => write!(f, "APEX_ARCHIVE_STORAGE must be local or s3"),
             Self::InvalidEndpoint => write!(f, "archive S3 endpoint must be an HTTPS origin (HTTP allowed only on loopback)"),
             Self::InvalidPrefix => write!(f, "invalid archive S3 prefix"),
             Self::InvalidBucket => write!(f, "a valid archive S3 bucket is required"),
@@ -490,25 +490,25 @@ impl Store {
     /// Returns `Ok(None)` for the default local backend. A configured but invalid
     /// backend is an error, never a silent fallback to the machine's local disk.
     pub fn from_env() -> Result<Option<Self>, ArchiveError> {
-        let backend = std::env::var("ARTEX_ARCHIVE_STORAGE").unwrap_or_default();
+        let backend = std::env::var("APEX_ARCHIVE_STORAGE").unwrap_or_default();
         match backend.as_str() {
             "" | "local" => Ok(None),
             "s3" => {
                 let cfg = Config {
-                    endpoint: std::env::var("ARTEX_ARCHIVE_S3_ENDPOINT").unwrap_or_default(),
-                    region: std::env::var("ARTEX_ARCHIVE_S3_REGION").unwrap_or_default(),
-                    bucket: std::env::var("ARTEX_ARCHIVE_S3_BUCKET").unwrap_or_default(),
-                    prefix: std::env::var("ARTEX_ARCHIVE_S3_PREFIX").unwrap_or_default(),
-                    access_key: std::env::var("ARTEX_ARCHIVE_S3_ACCESS_KEY_ID").unwrap_or_default(),
-                    secret_key: std::env::var("ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY")
+                    endpoint: std::env::var("APEX_ARCHIVE_S3_ENDPOINT").unwrap_or_default(),
+                    region: std::env::var("APEX_ARCHIVE_S3_REGION").unwrap_or_default(),
+                    bucket: std::env::var("APEX_ARCHIVE_S3_BUCKET").unwrap_or_default(),
+                    prefix: std::env::var("APEX_ARCHIVE_S3_PREFIX").unwrap_or_default(),
+                    access_key: std::env::var("APEX_ARCHIVE_S3_ACCESS_KEY_ID").unwrap_or_default(),
+                    secret_key: std::env::var("APEX_ARCHIVE_S3_SECRET_ACCESS_KEY")
                         .unwrap_or_default(),
-                    path_style: std::env::var("ARTEX_ARCHIVE_S3_PATH_STYLE")
+                    path_style: std::env::var("APEX_ARCHIVE_S3_PATH_STYLE")
                         .map(|v| v == "true")
                         .unwrap_or(false),
-                    session_token: std::env::var("ARTEX_ARCHIVE_S3_SESSION_TOKEN")
+                    session_token: std::env::var("APEX_ARCHIVE_S3_SESSION_TOKEN")
                         .unwrap_or_default(),
-                    sse: std::env::var("ARTEX_ARCHIVE_S3_SSE").unwrap_or_default(),
-                    kms_key_id: std::env::var("ARTEX_ARCHIVE_S3_KMS_KEY_ID").unwrap_or_default(),
+                    sse: std::env::var("APEX_ARCHIVE_S3_SSE").unwrap_or_default(),
+                    kms_key_id: std::env::var("APEX_ARCHIVE_S3_KMS_KEY_ID").unwrap_or_default(),
                 };
                 Self::new(cfg).map(Some)
             }
@@ -539,7 +539,7 @@ impl Store {
 
         c.prefix = c.prefix.trim_matches('/').to_string();
         if c.prefix.is_empty() {
-            c.prefix = "artex/tasks".to_string();
+            c.prefix = "apex/tasks".to_string();
         }
         if clean_posix_path(&c.prefix) != c.prefix
             || c.prefix.contains("..")
@@ -1435,17 +1435,17 @@ mod tests {
 
     fn clear_archive_env() {
         for key in [
-            "ARTEX_ARCHIVE_STORAGE",
-            "ARTEX_ARCHIVE_S3_ENDPOINT",
-            "ARTEX_ARCHIVE_S3_REGION",
-            "ARTEX_ARCHIVE_S3_BUCKET",
-            "ARTEX_ARCHIVE_S3_PREFIX",
-            "ARTEX_ARCHIVE_S3_ACCESS_KEY_ID",
-            "ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY",
-            "ARTEX_ARCHIVE_S3_PATH_STYLE",
-            "ARTEX_ARCHIVE_S3_SESSION_TOKEN",
-            "ARTEX_ARCHIVE_S3_SSE",
-            "ARTEX_ARCHIVE_S3_KMS_KEY_ID",
+            "APEX_ARCHIVE_STORAGE",
+            "APEX_ARCHIVE_S3_ENDPOINT",
+            "APEX_ARCHIVE_S3_REGION",
+            "APEX_ARCHIVE_S3_BUCKET",
+            "APEX_ARCHIVE_S3_PREFIX",
+            "APEX_ARCHIVE_S3_ACCESS_KEY_ID",
+            "APEX_ARCHIVE_S3_SECRET_ACCESS_KEY",
+            "APEX_ARCHIVE_S3_PATH_STYLE",
+            "APEX_ARCHIVE_S3_SESSION_TOKEN",
+            "APEX_ARCHIVE_S3_SSE",
+            "APEX_ARCHIVE_S3_KMS_KEY_ID",
         ] {
             std::env::remove_var(key);
         }
@@ -1514,26 +1514,26 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap();
         clear_archive_env();
         for backend in ["", "local"] {
-            std::env::set_var("ARTEX_ARCHIVE_STORAGE", backend);
+            std::env::set_var("APEX_ARCHIVE_STORAGE", backend);
             let store = Store::from_env().unwrap();
             assert!(store.is_none());
         }
         for backend in ["unknown", "s3"] {
-            std::env::set_var("ARTEX_ARCHIVE_STORAGE", backend);
+            std::env::set_var("APEX_ARCHIVE_STORAGE", backend);
             assert!(Store::from_env().is_err());
         }
-        std::env::set_var("ARTEX_ARCHIVE_STORAGE", "s3");
-        std::env::set_var("ARTEX_ARCHIVE_S3_ENDPOINT", "http://127.0.0.1:9000");
-        std::env::set_var("ARTEX_ARCHIVE_S3_BUCKET", "test-bucket");
-        std::env::set_var("ARTEX_ARCHIVE_S3_ACCESS_KEY_ID", "test-key");
-        std::env::set_var("ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY", "test-secret");
-        std::env::set_var("ARTEX_ARCHIVE_S3_PATH_STYLE", "true");
+        std::env::set_var("APEX_ARCHIVE_STORAGE", "s3");
+        std::env::set_var("APEX_ARCHIVE_S3_ENDPOINT", "http://127.0.0.1:9000");
+        std::env::set_var("APEX_ARCHIVE_S3_BUCKET", "test-bucket");
+        std::env::set_var("APEX_ARCHIVE_S3_ACCESS_KEY_ID", "test-key");
+        std::env::set_var("APEX_ARCHIVE_S3_SECRET_ACCESS_KEY", "test-secret");
+        std::env::set_var("APEX_ARCHIVE_S3_PATH_STYLE", "true");
         let store = Store::from_env().unwrap().unwrap();
         assert_eq!(
             store.uri(1, 2, "checksum"),
-            "s3://test-bucket/artex/tasks/task-1-2-checksum.tar.zst"
+            "s3://test-bucket/apex/tasks/task-1-2-checksum.tar.zst"
         );
-        std::env::remove_var("ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY");
+        std::env::remove_var("APEX_ARCHIVE_S3_SECRET_ACCESS_KEY");
         assert!(Store::from_env().is_err());
         clear_archive_env();
     }
@@ -1829,11 +1829,11 @@ mod tests {
             })
             .await;
 
-            std::env::set_var("ARTEX_ARCHIVE_STORAGE", "s3");
-            std::env::set_var("ARTEX_ARCHIVE_S3_ENDPOINT", &objects_url);
-            std::env::set_var("ARTEX_ARCHIVE_S3_REGION", "us-east-1");
-            std::env::set_var("ARTEX_ARCHIVE_S3_BUCKET", "fixture");
-            std::env::set_var("ARTEX_ARCHIVE_S3_PATH_STYLE", "true");
+            std::env::set_var("APEX_ARCHIVE_STORAGE", "s3");
+            std::env::set_var("APEX_ARCHIVE_S3_ENDPOINT", &objects_url);
+            std::env::set_var("APEX_ARCHIVE_S3_REGION", "us-east-1");
+            std::env::set_var("APEX_ARCHIVE_S3_BUCKET", "fixture");
+            std::env::set_var("APEX_ARCHIVE_S3_PATH_STYLE", "true");
             let store = Store::from_env().unwrap().unwrap();
 
             for k in scrubbed {

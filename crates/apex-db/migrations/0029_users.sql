@@ -1,9 +1,9 @@
 -- User accounts, identity-provider links and server-side sessions (#790,
 -- phase 2, storage only).
 --
--- Nothing reads these tables yet: login still accepts only the ARTEX account,
+-- Nothing reads these tables yet: login still accepts only the APEX account,
 -- checks the bcrypt hash in settings (auth.password_hash) and issues tokens
--- with subject "ARTEX". A later change moves login and session checks onto
+-- with subject "APEX". A later change moves login and session checks onto
 -- these tables.
 --
 -- Every CHECK constraint is named, so a later migration can ALTER or DROP it
@@ -89,11 +89,11 @@ CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions (expires_a
 
 -- Seed the existing single account as the break-glass local user, so later
 -- changes (user ids on approvals, role bindings) have a row to point to. An
--- existing ARTEX user, in any letter case, is left unchanged.
+-- existing APEX user, in any letter case, is left unchanged.
 --
 -- The password hash is not copied: login still reads the setting
 -- auth.password_hash, and a copy here would go stale as soon as the password
 -- changes. The change that moves login onto this table moves the hash with it.
 INSERT INTO users (username, display_name, source, is_break_glass)
-VALUES ('ARTEX', 'ARTEX', 'local', TRUE)
+VALUES ('APEX', 'APEX', 'local', TRUE)
 ON CONFLICT ((lower(username))) DO NOTHING;
