@@ -246,6 +246,8 @@ impl Server {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let rt = self.runtime.clone();
             handle.spawn(async move { rt.revive_running().await });
+            let srv = self.clone();
+            handle.spawn(async move { mcpdiscover::discover_empty_mcps_on_startup(srv).await });
         }
         let _ = self.scheduler.start(self.clone());
         let _ = self.notifier.start();
@@ -301,5 +303,40 @@ impl Server {
 
     pub async fn flush_llm_health(&self) {
         self.engine.flush_llm_health().await;
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn server_start_background_services_is_nonblocking_with_mcp_discovery() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(Duration::from_millis(50))
+            .connect_lazy("postgres://postgres@127.0.0.1:1/apex_offline_test")
+            .expect("lazy pool");
+        let db = Arc::new(apex_db::DB { pool });
+        let mgr = Manager::from_db(db, tmp.path().join("data"), "");
+        let srv = Server::new(
+            mgr,
+            tmp.path().join("skills"),
+            tmp.path().join("data"),
+            tmp.path().join("keys"),
+            ServerOptions::default(),
+        )
+        .await
+        .expect("server new offline");
+
+        let started = std::time::Instant::now();
+        srv.start_background_services();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "start_background_services should not block on startup MCP discovery"
+        );
+        // Yield briefly so the spawned discover_empty_mcps_on_startup task polls and exits cleanly.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        srv.stop_background_services();
     }
 }

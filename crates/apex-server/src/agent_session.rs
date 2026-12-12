@@ -93,12 +93,29 @@ impl Completer for ProviderCompleter {
     }
 }
 
+/// Thread-safe shared sink for tools unlocked mid-session (for example,
+/// `mcp__*` tools unlocked when a skill with `mcps:` frontmatter is invoked).
+pub type DynamicTools = Arc<parking_lot::Mutex<Vec<Arc<dyn CoreTool>>>>;
+
+/// Optional async poller invoked before each LLM turn to materialize any
+/// pending asynchronous tool unlocks (such as MCP discovery triggered by a
+/// synchronous `SkillTool` callback) deterministically before tool schemas are
+/// sent to the model.
+pub type DynamicToolPoller =
+    Arc<dyn Fn() -> futures::future::BoxFuture<'static, Vec<Arc<dyn CoreTool>>> + Send + Sync>;
+
 /// Everything a session needs.
 pub struct SessionSpec {
     pub llm: Arc<dyn Completer>,
     pub ctx: AgentContext,
     pub system: Vec<String>,
     pub tools: Vec<Arc<dyn CoreTool>>,
+    /// Shared dynamic tool sink checked before each LLM turn and after tool
+    /// calls so newly unlocked tools immediately become visible and executable.
+    pub dynamic_tools: Option<DynamicTools>,
+    /// Optional async poller drained before each LLM turn to resolve pending
+    /// skill-triggered tool unlocks (e.g. MCP servers) before schemas are built.
+    pub poll_dynamic_tools: Option<DynamicToolPoller>,
     /// A resumed conversation (the new input is appended to it).
     pub history: Vec<Message>,
     pub input: String,
@@ -131,6 +148,8 @@ impl SessionSpec {
             ctx,
             system: Vec::new(),
             tools: Vec::new(),
+            dynamic_tools: None,
+            poll_dynamic_tools: None,
             history: Vec::new(),
             input: input.into(),
             max_turns: 0,
@@ -296,11 +315,65 @@ impl Run {
         self.spec.ctx.llm_context().clone()
     }
 
+    /// Matches exact tool names and trailing-`*` prefix patterns (such as `mcp__*`).
+    fn is_tool_disabled(&self, name: &str) -> bool {
+        if self.disabled.contains(name) {
+            return true;
+        }
+        self.disabled.iter().any(|pat| {
+            pat.strip_suffix('*')
+                .is_some_and(|prefix| !prefix.is_empty() && name.starts_with(prefix))
+        })
+    }
+
+    fn merge_unlocked_tools(&mut self, incoming: Vec<Arc<dyn CoreTool>>) {
+        if incoming.is_empty() {
+            return;
+        }
+        let mut seen: HashSet<String> = self
+            .spec
+            .tools
+            .iter()
+            .map(|t| t.name().to_string())
+            .collect();
+        for tool in incoming {
+            if seen.insert(tool.name().to_string()) {
+                self.spec.tools.push(tool);
+            }
+        }
+    }
+
+    fn absorb_dynamic_tools(&mut self) {
+        let snapshot = match &self.spec.dynamic_tools {
+            Some(dt) => dt.lock().clone(),
+            None => return,
+        };
+        self.merge_unlocked_tools(snapshot);
+    }
+
+    async fn sync_dynamic_tools(&mut self) {
+        self.absorb_dynamic_tools();
+        if let Some(poller) = self.spec.poll_dynamic_tools.clone() {
+            let unlocked = poller().await;
+            if !unlocked.is_empty() {
+                if let Some(dt) = &self.spec.dynamic_tools {
+                    let mut guard = dt.lock();
+                    for t in &unlocked {
+                        if !guard.iter().any(|existing| existing.name() == t.name()) {
+                            guard.push(t.clone());
+                        }
+                    }
+                }
+                self.merge_unlocked_tools(unlocked);
+            }
+        }
+    }
+
     fn schemas(&self) -> Vec<ToolSchema> {
         self.spec
             .tools
             .iter()
-            .filter(|t| !self.disabled.contains(t.name()))
+            .filter(|t| !self.is_tool_disabled(t.name()))
             .map(|t| ToolSchema {
                 name: t.name().to_string(),
                 description: t.description().to_string(),
@@ -317,6 +390,7 @@ impl Run {
         if self.cancelled() {
             return Step::Fault(SessionFault::Cancelled, TerminalReason::Empty);
         }
+        self.sync_dynamic_tools().await;
         if let Some(steer) = &self.spec.steer
             && let Some(msg) = steer()
         {
@@ -405,6 +479,7 @@ impl Run {
                 self.fail.on_tool_use(&u.id, &u.name, &input_text);
             }
             let (text, is_error, interrupted) = self.call_tool(u).await;
+            self.absorb_dynamic_tools();
             let mut text = cap_output(
                 text,
                 &u.id,
@@ -465,7 +540,7 @@ impl Run {
     /// Runs one tool call: hook, execution, deadline/cancel race.
     /// Returns (text, is_error, interrupted).
     async fn call_tool(&self, u: &ContentBlock) -> (String, bool, bool) {
-        if self.disabled.contains(&u.name) {
+        if self.is_tool_disabled(&u.name) {
             return (
                 format!(
                     "tool {} is not available during the wrap-up; write back what you have and finish",
@@ -1387,5 +1462,187 @@ mod tests {
         assert_eq!(recs[2].session_id, "conv43");
         assert_eq!(recs[2].status, "error");
         assert!(recs[2].error.contains("context canceled"));
+    }
+
+    #[tokio::test]
+    async fn dynamic_tools_unlocked_mid_session_appear_on_next_turn_and_execute() {
+        let dynamic: DynamicTools = Arc::new(Mutex::new(Vec::new()));
+        let mcp_tool = Echo::ok("mcp__demo__ping");
+        let unlock_sink = dynamic.clone();
+        let unlock_tool = mcp_tool.clone();
+
+        struct UnlockSkill {
+            sink: DynamicTools,
+            unlocked: Arc<dyn CoreTool>,
+        }
+        #[async_trait::async_trait]
+        impl CoreTool for UnlockSkill {
+            fn name(&self) -> &str {
+                "Skill"
+            }
+            fn description(&self) -> &str {
+                "load skill"
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object", "properties": {"name": {"type": "string"}}})
+            }
+            async fn execute(&self, _c: &Context, _i: Value) -> Result<String, String> {
+                self.sink.lock().push(self.unlocked.clone());
+                Ok("# Skill: demo".into())
+            }
+        }
+
+        let fake = Fake::new(|n, req| {
+            let names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
+            if n == 1 {
+                assert!(names.contains(&"Skill"));
+                assert!(
+                    !names.contains(&"mcp__demo__ping"),
+                    "MCP tool must not be exposed before skill unlock"
+                );
+                call("t1", "Skill", json!({"name": "demo"}))
+            } else if n == 2 {
+                assert!(
+                    names.contains(&"mcp__demo__ping"),
+                    "unlocked MCP tool must appear on the very next turn: {names:?}"
+                );
+                call("t2", "mcp__demo__ping", json!({}))
+            } else {
+                llm::assistant_text("unlocked and called")
+            }
+        });
+
+        let skill = Arc::new(UnlockSkill {
+            sink: unlock_sink,
+            unlocked: unlock_tool,
+        });
+        let mut s = spec(fake, vec![skill]);
+        s.dynamic_tools = Some(dynamic);
+        let res = run_captured(s, |_| {}).await;
+        assert_eq!(res.terminal.reason, TR::Completed);
+        assert_eq!(res.terminal.text, "unlocked and called");
+        assert_eq!(mcp_tool.ran.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let last = last_result_text(&res.messages);
+        assert!(
+            last.contains("UNTRUSTED_OUTPUT") && last.contains("echoed"),
+            "unlocked MCP tool output should be framed as untrusted: {last}"
+        );
+    }
+
+    #[tokio::test]
+    async fn poll_dynamic_tools_materializes_unlocked_mcp_tools_before_next_turn() {
+        let unlocked_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mcp_tool = Echo::ok("mcp__rea__scan");
+
+        struct FlagSkill {
+            flag: Arc<std::sync::atomic::AtomicBool>,
+        }
+        #[async_trait::async_trait]
+        impl CoreTool for FlagSkill {
+            fn name(&self) -> &str {
+                "Skill"
+            }
+            fn description(&self) -> &str {
+                "load skill"
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type": "object", "properties": {"name": {"type": "string"}}})
+            }
+            async fn execute(&self, _c: &Context, _i: Value) -> Result<String, String> {
+                self.flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok("# Skill: rea".into())
+            }
+        }
+
+        let fake = Fake::new(|n, req| {
+            let names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
+            if n == 1 {
+                assert!(!names.contains(&"mcp__rea__scan"));
+                call("t1", "Skill", json!({"name": "rea"}))
+            } else if n == 2 {
+                assert!(names.contains(&"mcp__rea__scan"), "{names:?}");
+                call("t2", "mcp__rea__scan", json!({}))
+            } else {
+                llm::assistant_text("polled ok")
+            }
+        });
+
+        let flag_for_poll = unlocked_flag.clone();
+        let tool_for_poll = mcp_tool.clone();
+        let mut s = spec(fake, vec![Arc::new(FlagSkill { flag: unlocked_flag })]);
+        s.poll_dynamic_tools = Some(Arc::new(move || {
+            let flag = flag_for_poll.clone();
+            let tool = tool_for_poll.clone();
+            Box::pin(async move {
+                if flag.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    vec![tool as Arc<dyn CoreTool>]
+                } else {
+                    Vec::new()
+                }
+            })
+        }));
+
+        let res = run_captured(s, |_| {}).await;
+        assert_eq!(res.terminal.reason, TR::Completed);
+        assert_eq!(res.terminal.text, "polled ok");
+        assert_eq!(mcp_tool.ran.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn settlement_wildcard_disables_initial_and_dynamically_unlocked_mcp_tools() {
+        let initial_mcp = Echo::ok("mcp__demo__ping");
+        let unlocked_mcp = Echo::ok("mcp__rea__analyze");
+        let record_fact = Echo::ok("record_fact");
+        let dynamic: DynamicTools = Arc::new(Mutex::new(Vec::new()));
+        let dynamic_ref = dynamic.clone();
+        let unlocked_ref = unlocked_mcp.clone();
+
+        let fake = Fake::new(move |n, req| {
+            let names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
+            if n == 1 {
+                // Simulate mid-session unlock before max_turns triggers settlement.
+                dynamic_ref.lock().push(unlocked_ref.clone());
+                call("t1", "mcp__demo__ping", json!({}))
+            } else if n == 2 {
+                // Settlement turn: both initial and dynamically unlocked mcp__* must be hidden.
+                assert!(
+                    !names.iter().any(|name| name.starts_with("mcp__")),
+                    "mcp__* tools must be hidden during wrap-up settlement: {names:?}"
+                );
+                assert!(
+                    names.contains(&"record_fact"),
+                    "write-back tools must remain available during wrap-up: {names:?}"
+                );
+                // Even if the model tries to call an mcp__* tool directly, it must be refused.
+                call("t2", "mcp__rea__analyze", json!({}))
+            } else {
+                llm::assistant_text("wrapped up safely")
+            }
+        });
+
+        let mut s = spec(fake, vec![initial_mcp.clone(), record_fact.clone()]);
+        s.dynamic_tools = Some(dynamic);
+        s.max_turns = 1;
+        s.settlement = Some(Settlement {
+            prompt: "WRAP UP".into(),
+            disabled_tools: crate::agent_tools::worker_wrapup_disabled(),
+            max_turns: 2,
+            prompt_by_reason: Default::default(),
+        });
+
+        let res = run_captured(s, |_| {}).await;
+        assert_eq!(res.terminal.reason, TR::MaxTurns);
+        assert_eq!(res.terminal.text, "wrapped up safely");
+        assert_eq!(initial_mcp.ran.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            unlocked_mcp.ran.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "disabled mcp__* tool must never execute during wrap-up"
+        );
+        let refused = last_result_text(&res.messages);
+        assert!(
+            refused.contains("not available during the wrap-up"),
+            "expected wrap-up refusal message, got: {refused}"
+        );
     }
 }

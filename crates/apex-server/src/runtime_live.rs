@@ -9,7 +9,7 @@
 //! budget sink keep working. Conversations run a tool-capable session on the
 //! conversation's own provider.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use apex_agent::ctx::AgentContext;
@@ -43,13 +43,13 @@ use crate::agent_session::{
 };
 use crate::agent_tools::{
     AgentEnv, BudgetHooks, MAIN_SYSTEM, PLANNER_SYSTEM, PlanState, ToolCtx, WORKER_SYSTEM,
-    role_tools, trusted_tool_names, worker_wrapup_disabled,
+    conversation_role_tools, role_tools, trusted_tool_names, worker_wrapup_disabled,
 };
 use crate::task_runtime::{
     AgentBackend, ChatRequest, PlanOutcome, PlanRequest, TaskRuntime, WorkEnd, WorkError,
     WorkErrorKind, WorkOutcome, WorkRequest,
 };
-use crate::tool_registry::RunScope;
+use crate::tool_registry::{RunScope, ToolRegistry};
 
 /// Builds the low-level wire config for a resolved [`ProviderConfig`].
 pub fn llm_config_from_provider_config(cfg: &ProviderConfig) -> llm::Config {
@@ -777,6 +777,75 @@ impl LlmAgentBackend {
     }
 }
 
+/// Appends a rendered skills catalog block to a system prompt when non-empty,
+/// avoiding duplicate injection if the catalog (or an existing
+/// `## Available Skills` section) is already present.
+pub fn append_skills_catalog(system: &mut String, catalog: &str) {
+    let trimmed = catalog.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if system.contains(trimmed) || system.contains("## Available Skills") {
+        return;
+    }
+    if !system.is_empty() {
+        if !system.ends_with('\n') {
+            system.push('\n');
+        }
+        if !system.ends_with("\n\n") {
+            system.push('\n');
+        }
+    }
+    system.push_str(trimmed);
+}
+
+/// Deduplicates a tool list by tool name, preserving the first occurrence.
+pub fn dedup_tools_by_name(
+    tools: Vec<Arc<dyn apex_support::harness::CoreTool>>,
+) -> Vec<Arc<dyn apex_support::harness::CoreTool>> {
+    let mut seen = HashSet::with_capacity(tools.len());
+    let mut out = Vec::with_capacity(tools.len());
+    for tool in tools {
+        if seen.insert(tool.name().to_string()) {
+            out.push(tool);
+        }
+    }
+    out
+}
+
+/// Composes standalone conversation tools from registry-resolved tools and
+/// role-appropriate host/orchestration tools, deduplicating by tool name so
+/// registry tools and built-in tools never collide (registry tools win).
+pub fn compose_conversation_tools(
+    registry_tools: Vec<Arc<dyn apex_support::harness::CoreTool>>,
+    role_tools: Vec<Arc<dyn apex_support::harness::CoreTool>>,
+) -> Vec<Arc<dyn apex_support::harness::CoreTool>> {
+    let mut combined = Vec::with_capacity(registry_tools.len() + role_tools.len());
+    combined.extend(registry_tools);
+    combined.extend(role_tools);
+    dedup_tools_by_name(combined)
+}
+
+/// Re-queues any skills previously invoked in a resumed transcript so their
+/// `mcps:` frontmatter servers are unlocked on the next turn.
+fn seed_history_skill_unlocks(reg: &ToolRegistry, scope: &RunScope, history: &[Message]) {
+    for msg in history {
+        for block in &msg.content {
+            if block.block_type != llm::BlockType::ToolUse || block.name != "Skill" {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&block.input)
+                && let Some(skill_name) = val.get("name").and_then(|v| v.as_str())
+            {
+                let trimmed = skill_name.trim();
+                if !trimmed.is_empty() {
+                    reg.queue_skill_unlock(scope, trimmed);
+                }
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl AgentBackend for LlmAgentBackend {
     async fn ready(&self) -> bool {
@@ -844,6 +913,10 @@ impl AgentBackend for LlmAgentBackend {
             ..Default::default()
         };
         let mut system = self.system_prompt(&agent, PLANNER_SYSTEM, &vars).await;
+        if let Some(reg) = &env.registry {
+            let catalog = reg.skills_catalog_for_agent("planner").await;
+            append_skills_catalog(&mut system, &catalog);
+        }
         // Code-owned tail (not stored, not editable): ARTEX's planner appends
         // untrustedDataRules after the rendered body (agent/planner.go
         // plannerSystem) so a custom DB prompt can never drop it.
@@ -867,6 +940,10 @@ impl AgentBackend for LlmAgentBackend {
         let mut spec = SessionSpec::new(llm.clone() as Arc<dyn Completer>, req.ctx.clone(), input);
         spec.system = vec![system];
         spec.tools = tools;
+        spec.poll_dynamic_tools = env
+            .registry
+            .as_ref()
+            .map(|r| r.session_unlock_poller(scope.clone()));
         spec.max_turns = planner_turn_cap(&req.ctx, agent.max_turns).max(0) as usize;
         spec.max_duration = max_duration;
         spec.max_tokens = max_tokens;
@@ -875,7 +952,13 @@ impl AgentBackend for LlmAgentBackend {
         spec.untrusted_boundary = apex_agent::untrusted_boundary::untrusted_boundary_enabled();
         spec.settlement = Some(apex_agent::wrapup::wrapup_settlement_for_task(
             "planner",
-            vec!["add_intent".into(), "Bash".into(), "WebFetch".into(), "web_search".into()],
+            vec![
+                "add_intent".into(),
+                "Bash".into(),
+                "WebFetch".into(),
+                "web_search".into(),
+                "mcp__*".into(),
+            ],
             clamped,
         ));
         spec.tool_output_dir = Some(tctx.run_dir.join("tool-output"));
@@ -972,6 +1055,10 @@ impl AgentBackend for LlmAgentBackend {
             now: apex_agent::prompt::now_str(),
         };
         let mut system = self.system_prompt(&agent, WORKER_SYSTEM, &vars).await;
+        if let Some(reg) = &env.registry {
+            let catalog = reg.skills_catalog_for_agent("worker").await;
+            append_skills_catalog(&mut system, &catalog);
+        }
         // Code-owned tail (not stored, not editable): ARTEX's worker appends
         // untrustedContentTail after the rendered body (agent/worker.go
         // workerSystemParts) so a custom DB prompt can never drop it.
@@ -983,6 +1070,9 @@ impl AgentBackend for LlmAgentBackend {
             Ok(h) => h,
             Err(e) => return fail(e),
         };
+        if let Some(reg) = &env.registry {
+            seed_history_skill_unlocks(reg, &scope, &history);
+        }
         let mut input = String::new();
         if history.is_empty() {
             input.push_str(&format!(
@@ -1011,6 +1101,10 @@ impl AgentBackend for LlmAgentBackend {
         spec.system = vec![system];
         spec.history = history;
         spec.tools = tools;
+        spec.poll_dynamic_tools = env
+            .registry
+            .as_ref()
+            .map(|r| r.session_unlock_poller(scope.clone()));
         spec.max_turns = worker_turn_cap(&req.ctx, agent.max_turns).max(0) as usize;
         spec.max_duration = max_duration;
         spec.max_tokens = max_tokens;
@@ -1103,6 +1197,10 @@ impl AgentBackend for LlmAgentBackend {
             ..Default::default()
         };
         let mut system = self.system_prompt(&agent, MAIN_SYSTEM, &vars).await;
+        if let Some(reg) = &env.registry {
+            let catalog = reg.skills_catalog_for_agent("mainagent").await;
+            append_skills_catalog(&mut system, &catalog);
+        }
         // Code-owned tail (not stored, not editable): ARTEX's main agent
         // appends untrustedContentTail after the rendered body (agent/mainagent.go
         // mainAgentSystem) so a custom DB prompt can never drop it.
@@ -1110,6 +1208,9 @@ impl AgentBackend for LlmAgentBackend {
         system.push_str(&tail);
         let transcripts = FileTranscripts::new(env.data_dir.join("transcripts"));
         let history = trim_history(transcripts.load(&session_id)?, 60);
+        if let Some(reg) = &env.registry {
+            seed_history_skill_unlocks(reg, &scope, &history);
+        }
         let own = std::time::Duration::from_secs(agent.run_seconds.max(0) as u64);
         let window = llm.compaction_window().await;
         let max_tokens = llm.max_tokens().await.max(0) as usize;
@@ -1117,6 +1218,10 @@ impl AgentBackend for LlmAgentBackend {
         spec.system = vec![system];
         spec.history = history;
         spec.tools = tools;
+        spec.poll_dynamic_tools = env
+            .registry
+            .as_ref()
+            .map(|r| r.session_unlock_poller(scope.clone()));
         spec.max_turns = if agent.max_turns > 0 { agent.max_turns as usize } else { 30 };
         spec.max_duration = own;
         spec.max_tokens = max_tokens;
@@ -1458,10 +1563,11 @@ impl ConversationRunner for RuntimeConversationRunner {
             } else {
                 c.agent_key.trim()
             };
-            // A tool-capable turn when the registry binds tools to this agent.
-            if let Some(env) = srv.agent_env.get().cloned()
-                && let Some(reg) = env.registry.clone()
-            {
+            let mut conv_system = format!("You are the {} agent.", agent.name);
+            // A tool-capable turn combining role-appropriate host/orchestration
+            // tools with the agent's registry-resolved tools (skills, MCP, custom).
+            if let Some(env) = srv.agent_env.get().cloned() {
+                let reg_opt = env.registry.clone().or_else(|| srv.tools.get().cloned());
                 let scope = RunScope {
                     agent_key: c.agent_key.clone(),
                     task_id: 0,
@@ -1469,7 +1575,28 @@ impl ConversationRunner for RuntimeConversationRunner {
                     intent_id: 0,
                     session_id: session_id.clone(),
                 };
-                let tools = reg.resolve(&scope, Vec::new()).await;
+                let tctx = ToolCtx {
+                    env: env.clone(),
+                    task_id: 0,
+                    exp_id: 0,
+                    intent_id: 0,
+                    worker: conv_worker.to_string(),
+                    handle: crate::task_runtime::TaskHandle::new(0),
+                    plan: Arc::new(PlanState::default()),
+                    run_dir: env.data_dir.join("conversations").join(c.id.to_string()),
+                };
+                let role_set = dedup_tools_by_name(conversation_role_tools(&c.agent_key, &tctx));
+                let (tools, poll_dynamic_tools) = if let Some(reg) = reg_opt {
+                    let catalog = reg.skills_catalog_for_agent(&c.agent_key).await;
+                    append_skills_catalog(&mut conv_system, &catalog);
+                    let resolved_tools = reg.resolve(&scope, role_set).await;
+                    (
+                        dedup_tools_by_name(resolved_tools),
+                        Some(reg.session_unlock_poller(scope.clone())),
+                    )
+                } else {
+                    (role_set, None)
+                };
                 if !tools.is_empty() {
                     let completer: Arc<dyn Completer> = Arc::new(ProviderCompleter {
                         provider: resolved.provider.clone(),
@@ -1480,8 +1607,10 @@ impl ConversationRunner for RuntimeConversationRunner {
                         AgentContext::with_cancel(run.cancel.clone()),
                         run.message.clone(),
                     );
-                    spec.system = vec![format!("You are the {} agent.", agent.name)];
+                    spec.system = vec![conv_system.clone()];
                     spec.tools = tools;
+                    spec.poll_dynamic_tools = poll_dynamic_tools;
+                    spec.tool_output_dir = Some(tctx.run_dir.join("tool-output"));
                     spec.max_turns = if agent.max_turns > 0 { agent.max_turns as usize } else { 30 };
                     spec.max_duration = std::time::Duration::from_secs(secs as u64);
                     spec.max_tokens = 4096;
@@ -1525,7 +1654,7 @@ impl ConversationRunner for RuntimeConversationRunner {
             }
             let creq = CompletionRequest {
                 model: resolved.cfg.model.clone(),
-                system: vec![format!("You are the {} agent.", agent.name)],
+                system: vec![conv_system],
                 messages: vec![llm::user_text(run.message)],
                 max_tokens: 4096,
                 ..Default::default()
@@ -1894,5 +2023,166 @@ mod tests {
         assert_eq!(recs[1].status, "error");
         assert!(recs[1].raw_request.contains("stream-ping"));
         assert_eq!(recs[1].raw_response, r#"{"error":"rate_limit"}"#);
+    }
+
+    #[tokio::test]
+    async fn append_skills_catalog_injects_once_and_reads_skill_dir() {
+        let mut sys = "You are the worker agent.".to_string();
+        append_skills_catalog(&mut sys, "   ");
+        assert_eq!(sys, "You are the worker agent.");
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let skill_dir = tmp.path().join("sql-check");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: sql-check\ndescription: Check SQL injection points.\n---\nBody\n",
+        )
+        .unwrap();
+
+        let pool = sqlx::postgres::PgPoolOptions::new().acquire_timeout(std::time::Duration::from_millis(50)).connect_lazy("postgres://postgres@127.0.0.1:1/apex_test").unwrap();
+        let db = Arc::new(apex_db::DB { pool });
+        let reg = ToolRegistry::new(db);
+        reg.set_skill_dir(tmp.path().to_path_buf());
+
+        let catalog = reg.skills_catalog_for_agent("worker").await;
+        assert!(catalog.contains("## Available Skills"));
+        assert!(catalog.contains("sql-check"));
+
+        append_skills_catalog(&mut sys, &catalog);
+        assert!(sys.starts_with("You are the worker agent.\n\n## Available Skills"));
+        assert!(sys.contains("sql-check"));
+
+        // Second call is a no-op (no duplicate catalog section).
+        let before = sys.clone();
+        append_skills_catalog(&mut sys, &catalog);
+        assert_eq!(sys, before);
+        assert_eq!(sys.matches("## Available Skills").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn conversation_toolset_composes_role_and_registry_tools_without_collisions() {
+        struct StubTool {
+            name: &'static str,
+            desc: &'static str,
+        }
+        #[async_trait]
+        impl apex_support::harness::CoreTool for StubTool {
+            fn name(&self) -> &str {
+                self.name
+            }
+            fn description(&self) -> &str {
+                self.desc
+            }
+            fn input_schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object", "properties": {}})
+            }
+            async fn execute(
+                &self,
+                _ctx: &apex_support::llm::Context,
+                _input: serde_json::Value,
+            ) -> Result<String, String> {
+                Ok(self.desc.into())
+            }
+        }
+
+        let reg_tools: Vec<Arc<dyn apex_support::harness::CoreTool>> = vec![
+            Arc::new(StubTool {
+                name: "Read",
+                desc: "registry-read",
+            }),
+            Arc::new(StubTool {
+                name: "Skill",
+                desc: "registry-skill",
+            }),
+        ];
+        let builtin_tools: Vec<Arc<dyn apex_support::harness::CoreTool>> = vec![
+            Arc::new(StubTool {
+                name: "Read",
+                desc: "builtin-read",
+            }),
+            Arc::new(StubTool {
+                name: "list_tasks",
+                desc: "builtin-list-tasks",
+            }),
+        ];
+        let composed = compose_conversation_tools(reg_tools, builtin_tools);
+        let names: Vec<&str> = composed.iter().map(|t| t.name()).collect();
+        assert_eq!(names, vec!["Read", "Skill", "list_tasks"]);
+        assert_eq!(composed[0].description(), "registry-read");
+
+        // Also verify offline composition of conversation_role_tools + ToolRegistry::resolve_with_rows.
+        let pool = sqlx::postgres::PgPoolOptions::new().acquire_timeout(std::time::Duration::from_millis(50)).connect_lazy("postgres://postgres@127.0.0.1:1/apex_test").unwrap();
+        let db = Arc::new(apex_db::DB { pool });
+        let env = Arc::new(AgentEnv {
+            db: db.clone(),
+            evidence: crate::evidence_store::EvidenceStore::new(db.clone(), None, std::env::temp_dir().join("apex_conv_ev")),
+            registry: None,
+            runtime: std::sync::Weak::new(),
+            data_dir: std::env::temp_dir(),
+            proxy_addr: String::new(),
+            guard: None,
+        });
+        let tctx = ToolCtx {
+            env,
+            task_id: 0,
+            exp_id: 0,
+            intent_id: 0,
+            worker: "worker".into(),
+            handle: crate::task_runtime::TaskHandle::new(0),
+            plan: Arc::new(PlanState::default()),
+            run_dir: std::env::temp_dir(),
+        };
+        let role_set = dedup_tools_by_name(conversation_role_tools("worker", &tctx));
+        let reg = ToolRegistry::new(db);
+        reg.register(
+            "Skill",
+            Arc::new(|_| {
+                Some(Arc::new(StubTool {
+                    name: "Skill",
+                    desc: "skill-tool",
+                }) as Arc<dyn apex_support::harness::CoreTool>)
+            }),
+        );
+        let rows = vec![
+            apex_db::tools::Tool {
+                key: "Bash".into(),
+                description: "custom bash desc".into(),
+                kind: "builtin".into(),
+                schema: serde_json::json!({}),
+                exec: serde_json::json!({}),
+                system: true,
+                enabled: true,
+                deferred: false,
+                calls: 0,
+                agents: vec!["worker".into()],
+            },
+            apex_db::tools::Tool {
+                key: "Skill".into(),
+                description: "load skill".into(),
+                kind: "builtin".into(),
+                schema: serde_json::json!({}),
+                exec: serde_json::json!({}),
+                system: true,
+                enabled: true,
+                deferred: false,
+                calls: 0,
+                agents: vec!["worker".into()],
+            },
+        ];
+        let scope = RunScope {
+            agent_key: "worker".into(),
+            task_id: 0,
+            exploration_id: 0,
+            intent_id: 0,
+            session_id: "conv-test".into(),
+        };
+        let resolved = dedup_tools_by_name(reg.resolve_with_rows(&scope, role_set, rows).await);
+        let resolved_names: Vec<&str> = resolved.iter().map(|t| t.name()).collect();
+        let unique: HashSet<&str> = resolved_names.iter().copied().collect();
+        assert_eq!(resolved_names.len(), unique.len(), "no duplicate tool names");
+        assert!(unique.contains("Bash"));
+        assert!(unique.contains("Read"));
+        assert!(unique.contains("Skill"));
     }
 }
