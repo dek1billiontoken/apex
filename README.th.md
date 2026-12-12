@@ -6,6 +6,8 @@
 
 **ระบบทดสอบเจาะระบบอัตโนมัติที่เก็บหลักฐานครบถ้วนทุกขั้นตอน (Rust + Next.js)**
 
+[![CI](https://github.com/dek1billiontoken/apex/actions/workflows/ci.yml/badge.svg)](https://github.com/dek1billiontoken/apex/actions/workflows/ci.yml)
+
 [English](README.md) · [ภาษาไทย](README.th.md)
 
 [เริ่มต้นใช้งานอย่างรวดเร็ว](#เริ่มต้นใช้งานอย่างรวดเร็ว-quick-start) · [ภาพหน้าจอ](#ภาพหน้าจอ) · [หลักการทำงาน](#หลักการทำงาน) · [โครงสร้าง Crates](#โครงสร้าง-rust-workspace) · [สารบัญเอกสาร](docs/README.md) · [ความปลอดภัย](SECURITY.th.md)
@@ -18,9 +20,9 @@
 
 - **สำรวจจริง ไม่ใช่แค่แชต:** การแตกเป้าหมาย การส่งต่อ Intent การทำงานของ Worker และการเขียนผลกลับ ก่อตัวเป็นวงจรปิด (Closed loop) ที่เดินหน้าต่อไปจนกว่าเป้าหมายจะได้รับการพิสูจน์
 - **สองกราฟ หนึ่ง Audit Trail:** **Asset graph** ที่ใช้ร่วมกันบอก *ว่ามีอะไรอยู่บ้าง*; **Exploration graph** ประจำแต่ละ Task บอก *ว่าลองอะไรไปแล้ว ได้ผลอะไร และทำไม* โดยมี Anchors เชื่อมทั้งสองเข้าด้วยกัน
-- **Finding พร้อมหลักฐาน:** Recording MITM Proxy (`:8788`), HAR export, Tamper/Rewrite HookVM และการทดสอบซ้ำ (Retests) ผูกติดกับ Request/Response ที่แน่นอน
+- **Finding พร้อมหลักฐาน:** Live HTTP/HTTPS Recording MITM Proxy (`:8788` ออกใบรับรอง EC P-256 อัตโนมัติพร้อม fallback เป็น TCP tunnel), HAR import/export, Tamper/Rewrite HookVM และการทดสอบซ้ำ (Retests) ผูกติดกับ Request/Response ที่แน่นอน
 - **ทำงานอัตโนมัติอย่างมีเบรก:** รองรับการอนุมัติโดยมนุษย์ (Human-in-the-loop), กฎระดับ `argv` prefix, Scope/Deny gates, งบประมาณ Token และ Turn, ตัวควบคุมความดังต่อเป้าหมาย (Noise governor) และการกั้นขอบเขตผลลัพธ์จากเครื่องมือเพื่อป้องกัน Prompt Injection
-- **Self-hosted และไม่ผูกติดกับโมเดล:** ใช้ PostgreSQL ร่วมกับ Endpoint ที่รองรับ Anthropic, OpenAI, OpenAI-compatible gateways, Bedrock gateway หรือ Ollama ในเครื่อง
+- **Self-hosted และไม่ผูกติดกับโมเดล:** ใช้ PostgreSQL ร่วมกับ Endpoint ที่รองรับ Anthropic Messages, OpenAI Chat Completions, **OpenAI Responses API (`/v1/responses`)**, OpenAI-compatible gateways, Bedrock gateway หรือ Ollama ในเครื่อง พร้อมบันทึก `llm_usage` / `llm_records` และทดสอบเชื่อมต่อจริง (`POST /api/llm/test`)
 
 ---
 
@@ -51,8 +53,8 @@ cargo run -p apex-cli -- \
 ```
 
 ตัวเลือก CLI ที่ใช้บ่อย (`cargo run -p apex-cli -- --help`):
-- `--addr <HOST:PORT>` — ที่อยู่ Web/API (ค่าเริ่มต้น `127.0.0.1:8787`)
-- `--proxy <HOST:PORT>` — ที่อยู่ Recording MITM Proxy (ค่าเริ่มต้น `127.0.0.1:8788`)
+- `--addr <HOST:PORT>` — ที่อยู่ Web/API (ค่าเริ่มต้น `127.0.0.1:8787`; รองรับรูปย่อ `:8787` เป็น `0.0.0.0:8787`)
+- `--proxy <HOST:PORT>` — ที่อยู่ Recording MITM Proxy (ค่าเริ่มต้น `127.0.0.1:8788`; รองรับรูปย่อ `:8788` เป็น `0.0.0.0:8788`)
 - `--data <DIR>` — โฟลเดอร์เก็บข้อมูล
 - `--exec-uid <UID>` / `--exec-gid <GID>` — ระบุ UID/GID สำหรับแยกสิทธิ์การรัน
 - `--shared-browser` — เปิดใช้งานเบราว์เซอร์กลางพร้อม Live View และ Take-over
@@ -69,15 +71,29 @@ npm run dev
 
 เปิดเบราว์เซอร์ไปที่ `http://localhost:3000` (หรือ `http://127.0.0.1:8787` เมื่อเปิดผ่านเซิร์ฟเวอร์หลัก)
 
-### 4. รันชุดทดสอบ (Tests)
+### 4. รันด้วย Docker Compose และทดสอบปิด Goal แบบ HTTP E2E
 
 ```bash
-# ทดสอบ Rust workspace
-cargo test --workspace
+docker compose up -d --build
 
-# ตรวจสอบโค้ดและทดสอบฝั่ง Web UI
+# ตรวจสอบเส้นทาง HTTP bound-traffic -> prove_goal บนชุดคอนเทนเนอร์จริง
+./scripts/verify-http-goal.sh
+```
+
+### 5. รันชุดทดสอบ (Tests)
+
+โปรเจกต์มี GitHub Actions CI (`.github/workflows/ci.yml`) ตรวจทั้ง Rust workspace, HTTP goal integration harness, ชุดเทสต์ฝั่ง `web/` และ `docker-compose.yml` อัตโนมัติทุก push และ PR:
+
+```bash
+# ทดสอบ Rust workspace และ HTTP goal E2E harness
+cargo test --workspace
+cargo test -p apex-server --test http_goal_flow
+
+# ตรวจสอบโค้ด i18n และทดสอบฝั่ง Web UI
 cd web
 npm run check
+npm run test:i18n
+npm run test:auth
 npm run test:reducers
 ```
 
@@ -158,10 +174,10 @@ sequenceDiagram
 - **Untrusted-output boundary:** เปิดใช้งานเป็นค่าเริ่มต้น ป้องกัน Prompt Injection ด้วย Nonce-tagged markers
 
 ### แพลตฟอร์มและส่วนขยาย
-- **LLM profiles with failover:** รองรับ Anthropic, OpenAI, OpenAI-compatible gateways, Bedrock gateway และ Ollama
+- **LLM profiles with failover & usage telemetry:** รองรับ Anthropic Messages, OpenAI Chat Completions, **OpenAI Responses API (`/v1/responses`)**, OpenAI-compatible gateways, Bedrock gateway และ Ollama พร้อมบันทึก `llm_usage`/`llm_records` ลง PostgreSQL และยิง probe ทดสอบเชื่อมต่อจริง
 - **Optional Ghidra static analysis:** Sidecar วิเคราะห์ไบนารีผ่านเครื่องมือ `ghidra_*` (ดู [`docs/ghidra.th.md`](docs/ghidra.th.md))
 - **Chat Bridge & Notifications:** รองรับ Telegram bridge และการแจ้งเตือนผ่าน Slack, Email, Telegram, Feishu, DingTalk, WeCom และ Webhook
-- **Knowledge Base & MCP:** รวมชุดข้อมูล ATT&CK, CWE, WSTG พร้อมรองรับ MCP แบบ HTTP/SSE/Stdio
+- **Built-in Tools, Skills & MCP:** เครื่องมือไฟล์/เว็บในกรอบ workspace (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `web_search`), ระบบ `Skill`/`list_skills` (อัปโหลด zip ได้), Live MCP (`mcp__*` ผ่าน HTTP/SSE/Stdio/Sandbox), Custom tools (`command`/`script`/`http`) และฐานความรู้ ATT&CK, CWE, WSTG
 
 ---
 
@@ -190,6 +206,7 @@ sequenceDiagram
 - **[`SECURITY.th.md`](SECURITY.th.md)** — นโยบายและโมเดลความปลอดภัย
 - **[`CONTRIBUTING.th.md`](CONTRIBUTING.th.md)** — แนวทางการร่วมพัฒนา
 - **[`RSI.th.md`](RSI.th.md)** — ระบบการเรียนรู้และปรับปรุงตนเอง (RSI)
+- **[`docs/FRONTEND_PARITY_REPORT.md`](docs/FRONTEND_PARITY_REPORT.md)** — รายงานเทียบความสอดคล้อง API/SSE ระหว่าง `web/` กับ `apex-server`
 
 ---
 
