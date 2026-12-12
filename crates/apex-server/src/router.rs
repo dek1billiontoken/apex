@@ -56,8 +56,10 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     api = reg!(api, "/api/browser/input", post(settings::browser_input), Perm::Authenticated, "POST /api/browser/input");
 
     // Side Questions
-    api = reg!(api, "/api/tasks/{id}/side-questions", get(chat::side_questions_list).post(chat::side_questions_create), Perm::Authenticated, "ANY /api/tasks/{id}/side-questions");
-    api = reg!(api, "/api/conversations/{id}/side-questions", get(chat::side_questions_list).post(chat::side_questions_create), Perm::Authenticated, "ANY /api/conversations/{id}/side-questions");
+    api = reg!(api, "/api/tasks/{id}/side-questions", get(chat::task_side_questions_list).post(chat::task_side_questions_create).delete(chat::task_side_questions_clear), Perm::Authenticated, "ANY /api/tasks/{id}/side-questions");
+    api = reg!(api, "/api/tasks/{id}/chat/side-questions", get(chat::task_side_questions_list).post(chat::task_side_questions_create).delete(chat::task_side_questions_clear), Perm::Authenticated, "ANY /api/tasks/{id}/chat/side-questions");
+    api = reg!(api, "/api/tasks/{id}/intents/{iid}/side-questions", get(chat::intent_side_questions_list).post(chat::intent_side_questions_create).delete(chat::intent_side_questions_clear), Perm::Authenticated, "ANY /api/tasks/{id}/intents/{iid}/side-questions");
+    api = reg!(api, "/api/conversations/{id}/side-questions", get(chat::conv_side_questions_list).post(chat::conv_side_questions_create).delete(chat::conv_side_questions_clear), Perm::Authenticated, "ANY /api/conversations/{id}/side-questions");
     api = reg!(api, "/api/side-questions/{requestID}/events", get(chat::side_events), Perm::Authenticated, "GET /api/side-questions/{requestID}/events");
     api = reg!(api, "/api/side-questions/{requestID}/cancel", post(chat::cancel_side_request), Perm::Authenticated, "POST /api/side-questions/{requestID}/cancel");
 
@@ -389,11 +391,17 @@ mod tests {
             assert_eq!(perms.get(pat), Perm::Public, "expected Public for {pat}");
         }
 
-        // Verify newly added coverage frontier & skill file routes are Authenticated.
+        // Verify newly added coverage frontier, skill file, and side-question routes are Authenticated.
         for pat in [
             "GET /api/tasks/{id}/coverage/frontier",
             "POST /api/tasks/{id}/coverage/waive",
             "ANY /api/skills/{name}/files/{*file}",
+            "ANY /api/tasks/{id}/side-questions",
+            "ANY /api/tasks/{id}/chat/side-questions",
+            "ANY /api/tasks/{id}/intents/{iid}/side-questions",
+            "ANY /api/conversations/{id}/side-questions",
+            "GET /api/side-questions/{requestID}/events",
+            "POST /api/side-questions/{requestID}/cancel",
         ] {
             assert_eq!(
                 perms.get(pat),
@@ -402,9 +410,24 @@ mod tests {
             );
         }
 
+        // Verify side-question routes register GET, POST, and DELETE handlers.
+        for path in [
+            "/api/tasks/{id}/chat/side-questions",
+            "/api/tasks/{id}/intents/{iid}/side-questions",
+            "/api/conversations/{id}/side-questions",
+        ] {
+            let line = src
+                .lines()
+                .find(|l| l.contains(&format!("\"{path}\"")))
+                .unwrap_or_else(|| panic!("missing route registration for {path}"));
+            assert!(line.contains("get("), "missing GET for {path}: {line}");
+            assert!(line.contains(".post("), "missing POST for {path}: {line}");
+            assert!(line.contains(".delete("), "missing DELETE for {path}: {line}");
+        }
+
         // Every reg! call must map to a unique route pattern (no duplicate registrations).
         assert_eq!(perms.len(), total_reg_calls);
-        // 220+ distinct path patterns covering 314 HTTP method+path endpoints.
+        // 220+ distinct path patterns covering 314+ HTTP method+path endpoints.
         assert!(perms.len() >= 220, "unexpectedly low route count: {}", perms.len());
     }
 }
