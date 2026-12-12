@@ -24,6 +24,7 @@
 | เอกสาร | รายละเอียด |
 | :--- | :--- |
 | [`ARCHITECTURE.th.md`](ARCHITECTURE.th.md) | แผนผังสถาปัตยกรรมระดับโค้ดและ Trust boundaries |
+| [`FRONTEND_PARITY_REPORT.md`](FRONTEND_PARITY_REPORT.md) | รายงานตรวจความสอดคล้อง API/SSE/Branding ระหว่าง `web/` กับ `apex-server` |
 | [`OPS.th.md`](OPS.th.md) | การปฏิบัติการ ลำดับความสำคัญของการตั้งค่า การสำรองข้อมูล และการหมุนเวียนกุญแจ |
 | [`local-systemd-deployment.th.md`](local-systemd-deployment.th.md) | การติดตั้งและรันด้วย systemd บนเครื่องเซิร์ฟเวอร์ |
 | [`task-archive-storage.th.md`](task-archive-storage.th.md) | การจัดเก็บและกู้คืน Task archive |
