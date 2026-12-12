@@ -5,7 +5,6 @@ use url::Url;
 
 /// PaceUser is the user and password of the marker userinfo.
 pub const PACE_USER: &str = "apex-pace";
-const LEGACY_PACE_USER: &str = "artex-pace";
 
 /// MarkProxyURL returns raw with the marker userinfo. raw is returned unchanged
 /// when it does not parse or already carries a userinfo.
@@ -49,7 +48,7 @@ pub fn is_pace_marker(proxy_authorization: &str) -> bool {
         return false;
     };
     let user = s.split(':').next().unwrap_or("");
-    user == PACE_USER || user == LEGACY_PACE_USER
+    user == PACE_USER
 }
 
 /// Wait paces one request to host_key under the current profile.

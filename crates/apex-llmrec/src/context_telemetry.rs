@@ -6,9 +6,7 @@ use tracing::error;
 pub const CONTEXT_TELEMETRY_ENV: &str = "APEX_CONTEXT_TELEMETRY";
 
 pub fn context_telemetry_enabled() -> bool {
-    let v = std::env::var(CONTEXT_TELEMETRY_ENV)
-        .or_else(|_| std::env::var("ARTEX_CONTEXT_TELEMETRY"))
-        .unwrap_or_default();
+    let v = std::env::var(CONTEXT_TELEMETRY_ENV).unwrap_or_default();
     !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
 }
 

@@ -499,7 +499,7 @@ fn telegram_error(method: &str, status: u16, env: &TelegramEnvelope) -> ChatBrid
             method, code, desc
         )),
         409 => ChatBridgeError::Message(format!(
-            "telegram {}: another poller or a webhook is using this bot token ({}); give ARTEX its own bot or remove the webhook",
+            "telegram {}: another poller or a webhook is using this bot token ({}); give APEX its own bot or remove the webhook",
             method, desc
         )),
         429 => {

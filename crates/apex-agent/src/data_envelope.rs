@@ -30,7 +30,6 @@ pub const INTENT_SUMMARY_KEYS: &[&str] = &[
 
 pub fn neutralize_data_markers(s: &str) -> String {
     s.replace(DATA_MARKER_STEM, "apex-data-marker-removed")
-        .replace("ARTEX_DATA", "artex-data-marker-removed")
 }
 
 #[derive(Debug, Clone)]

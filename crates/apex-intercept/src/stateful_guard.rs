@@ -16,9 +16,7 @@ pub const DEFAULT_LEASE_WAIT: Duration = Duration::from_secs(120);
 pub const MAX_LEASE_WAIT: Duration = Duration::from_secs(300);
 
 pub fn stateful_guard_enabled() -> bool {
-    let val = std::env::var(STATEFUL_GUARD_ENV)
-        .or_else(|_| std::env::var("ARTEX_STATEFUL_GUARD"))
-        .unwrap_or_default();
+    let val = std::env::var(STATEFUL_GUARD_ENV).unwrap_or_default();
     !matches!(
         val.trim().to_ascii_lowercase().as_str(),
         "0" | "false" | "off" | "no"
@@ -26,9 +24,7 @@ pub fn stateful_guard_enabled() -> bool {
 }
 
 pub fn stateful_lease_ttl() -> Duration {
-    let raw = std::env::var(STATEFUL_LEASE_TTL_ENV)
-        .or_else(|_| std::env::var("ARTEX_STATEFUL_LEASE_TTL_S"))
-        .unwrap_or_default();
+    let raw = std::env::var(STATEFUL_LEASE_TTL_ENV).unwrap_or_default();
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return DEFAULT_STATEFUL_LEASE_TTL;

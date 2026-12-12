@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::core::{default_sdk_tools, ApexCoreTool};
 
-pub const TOOL_RAG_ENV: &str = "ARTEX_TOOL_RAG";
-pub const TOOL_RAG_TOPK_ENV: &str = "ARTEX_TOOL_RAG_TOPK";
+pub const TOOL_RAG_ENV: &str = "APEX_TOOL_RAG";
+pub const TOOL_RAG_TOPK_ENV: &str = "APEX_TOOL_RAG_TOPK";
 pub const TOOL_RAG_DEFAULT_K: usize = 12;
 pub const TOOL_RAG_MIN_CATALOG: usize = 20;
 

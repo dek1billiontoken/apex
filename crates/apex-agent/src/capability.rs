@@ -24,8 +24,7 @@ pub fn capability_strict_enabled() -> bool {
     match CAPABILITY_STRICT_OVERRIDE.load(Ordering::SeqCst) {
         1 => false,
         2 => true,
-        _ => std::env::var("APEX_CAPABILITY_STRICT").ok().as_deref() == Some("1")
-            || std::env::var("ARTEX_CAPABILITY_STRICT").ok().as_deref() == Some("1"),
+        _ => std::env::var("APEX_CAPABILITY_STRICT").ok().as_deref() == Some("1"),
     }
 }
 

@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 pub const REDACTED: &str = "[redacted]";
-pub const CODE_OMITTED: &str = "[code block omitted, open ARTEX to see it]";
+pub const CODE_OMITTED: &str = "[code block omitted, open APEX to see it]";
 
 const CONTAINER_PREFIX: &str = " \t>-*+.)0123456789";
 

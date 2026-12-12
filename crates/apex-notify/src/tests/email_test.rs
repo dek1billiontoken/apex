@@ -14,7 +14,7 @@ fn test_email_send_delivers_full_message() {
     let f = FakeSmtp::start();
     f.state.lock().unwrap().advertise_auth = true;
     let mut extra = ConfigMap::new();
-    extra.insert("username".to_string(), Value::String("artex".to_string()));
+    extra.insert("username".to_string(), Value::String("apex".to_string()));
     extra.insert("password".to_string(), Value::String("pw".to_string()));
     let cfg = email_cfg(&f, Some(extra));
 
@@ -23,7 +23,7 @@ fn test_email_send_delivers_full_message() {
         .expect("delivery failed");
 
     for want in [
-        "MAIL FROM:<artex@example.com>",
+        "MAIL FROM:<apex@example.com>",
         "RCPT TO:<a@example.com>",
         "RCPT TO:<b@example.com>",
         "DATA",
@@ -50,7 +50,7 @@ fn test_email_message_has_date_and_message_id() {
     let mut ids = std::collections::HashSet::new();
     for _ in 0..2 {
         let raw = build_email_message(
-            "artex@example.com",
+            "apex@example.com",
             &["a@example.com".to_string()],
             &single_msg(),
         )

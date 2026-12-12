@@ -64,7 +64,7 @@ pub fn base_name(p: &str) -> String {
 
 pub fn ghidra_not_configured_result() -> ApexToolResult {
     ApexToolResult::errorf(
-        "Ghidra is not configured: set ARTEX_GHIDRA_URL to the ghidra-headless-rest sidecar (for example http://ghidra:9090) and restart ARTEX",
+        "Ghidra is not configured: set APEX_GHIDRA_URL to the ghidra-headless-rest sidecar (for example http://ghidra:9090) and restart APEX",
     )
 }
 
@@ -77,7 +77,7 @@ pub fn ghidra_status_tool() -> Arc<dyn ApexCoreTool> {
         concurrency_safe: true,
         accepts_raw_input: false,
         run: Arc::new(|_input, _tc| {
-            let url = std::env::var("ARTEX_GHIDRA_URL").unwrap_or_default();
+            let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
             if url.trim().is_empty() {
                 return Ok(ghidra_not_configured_result());
             }
@@ -103,7 +103,7 @@ pub fn ghidra_analyze_tool(work_base: String) -> Arc<dyn ApexCoreTool> {
         concurrency_safe: false,
         accepts_raw_input: false,
         run: Arc::new(move |input, tc| {
-            let url = std::env::var("ARTEX_GHIDRA_URL").unwrap_or_default();
+            let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
             if url.trim().is_empty() {
                 return Ok(ghidra_not_configured_result());
             }
@@ -140,7 +140,7 @@ pub fn ghidra_job_tool() -> Arc<dyn ApexCoreTool> {
         concurrency_safe: true,
         accepts_raw_input: false,
         run: Arc::new(|input, _tc| {
-            let url = std::env::var("ARTEX_GHIDRA_URL").unwrap_or_default();
+            let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
             if url.trim().is_empty() {
                 return Ok(ghidra_not_configured_result());
             }
@@ -176,7 +176,7 @@ pub fn ghidra_functions_tool() -> Arc<dyn ApexCoreTool> {
             if let Err(e) = validate_ghidra_filter("search", search) {
                 return Ok(ApexToolResult::errorf(e.to_string()));
             }
-            let url = std::env::var("ARTEX_GHIDRA_URL").unwrap_or_default();
+            let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
             if url.trim().is_empty() {
                 return Ok(ghidra_not_configured_result());
             }
@@ -209,7 +209,7 @@ pub fn ghidra_decompile_tool() -> Arc<dyn ApexCoreTool> {
         concurrency_safe: true,
         accepts_raw_input: false,
         run: Arc::new(|input, _tc| {
-            let url = std::env::var("ARTEX_GHIDRA_URL").unwrap_or_default();
+            let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
             if url.trim().is_empty() {
                 return Ok(ghidra_not_configured_result());
             }
@@ -242,7 +242,7 @@ pub fn ghidra_strings_tool() -> Arc<dyn ApexCoreTool> {
         concurrency_safe: true,
         accepts_raw_input: false,
         run: Arc::new(|input, _tc| {
-            let url = std::env::var("ARTEX_GHIDRA_URL").unwrap_or_default();
+            let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
             if url.trim().is_empty() {
                 return Ok(ghidra_not_configured_result());
             }
@@ -291,7 +291,7 @@ pub fn ghidra_attack_surface_tool() -> Arc<dyn ApexCoreTool> {
             if let Err(e) = validate_ghidra_filter("category", category) {
                 return Ok(ApexToolResult::errorf(e.to_string()));
             }
-            let url = std::env::var("ARTEX_GHIDRA_URL").unwrap_or_default();
+            let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
             if url.trim().is_empty() {
                 return Ok(ghidra_not_configured_result());
             }

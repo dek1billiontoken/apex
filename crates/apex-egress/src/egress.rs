@@ -187,9 +187,7 @@ pub fn profile_by_name(name: &str) -> (Profile, bool) {
             false,
         );
     };
-    let ua_raw = std::env::var("APEX_TARGET_USER_AGENT")
-        .or_else(|_| std::env::var("ARTEX_TARGET_USER_AGENT"))
-        .unwrap_or_default();
+    let ua_raw = std::env::var("APEX_TARGET_USER_AGENT").unwrap_or_default();
     let ua = ua_raw.trim().to_string();
     if ua.chars().any(|c| c.is_control()) {
         tracing::warn!("[egress] APEX_TARGET_USER_AGENT contains a control character, ignored");
@@ -200,9 +198,7 @@ pub fn profile_by_name(name: &str) -> (Profile, bool) {
 }
 
 pub fn profile_from_env() -> Profile {
-    let name = std::env::var("APEX_NOISE_PROFILE")
-        .or_else(|_| std::env::var("ARTEX_NOISE_PROFILE"))
-        .unwrap_or_default();
+    let name = std::env::var("APEX_NOISE_PROFILE").unwrap_or_default();
     let trimmed = name.trim();
     let (p, ok) = profile_by_name(trimmed);
     if !ok && !trimmed.is_empty() {

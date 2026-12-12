@@ -248,11 +248,11 @@ impl ApexCoreTool for ApexSandboxBashTool {
                 let msg = e.to_string();
                 if msg.contains("missing sandbox context") {
                     Ok(ApexToolResult::errorf(
-                        "Error: Bash cannot run here: this standalone conversation has no sandbox execution context, and ARTEX_SANDBOX=required allows no local fallback. Do not retry Bash in this conversation; ask the operator to run this work as a task (or set ARTEX_SANDBOX=off).",
+                        "Error: Bash cannot run here: this standalone conversation has no sandbox execution context, and APEX_SANDBOX=required allows no local fallback. Do not retry Bash in this conversation; ask the operator to run this work as a task (or set APEX_SANDBOX=off).",
                     ))
                 } else {
                     Ok(ApexToolResult::errorf(format!(
-                        "Error: sandbox execution failed (ARTEX_SANDBOX=required, no local fallback): {}",
+                        "Error: sandbox execution failed (APEX_SANDBOX=required, no local fallback): {}",
                         msg
                     )))
                 }

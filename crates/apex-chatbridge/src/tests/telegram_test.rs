@@ -314,15 +314,15 @@ fn test_telegram_identity() {
     let (f, cfg) = FakeTelegram::start();
     f.on(
         "getMe",
-        r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"username":"artex_bot","first_name":"ARTEX"}}"#,
+        r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"username":"apex_bot","first_name":"APEX"}}"#,
         200,
     );
     let id = TelegramTransport
         .identity(&CallContext::default(), &cfg)
         .expect("identity");
-    assert_eq!(id.username, "artex_bot");
+    assert_eq!(id.username, "apex_bot");
     assert_eq!(id.id, "123456789");
-    assert_eq!(id.name, "ARTEX");
+    assert_eq!(id.name, "APEX");
 }
 
 #[test]

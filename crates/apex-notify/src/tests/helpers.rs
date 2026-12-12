@@ -20,7 +20,7 @@ pub fn single_msg() -> Message {
             severity: "high".to_string(),
             summary: "param id\nunfiltered leads to injection".to_string(),
             assets: vec!["a.example.com".to_string(), "b.example.com".to_string()],
-            detail_url: "https://artex.local/function/findings/detail?id=42".to_string(),
+            detail_url: "https://apex.local/function/findings/detail?id=42".to_string(),
             ..Default::default()
         }],
         ..Default::default()
@@ -31,7 +31,7 @@ pub fn batch_msg(n: usize) -> Message {
     let mut m = Message {
         batch: true,
         window_minutes: 30,
-        home_url: "https://artex.local/function/findings".to_string(),
+        home_url: "https://apex.local/function/findings".to_string(),
         ..Default::default()
     };
     for i in 0..n {
@@ -372,7 +372,7 @@ pub fn email_cfg(f: &FakeSmtp, extra: Option<ConfigMap>) -> ConfigMap {
     cfg.insert("port".to_string(), serde_json::json!(f.port));
     cfg.insert(
         "from".to_string(),
-        Value::String("artex@example.com".to_string()),
+        Value::String("apex@example.com".to_string()),
     );
     cfg.insert(
         "to".to_string(),

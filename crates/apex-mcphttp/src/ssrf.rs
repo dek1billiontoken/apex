@@ -11,7 +11,7 @@ use thiserror::Error;
 /// link-local or the cloud metadata endpoint. A local MCP server is a legitimate
 /// setup, hence the explicit opt-out rather than a hardcoded allowance. The
 /// opt-out covers loopback only: metadata and link-local addresses stay refused.
-pub const ALLOW_LOCAL_TARGETS_ENV: &str = "ARTEX_MCP_ALLOW_LOCAL";
+pub const ALLOW_LOCAL_TARGETS_ENV: &str = "APEX_MCP_ALLOW_LOCAL";
 
 #[derive(Debug, Error)]
 #[error("{0}")]
@@ -101,7 +101,7 @@ pub fn is_blocked_dial_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// Applies the guard to one dialled IP. `ARTEX_MCP_ALLOW_LOCAL` lets a local
+/// Applies the guard to one dialled IP. `APEX_MCP_ALLOW_LOCAL` lets a local
 /// MCP server through: it exempts loopback (127.0.0.0/8, ::1 and their
 /// IPv4-mapped forms) and nothing else.
 pub fn dial_allowed(ip: IpAddr, allow_local: bool) -> bool {

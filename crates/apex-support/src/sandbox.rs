@@ -47,8 +47,6 @@ impl EgressPolicy {
 }
 
 pub fn mode_required() -> bool {
-    let val = std::env::var("APEX_SANDBOX_MODE")
-        .or_else(|_| std::env::var("ARTEX_SANDBOX_MODE"))
-        .unwrap_or_default();
+    let val = std::env::var("APEX_SANDBOX_MODE").unwrap_or_default();
     matches!(val.trim().to_ascii_lowercase().as_str(), "required" | "1" | "true")
 }

@@ -1,4 +1,4 @@
-//! Unified `apex-agent` crate matching `ARTEX/agent/` 1-to-1.
+//! Unified `apex-agent` crate.
 
 pub mod antipoll;
 pub mod assembly;

@@ -108,16 +108,13 @@ fn add_usage(s: Spend, u: &Usage) -> Spend {
     }
 }
 
-/// Reads `APEX_TASK_BUDGET_{TOKENS,TURNS}` / `ARTEX_TASK_BUDGET_{TOKENS,TURNS}` and
-/// `APEX_INTENT_BUDGET_{TOKENS,TURNS}` / `ARTEX_INTENT_BUDGET_{TOKENS,TURNS}`.
+/// Reads `APEX_TASK_BUDGET_{TOKENS,TURNS}` and `APEX_INTENT_BUDGET_{TOKENS,TURNS}`.
 /// Unset, 0, or invalid = `UNLIMITED`.
 pub fn budgets_from_env() -> (Budget, Budget) {
-    let read_env = |apex_k: &str, legacy_k: &str| -> i64 {
-        let v = env::var(apex_k)
+    let read_env = |apex_k: &str| -> i64 {
+        env::var(apex_k)
             .ok()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| env::var(legacy_k).ok());
-        v.as_deref()
+            .as_deref()
             .unwrap_or("")
             .trim()
             .parse::<i64>()
@@ -125,12 +122,12 @@ pub fn budgets_from_env() -> (Budget, Budget) {
     };
     (
         new_budget(
-            read_env("APEX_TASK_BUDGET_TOKENS", "ARTEX_TASK_BUDGET_TOKENS"),
-            read_env("APEX_TASK_BUDGET_TURNS", "ARTEX_TASK_BUDGET_TURNS"),
+            read_env("APEX_TASK_BUDGET_TOKENS"),
+            read_env("APEX_TASK_BUDGET_TURNS"),
         ),
         new_budget(
-            read_env("APEX_INTENT_BUDGET_TOKENS", "ARTEX_INTENT_BUDGET_TOKENS"),
-            read_env("APEX_INTENT_BUDGET_TURNS", "ARTEX_INTENT_BUDGET_TURNS"),
+            read_env("APEX_INTENT_BUDGET_TOKENS"),
+            read_env("APEX_INTENT_BUDGET_TURNS"),
         ),
     )
 }

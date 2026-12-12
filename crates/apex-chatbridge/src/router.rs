@@ -121,7 +121,7 @@ impl Router {
             return self.refuse(
                 &u.chat_id,
                 format!(
-                    "This chat is not allowed to use this ARTEX bot. If it is yours, add chat ID {} to the allowlist in ARTEX (System → Chat bot).",
+                    "This chat is not allowed to use this APEX bot. If it is yours, add chat ID {} to the allowlist in APEX (System → Chat bot).",
                     u.chat_id
                 ),
             );
@@ -133,7 +133,7 @@ impl Router {
             return self.refuse(
                 &format!("{}/{}", u.chat_id, u.user_id),
                 format!(
-                    "You are not allowed to use this ARTEX bot in this group. If you should be, add user ID {} to the allowed users in ARTEX (System → Chat bot).",
+                    "You are not allowed to use this APEX bot in this group. If you should be, add user ID {} to the allowed users in APEX (System → Chat bot).",
                     u.user_id
                 ),
             );
@@ -190,7 +190,7 @@ impl Router {
             return (
                 Decision::Refused,
                 CallbackReply {
-                    toast: "This chat is not allowed to use this ARTEX bot.".to_string(),
+                    toast: "This chat is not allowed to use this APEX bot.".to_string(),
                     edit: String::new(),
                 },
             );
@@ -200,7 +200,7 @@ impl Router {
                 Decision::Refused,
                 CallbackReply {
                     toast: format!(
-                        "You are not allowed to use this ARTEX bot in this group. Your user ID is {}.",
+                        "You are not allowed to use this APEX bot in this group. Your user ID is {}.",
                         u.user_id
                     ),
                     edit: String::new(),
@@ -254,7 +254,7 @@ impl Router {
     }
 
     fn help(&self) -> String {
-        let mut b = String::from("ARTEX bot commands:\n/help - this list");
+        let mut b = String::from("APEX bot commands:\n/help - this list");
         let mut cmds = self.commands.clone();
         cmds.sort_by(|a, b| a.name.cmp(&b.name));
         for c in cmds {

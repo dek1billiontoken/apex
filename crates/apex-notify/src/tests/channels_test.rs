@@ -37,7 +37,7 @@ fn test_dingtalk_sends_action_card_when_link_present() {
     assert_eq!(body["msgtype"], Value::String("actionCard".to_string()));
     assert_eq!(
         body["actionCard"]["singleURL"],
-        Value::String("https://artex.local/function/findings/detail?id=42".to_string())
+        Value::String("https://apex.local/function/findings/detail?id=42".to_string())
     );
 }
 
@@ -140,7 +140,7 @@ fn test_feishu_card_structure_and_sign() {
         e["tag"].as_str() == Some("action")
             && e["actions"].as_array().is_some_and(|acts| {
                 acts.iter().any(|a| {
-                    a["url"].as_str() == Some("https://artex.local/function/findings/detail?id=42")
+                    a["url"].as_str() == Some("https://apex.local/function/findings/detail?id=42")
                 })
             })
     });
@@ -311,12 +311,12 @@ fn test_webhook_validate_catches_bad_config_early() {
 #[test]
 fn test_email_message_is_well_formed() {
     let msg = build_email_message(
-        "artex@example.com",
+        "apex@example.com",
         &["a@example.com".to_string(), "b@example.com".to_string()],
         &single_msg(),
     )
     .expect("build_email_message");
-    assert!(msg.starts_with("From: artex@example.com\r\n"));
+    assert!(msg.starts_with("From: apex@example.com\r\n"));
     assert!(msg.contains("To: a@example.com, b@example.com\r\n"));
     assert!(msg.contains("Subject: =?utf-8?"));
 
@@ -337,7 +337,7 @@ fn test_email_escapes_structural_injection() {
             severity: "high".to_string(),
             name: "<script>alert(1)</script>".to_string(),
             summary: "a & b > c".to_string(),
-            detail_url: r#"https://artex.local/x?a="onmouseover=alert(1)"#.to_string(),
+            detail_url: r#"https://apex.local/x?a="onmouseover=alert(1)"#.to_string(),
             ..Default::default()
         }],
         ..Default::default()
