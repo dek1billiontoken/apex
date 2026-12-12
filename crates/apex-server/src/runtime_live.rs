@@ -483,7 +483,11 @@ impl AgentBackend for LlmAgentBackend {
             now: apex_agent::prompt::now_str(),
             ..Default::default()
         };
-        let system = self.system_prompt(&agent, PLANNER_SYSTEM, &vars).await;
+        let mut system = self.system_prompt(&agent, PLANNER_SYSTEM, &vars).await;
+        // Code-owned tail (not stored, not editable): ARTEX's planner appends
+        // untrustedDataRules after the rendered body (agent/planner.go
+        // plannerSystem) so a custom DB prompt can never drop it.
+        system.push_str(apex_agent::untrusted_prompt::UNTRUSTED_DATA_RULES);
         let mut input = format!("Task goal: {}\n", task.goal);
         if !req.triggers.is_empty() {
             input.push_str("\nWhat changed since the last round:\n");
@@ -597,7 +601,12 @@ impl AgentBackend for LlmAgentBackend {
             data_dir: env.data_dir.display().to_string(),
             now: apex_agent::prompt::now_str(),
         };
-        let system = self.system_prompt(&agent, WORKER_SYSTEM, &vars).await;
+        let mut system = self.system_prompt(&agent, WORKER_SYSTEM, &vars).await;
+        // Code-owned tail (not stored, not editable): ARTEX's worker appends
+        // untrustedContentTail after the rendered body (agent/worker.go
+        // workerSystemParts) so a custom DB prompt can never drop it.
+        let tail = apex_agent::untrusted_prompt::untrusted_content_tail(&system);
+        system.push_str(&tail);
 
         let transcripts = FileTranscripts::new(env.data_dir.join("transcripts"));
         let history = match transcripts.load(&session_id) {
@@ -713,7 +722,12 @@ impl AgentBackend for LlmAgentBackend {
             now: apex_agent::prompt::now_str(),
             ..Default::default()
         };
-        let system = self.system_prompt(&agent, MAIN_SYSTEM, &vars).await;
+        let mut system = self.system_prompt(&agent, MAIN_SYSTEM, &vars).await;
+        // Code-owned tail (not stored, not editable): ARTEX's main agent
+        // appends untrustedContentTail after the rendered body (agent/mainagent.go
+        // mainAgentSystem) so a custom DB prompt can never drop it.
+        let tail = apex_agent::untrusted_prompt::untrusted_content_tail(&system);
+        system.push_str(&tail);
         let transcripts = FileTranscripts::new(env.data_dir.join("transcripts"));
         let history = trim_history(transcripts.load(&session_id)?, 60);
         let own = std::time::Duration::from_secs(agent.run_seconds.max(0) as u64);
