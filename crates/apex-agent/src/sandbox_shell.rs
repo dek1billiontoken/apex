@@ -1,7 +1,7 @@
-//! Port of `ARTEX/agent/sandbox_shell.go`: tmux-backed interactive PTY tools
+//! Tmux-backed interactive PTY tools
 //! (`shell_open/send/read/close/list`) that run inside the task's isolated
 //! worker container via [`exec_in_sandbox`]. Every call fails closed when
-//! `ARTEX_SANDBOX=required` is not active or no task sandbox context exists.
+//! `APEX_SANDBOX=required` is not active or no task sandbox context exists.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -20,8 +20,8 @@ use crate::core::{
 use crate::sandbox::{container_workdir, exec_in_sandbox, sandbox_required, ApexSandboxRunInfo};
 
 /// Opts a deployment into tmux-backed interactive PTY tools inside
-/// `ARTEX_SANDBOX=required` worker containers. Off by default.
-pub const SANDBOX_INTERACTIVE_SHELL_ENV: &str = "ARTEX_SANDBOX_INTERACTIVE_SHELL";
+/// `APEX_SANDBOX=required` worker containers. Off by default.
+pub const SANDBOX_INTERACTIVE_SHELL_ENV: &str = "APEX_SANDBOX_INTERACTIVE_SHELL";
 
 /// Global kill switch honoured by norma's interactive shell tools.
 pub const DISABLE_INTERACTIVE_SHELL_ENV: &str = "AGENT_CORE_DISABLE_INTERACTIVE_SHELL";
@@ -37,7 +37,7 @@ fn env_truthy(name: &str) -> bool {
     )
 }
 
-/// Reports whether `ARTEX_SANDBOX_INTERACTIVE_SHELL` is explicitly enabled
+/// Reports whether `APEX_SANDBOX_INTERACTIVE_SHELL` is explicitly enabled
 /// (1/true/on/yes, case-insensitive).
 pub fn sandbox_interactive_shell_enabled() -> bool {
     env_truthy(SANDBOX_INTERACTIVE_SHELL_ENV)
@@ -114,10 +114,10 @@ fn key_map(k: &str) -> Option<&'static str> {
 
 pub fn sandbox_shell_socket(task_id: &str) -> String {
     if task_id_ok(task_id) {
-        return format!("/tmp/artex-shell-{}.sock", task_id);
+        return format!("/tmp/apex-shell-{}.sock", task_id);
     }
     let sum = Sha256::digest(task_id.as_bytes());
-    format!("/tmp/artex-shell-{}.sock", hex::encode(&sum[..8]))
+    format!("/tmp/apex-shell-{}.sock", hex::encode(&sum[..8]))
 }
 
 /// tmux exact-match session selector (`=s1`), preventing prefix collisions.
@@ -200,7 +200,7 @@ impl ShellCtx {
             );
         }
         if !sandbox_required() {
-            anyhow::bail!("sandbox interactive shell requires ARTEX_SANDBOX=required");
+            anyhow::bail!("sandbox interactive shell requires APEX_SANDBOX=required");
         }
         match &self.run_info {
             Some(info) if !info.task_id.is_empty() => {
@@ -1239,7 +1239,7 @@ mod tests {
         let open = find(&sandbox_shell_session_tools(None), "shell_open");
         let res = open.call(args.clone(), None).unwrap();
         assert!(
-            res.is_error && res.text.contains("ARTEX_SANDBOX=required"),
+            res.is_error && res.text.contains("APEX_SANDBOX=required"),
             "{res:?}"
         );
 
@@ -1350,13 +1350,13 @@ mod tests {
         assert!(parse_hex_bytes_arg(&vec!["00".to_string(); MAX_HEX_BYTES + 1]).is_err());
         assert_eq!(
             sandbox_shell_socket("task-7"),
-            "/tmp/artex-shell-task-7.sock"
+            "/tmp/apex-shell-task-7.sock"
         );
         let s = sandbox_shell_socket("a/b ../c");
         assert!(
-            s.starts_with("/tmp/artex-shell-")
+            s.starts_with("/tmp/apex-shell-")
                 && s.ends_with(".sock")
-                && !s["/tmp/artex-shell-".len()..].contains('/')
+                && !s["/tmp/apex-shell-".len()..].contains('/')
         );
         assert_eq!(exact_session_target("s1"), "=s1");
         assert_eq!(exact_pane_target("s1"), "=s1:");
@@ -1405,7 +1405,7 @@ mod tests {
                 a.len() >= 4
                     && a[0] == "tmux"
                     && a[1] == "-S"
-                    && a[2] == "/tmp/artex-shell-task-7.sock",
+                    && a[2] == "/tmp/apex-shell-task-7.sock",
                 "{a:?}"
             );
             let mut ss = s2.lock().unwrap();

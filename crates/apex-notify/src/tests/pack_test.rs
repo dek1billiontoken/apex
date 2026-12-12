@@ -60,7 +60,7 @@ fn test_telegram_packing_uses_rune_budget() {
 fn test_telegram_packing_counts_escaped_text() {
     let mut m = batch_msg(200);
     m.window_minutes = 60;
-    m.home_url = "https://artex.example.com/".to_string();
+    m.home_url = "https://apex.example.com/".to_string();
     for (i, it) in m.items.iter_mut().enumerate() {
         it.name = format!(
             "Reflected XSS <script> in q param of /search, vuln{} end",

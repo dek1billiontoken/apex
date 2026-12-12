@@ -80,9 +80,7 @@ mod tokio_util_cancel {
 impl Engine {
     pub fn new(as_store: Arc<AssetStore>, proxy: Option<ProxyFn>, workers: usize) -> Arc<Self> {
         let workers = if workers == 0 { 4 } else { workers };
-        let setting = std::env::var(DNS_RESOLVERS_ENV)
-            .or_else(|_| std::env::var("ARTEX_DNS_RESOLVERS"))
-            .unwrap_or_default();
+        let setting = std::env::var(DNS_RESOLVERS_ENV).unwrap_or_default();
         let resolvers = new_resolver_list(&setting, |p| std::fs::read_to_string(p));
         let (tx, rx) = mpsc::channel::<Job>(QUEUE_SIZE);
         let rx = Arc::new(tokio::sync::Mutex::new(rx));

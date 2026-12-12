@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::channel::{CallContext, NotifyError};
 use crate::render::one_line;
 
-pub const ALLOW_LOCAL_TARGETS_ENV: &str = "ARTEX_NOTIFY_ALLOW_LOCAL";
+pub const ALLOW_LOCAL_TARGETS_ENV: &str = "APEX_NOTIFY_ALLOW_LOCAL";
 pub const RESP_BODY_LIMIT: usize = 8 << 10;
 
 pub const NOTIFY_TRANSPORT_USES_PROXY: bool = false;

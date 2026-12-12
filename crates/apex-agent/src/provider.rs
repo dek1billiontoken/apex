@@ -191,7 +191,6 @@ impl ProviderConfig {
 
     pub fn from_env() -> Option<Self> {
         let mut prov = std::env::var("APEX_LLM_PROVIDER")
-            .or_else(|_| std::env::var("ARTEX_LLM_PROVIDER"))
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
@@ -208,20 +207,13 @@ impl ProviderConfig {
             }
         }
 
-        let base_url = std::env::var("APEX_LLM_BASE_URL")
-            .or_else(|_| std::env::var("ARTEX_LLM_BASE_URL"))
-            .unwrap_or_default();
-        let model = std::env::var("APEX_LLM_MODEL")
-            .or_else(|_| std::env::var("ARTEX_LLM_MODEL"))
-            .unwrap_or_default();
+        let base_url = std::env::var("APEX_LLM_BASE_URL").unwrap_or_default();
+        let model = std::env::var("APEX_LLM_MODEL").unwrap_or_default();
         let proxy = std::env::var("APEX_LLM_PROXY")
-            .or_else(|_| std::env::var("ARTEX_LLM_PROXY"))
             .unwrap_or_default()
             .trim()
             .to_string();
-        let stream_env = std::env::var("APEX_LLM_STREAM")
-            .or_else(|_| std::env::var("ARTEX_LLM_STREAM"))
-            .unwrap_or_default();
+        let stream_env = std::env::var("APEX_LLM_STREAM").unwrap_or_default();
 
         let mut c = Self {
             base_url,
@@ -256,13 +248,10 @@ impl ProviderConfig {
             "bedrock-gateway" => {
                 c.format = ProviderFormat::BedrockGateway;
                 c.api_key = std::env::var("APEX_LLM_API_KEY")
-                    .or_else(|_| std::env::var("ARTEX_LLM_API_KEY"))
                     .unwrap_or_default()
                     .trim()
                     .to_string();
-                c.custom_headers = std::env::var("APEX_LLM_CUSTOM_HEADERS")
-                    .or_else(|_| std::env::var("ARTEX_LLM_CUSTOM_HEADERS"))
-                    .unwrap_or_default();
+                c.custom_headers = std::env::var("APEX_LLM_CUSTOM_HEADERS").unwrap_or_default();
                 if c.base_url.is_empty() || c.model.is_empty() {
                     return None;
                 }

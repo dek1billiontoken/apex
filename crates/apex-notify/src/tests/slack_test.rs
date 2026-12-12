@@ -104,7 +104,7 @@ fn test_slack_sends_text_payload() {
     assert_eq!(body["unfurl_media"], Value::Bool(false));
     let text = body["text"].as_str().unwrap();
     assert!(text.contains(&format!("*[{}]", severity_label("high"))));
-    assert!(text.contains("<https://artex.local/function/findings/detail?id=42|View details>"));
+    assert!(text.contains("<https://apex.local/function/findings/detail?id=42|View details>"));
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn test_slack_digest_packs_within_limit() {
     assert!(kept > 0 && kept < 300, "kept = {}", kept);
     assert!(text.chars().count() <= SLACK_TEXT_LIMIT as usize);
     assert!(text.contains("300 total"));
-    assert!(text.contains("<https://artex.local/function/findings|View all on the platform>"));
+    assert!(text.contains("<https://apex.local/function/findings|View all on the platform>"));
 
     let (_, kept_small) = slack_text(&batch_msg(3));
     assert_eq!(kept_small, 3);
@@ -250,7 +250,7 @@ fn test_slack_truncation_keeps_entities_and_links() {
     m.items[0].summary = "&".repeat(5000);
     let (text, _) = slack_text(&m);
     assert!(text.chars().count() <= SLACK_TEXT_LIMIT as usize);
-    let suffix = "<https://artex.local/function/findings/detail?id=42|View details>";
+    let suffix = "<https://apex.local/function/findings/detail?id=42|View details>";
     assert!(text.ends_with(suffix));
     let body = text.strip_suffix(suffix).unwrap();
     if let Some(amp) = body.rfind('&') {

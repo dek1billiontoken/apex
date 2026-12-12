@@ -21,9 +21,7 @@ impl std::fmt::Debug for SandboxIdentity {
 }
 
 pub fn sandbox_required() -> bool {
-    let mode = std::env::var(ENV_SANDBOX_MODE)
-        .or_else(|_| std::env::var("ARTEX_SANDBOX"))
-        .unwrap_or_default();
+    let mode = std::env::var(ENV_SANDBOX_MODE).unwrap_or_default();
     mode.trim().eq_ignore_ascii_case("required")
 }
 

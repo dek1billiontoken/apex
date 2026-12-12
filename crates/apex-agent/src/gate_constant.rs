@@ -43,12 +43,7 @@ pub fn is_gate_constant_strict(explicit: Option<bool>, task_text: &str) -> bool 
     if let Some(v) = explicit {
         return v;
     }
-    for k in [
-        "APEX_GATE_CONSTANT_STRICT",
-        "APEX_CTF_STRICT",
-        "ARTEX_GATE_CONSTANT_STRICT",
-        "ARTEX_CTF_STRICT",
-    ] {
+    for k in ["APEX_GATE_CONSTANT_STRICT", "APEX_CTF_STRICT"] {
         if let Ok(raw) = env::var(k) {
             match raw.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "on" | "yes" => return true,
@@ -61,12 +56,10 @@ pub fn is_gate_constant_strict(explicit: Option<bool>, task_text: &str) -> bool 
 }
 
 pub fn gate_constant_threshold() -> usize {
-    for k in ["APEX_GATE_CONSTANT_N", "ARTEX_GATE_CONSTANT_N"] {
-        if let Ok(raw) = env::var(k) {
-            if let Ok(n) = raw.trim().parse::<usize>() {
-                if (2..=100).contains(&n) {
-                    return n;
-                }
+    if let Ok(raw) = env::var("APEX_GATE_CONSTANT_N") {
+        if let Ok(n) = raw.trim().parse::<usize>() {
+            if (2..=100).contains(&n) {
+                return n;
             }
         }
     }
@@ -75,12 +68,10 @@ pub fn gate_constant_threshold() -> usize {
 
 pub fn sweep_loop_threshold() -> usize {
     let base = gate_constant_threshold() + SWEEP_LOOP_DEFAULT_OFFSET;
-    for k in ["APEX_SWEEP_LOOP_N", "ARTEX_SWEEP_LOOP_N"] {
-        if let Ok(raw) = env::var(k) {
-            if let Ok(v) = raw.trim().parse::<usize>() {
-                if v >= gate_constant_threshold() && v <= 200 {
-                    return v;
-                }
+    if let Ok(raw) = env::var("APEX_SWEEP_LOOP_N") {
+        if let Ok(v) = raw.trim().parse::<usize>() {
+            if v >= gate_constant_threshold() && v <= 200 {
+                return v;
             }
         }
     }

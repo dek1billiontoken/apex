@@ -312,7 +312,7 @@ pub fn id_prop(desc: &str) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// DB & Domain Models (artex/db)
+// DB & Domain Models (apex-db)
 // ---------------------------------------------------------------------------
 
 pub const KIND_FACT: &str = "fact";
@@ -1204,7 +1204,7 @@ impl ApexCompanyStore {
 }
 
 // ---------------------------------------------------------------------------
-// Sandbox & Network Egress Abstractions (artex/sandbox, artex/intercept)
+// Sandbox & Network Egress Abstractions (apex-sandbox, apex-intercept)
 // ---------------------------------------------------------------------------
 
 pub const SANDBOX_MODE_OFF: &str = "off";

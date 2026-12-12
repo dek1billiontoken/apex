@@ -17,7 +17,7 @@ fn test_now() -> DateTime<Utc> {
 
 fn test_router() -> Router {
     Router {
-        bot_user_name: "artex_bot".to_string(),
+        bot_user_name: "apex_bot".to_string(),
         now: Some(Arc::new(test_now)),
         commands: vec![Command {
             name: "echo".to_string(),
@@ -70,7 +70,7 @@ fn test_route_command_addressed_to_this_or_other_bot() {
         &CallContext::default(),
         KIND_TELEGRAM,
         &acc,
-        &msg("100", "/ECHO@Artex_Bot x"),
+        &msg("100", "/ECHO@Apex_Bot x"),
     );
     assert_eq!(d, Decision::Handled);
     assert!(reply.starts_with("echo:x"));
@@ -95,7 +95,7 @@ fn test_route_command_args_after_newline_or_tab() {
     let cases = [
         ("/echo\nhello", "echo:hello:op"),
         ("/echo\thello", "echo:hello:op"),
-        ("/echo@artex_bot\nhello", "echo:hello:op"),
+        ("/echo@apex_bot\nhello", "echo:hello:op"),
         ("/echo hello\nworld", "echo:hello\nworld:op"),
     ];
     for (text, want) in cases {

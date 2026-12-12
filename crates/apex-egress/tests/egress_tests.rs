@@ -81,7 +81,7 @@ fn test_mark_proxy_and_pace_marker() {
     )));
     assert!(is_pace_marker(&format!(
         "basic {}",
-        STANDARD.encode("artex-pace:x")
+        STANDARD.encode("apex-pace:x")
     )));
     assert!(!is_pace_marker(&format!(
         "Basic {}",

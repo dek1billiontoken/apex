@@ -63,14 +63,13 @@ pub fn validate_task_id(id: &str) -> Result<(), SandboxError> {
 }
 
 /// Reports whether `name` matches any forbidden secret/cloud/DB pattern:
-/// `APEX_*`, `ARTEX_*`, `*_KEY`, `*_TOKEN`, `*_PASSWORD`, `*_SECRET`, `PG*`, `AWS_*`, `GCP_*`, `AZURE_*`.
+/// `APEX_*`, `*_KEY`, `*_TOKEN`, `*_PASSWORD`, `*_SECRET`, `PG*`, `AWS_*`, `GCP_*`, `AZURE_*`.
 pub fn is_forbidden_env_name(name: &str) -> bool {
     let u = name.trim().to_ascii_uppercase();
     if u.is_empty() {
         return true;
     }
     if u.starts_with("APEX_")
-        || u.starts_with("ARTEX_")
         || u.starts_with("PG")
         || u.starts_with("AWS_")
         || u.starts_with("GCP_")

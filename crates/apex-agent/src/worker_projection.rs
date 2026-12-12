@@ -14,7 +14,7 @@ use crate::capability::is_capability_node;
 /// Restores the legacy full-graph worker launch overview when set to
 /// `1`/`true`/`on`/`yes`, allowing direct A/B comparison against the default
 /// intent-scoped projection. Matches Go's `WorkerFullOverviewEnv`.
-pub const WORKER_FULL_OVERVIEW_ENV: &str = "ARTEX_WORKER_FULL_OVERVIEW";
+pub const WORKER_FULL_OVERVIEW_ENV: &str = "APEX_WORKER_FULL_OVERVIEW";
 
 pub const WORKER_PROJECTION_MAX_FACTS: usize = 12;
 pub const WORKER_PROJECTION_MAX_FINDINGS: usize = 8;

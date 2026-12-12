@@ -148,7 +148,7 @@ fn test_feishu_untruncated_item_stays_within_body_limit() {
     const FEISHU_BODY_LIMIT: usize = 20000;
 
     let mut huge = limits_item();
-    huge.detail_url = "https://artex.local/function/findings/detail?id=42".to_string();
+    huge.detail_url = "https://apex.local/function/findings/detail?id=42".to_string();
     huge.summary = "漏洞摘要".repeat(3000);
     huge.assets = (1..=1500)
         .map(|i| format!("host{}.example.com", itoa(i)))
@@ -169,7 +169,7 @@ fn test_feishu_untruncated_item_stays_within_body_limit() {
             Message {
                 batch: true,
                 window_minutes: 30,
-                home_url: "https://artex.local/function/findings".to_string(),
+                home_url: "https://apex.local/function/findings".to_string(),
                 items: vec![huge.clone(), huge],
                 limits: Some(Limits::default()),
                 ..Default::default()

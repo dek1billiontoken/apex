@@ -40,12 +40,8 @@ pub struct Client {
 
 impl Client {
     pub fn from_env() -> Self {
-        let url = std::env::var("APEX_GHIDRA_URL")
-            .or_else(|_| std::env::var("ARTEX_GHIDRA_URL"))
-            .unwrap_or_default();
-        let key = std::env::var("APEX_GHIDRA_API_KEY")
-            .or_else(|_| std::env::var("ARTEX_GHIDRA_API_KEY"))
-            .unwrap_or_default();
+        let url = std::env::var("APEX_GHIDRA_URL").unwrap_or_default();
+        let key = std::env::var("APEX_GHIDRA_API_KEY").unwrap_or_default();
         Self::new(&url, &key)
     }
 
