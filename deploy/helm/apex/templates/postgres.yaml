@@ -1,11 +1,11 @@
 {{- if .Values.postgres.enabled }}
-{{- $full := include "artex.fullname" . }}
+{{- $full := include "apex.fullname" . }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $full }}-postgres
   labels:
-    {{- include "artex.labels" (list . "postgres") | nindent 4 }}
+    {{- include "apex.labels" (list . "postgres") | nindent 4 }}
 automountServiceAccountToken: false
 ---
 apiVersion: v1
@@ -13,11 +13,11 @@ kind: Service
 metadata:
   name: {{ $full }}-postgres
   labels:
-    {{- include "artex.labels" (list . "postgres") | nindent 4 }}
+    {{- include "apex.labels" (list . "postgres") | nindent 4 }}
 spec:
   clusterIP: None
   selector:
-    {{- include "artex.selector" (list . "postgres") | nindent 4 }}
+    {{- include "apex.selector" (list . "postgres") | nindent 4 }}
   ports:
     - name: postgres
       port: 5432
@@ -28,19 +28,19 @@ kind: StatefulSet
 metadata:
   name: {{ $full }}-postgres
   labels:
-    {{- include "artex.labels" (list . "postgres") | nindent 4 }}
+    {{- include "apex.labels" (list . "postgres") | nindent 4 }}
 spec:
   serviceName: {{ $full }}-postgres
   replicas: 1
   selector:
     matchLabels:
-      {{- include "artex.selector" (list . "postgres") | nindent 6 }}
+      {{- include "apex.selector" (list . "postgres") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "artex.labels" (list . "postgres") | nindent 8 }}
+        {{- include "apex.labels" (list . "postgres") | nindent 8 }}
     spec:
-      {{- with include "artex.pullSecrets" . }}{{ . | nindent 6 }}{{ end }}
+      {{- with include "apex.pullSecrets" . }}{{ . | nindent 6 }}{{ end }}
       serviceAccountName: {{ $full }}-postgres
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -65,7 +65,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "artex.secretName" . }}
+                  name: {{ include "apex.secretName" . }}
                   key: POSTGRES_PASSWORD
             # Password (SCRAM) for every TCP connection, as in docker-compose.yml.
             - name: POSTGRES_HOST_AUTH_METHOD

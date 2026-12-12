@@ -1,0 +1,14 @@
+apiVersion: v2
+name: apex
+description: APEX panel, PostgreSQL and apex-runner with the Kubernetes sandbox backend (no container runtime socket).
+type: application
+version: 0.1.0
+# ValidatingAdmissionPolicy with the CEL cidr() and quantity() libraries.
+kubeVersion: ">=1.31.0-0"
+home: https://github.com/dek1billiontoken/apex
+sources:
+  - https://github.com/dek1billiontoken/apex
+keywords:
+  - pentest
+  - security
+  - sandbox

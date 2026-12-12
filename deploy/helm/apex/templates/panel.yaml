@@ -1,5 +1,5 @@
-{{- $full := include "artex.fullname" . }}
-{{- $secret := include "artex.secretName" . }}
+{{- $full := include "apex.fullname" . }}
+{{- $secret := include "apex.secretName" . }}
 {{- $pg := .Values.postgres }}
 {{- $pgHost := printf "%s-postgres" $full }}
 {{- if not $pg.enabled }}
@@ -11,7 +11,7 @@ kind: ServiceAccount
 metadata:
   name: {{ $full }}-panel
   labels:
-    {{- include "artex.labels" (list . "panel") | nindent 4 }}
+    {{- include "apex.labels" (list . "panel") | nindent 4 }}
 automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
@@ -19,7 +19,7 @@ kind: Deployment
 metadata:
   name: {{ $full }}-panel
   labels:
-    {{- include "artex.labels" (list . "panel") | nindent 4 }}
+    {{- include "apex.labels" (list . "panel") | nindent 4 }}
 spec:
   # The data and keys volumes have one writer: never run two panels at once.
   replicas: 1
@@ -27,13 +27,13 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "artex.selector" (list . "panel") | nindent 6 }}
+      {{- include "apex.selector" (list . "panel") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "artex.labels" (list . "panel") | nindent 8 }}
+        {{- include "apex.labels" (list . "panel") | nindent 8 }}
     spec:
-      {{- with include "artex.pullSecrets" . }}{{ . | nindent 6 }}{{ end }}
+      {{- with include "apex.pullSecrets" . }}{{ . | nindent 6 }}{{ end }}
       serviceAccountName: {{ $full }}-panel
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -48,7 +48,7 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if include "artex.pinToNode" . }}
+      {{- if include "apex.pinToNode" . }}
       # ReadWriteOnce sandbox volume: run on the runner's node.
       affinity:
         podAffinity:
@@ -56,7 +56,7 @@ spec:
             - topologyKey: kubernetes.io/hostname
               labelSelector:
                 matchLabels:
-                  {{- include "artex.selector" (list . "runner") | nindent 18 }}
+                  {{- include "apex.selector" (list . "runner") | nindent 18 }}
       {{- else if .Values.panel.affinity }}
       affinity:
         {{- toYaml .Values.panel.affinity | nindent 8 }}
@@ -69,7 +69,7 @@ spec:
         # needs CAP_CHOWN and chmod nothing more. The skills from the image are
         # copied to a writable volume, root-owned as the self-test requires.
         - name: volume-permissions
-          image: {{ include "artex.image" (list . .Values.images.artex) | quote }}
+          image: {{ include "apex.image" (list . .Values.images.apex) | quote }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           command:
             - sh
@@ -105,28 +105,28 @@ spec:
             - name: skills
               mountPath: /skills
       containers:
-        - name: artex
-          image: {{ include "artex.image" (list . .Values.images.artex) | quote }}
+        - name: apex
+          image: {{ include "apex.image" (list . .Values.images.apex) | quote }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           # The recording proxy stays on loopback unless recordingProxy.enabled.
           args: ["-addr", ":8787", "-proxy", {{ ternary ":8788" "127.0.0.1:8788" .Values.panel.recordingProxy.enabled | quote }}]
           env:
-            - name: ARTEX_PG_HOST
+            - name: APEX_PG_HOST
               value: {{ $pgHost | quote }}
-            - name: ARTEX_PG_PORT
+            - name: APEX_PG_PORT
               value: {{ ternary 5432 $pg.external.port $pg.enabled | toString | quote }}
-            - name: ARTEX_PG_USER
+            - name: APEX_PG_USER
               value: {{ $pg.user | quote }}
-            - name: ARTEX_PG_DBNAME
+            - name: APEX_PG_DBNAME
               value: {{ $pg.database | quote }}
-            - name: ARTEX_PG_SSLMODE
+            - name: APEX_PG_SSLMODE
               value: {{ ternary "disable" $pg.external.sslMode $pg.enabled | quote }}
-            - name: ARTEX_PG_PASSWORD
+            - name: APEX_PG_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: POSTGRES_PASSWORD
-            {{- range list "ANTHROPIC_API_KEY" "OPENAI_API_KEY" "ARTEX_SECRET_KEY" }}
+            {{- range list "ANTHROPIC_API_KEY" "OPENAI_API_KEY" "APEX_SECRET_KEY" }}
             - name: {{ . }}
               valueFrom:
                 secretKeyRef:
@@ -134,17 +134,17 @@ spec:
                   key: {{ . }}
                   optional: true
             {{- end }}
-            - name: ARTEX_JWT_KEY_DIR
+            - name: APEX_JWT_KEY_DIR
               value: /app/keys
-            - name: ARTEX_SANDBOX
+            - name: APEX_SANDBOX
               value: required
-            - name: ARTEX_RUNNER_URL
+            - name: APEX_RUNNER_URL
               value: {{ printf "http://%s-runner:8789" $full | quote }}
-            - name: ARTEX_RUNNER_TOKEN
+            - name: APEX_RUNNER_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ $secret }}
-                  key: ARTEX_RUNNER_TOKEN
+                  key: APEX_RUNNER_TOKEN
             {{- range $k, $v := .Values.panel.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
@@ -206,13 +206,13 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: {{ include "artex.dataClaim" . }}
+            claimName: {{ include "apex.dataClaim" . }}
         - name: keys
           persistentVolumeClaim:
-            claimName: {{ include "artex.keysClaim" . }}
+            claimName: {{ include "apex.keysClaim" . }}
         - name: sandbox
           persistentVolumeClaim:
-            claimName: {{ include "artex.sandboxClaim" . }}
+            claimName: {{ include "apex.sandboxClaim" . }}
         - name: tmp
           emptyDir:
             sizeLimit: 4Gi
@@ -225,11 +225,11 @@ kind: Service
 metadata:
   name: {{ $full }}-panel
   labels:
-    {{- include "artex.labels" (list . "panel") | nindent 4 }}
+    {{- include "apex.labels" (list . "panel") | nindent 4 }}
 spec:
   type: {{ .Values.panel.service.type }}
   selector:
-    {{- include "artex.selector" (list . "panel") | nindent 4 }}
+    {{- include "apex.selector" (list . "panel") | nindent 4 }}
   ports:
     - name: http
       port: {{ .Values.panel.service.port }}
@@ -247,7 +247,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: {{ $full }}-{{ $name }}
   labels:
-    {{- include "artex.labels" (list $ "panel") | nindent 4 }}
+    {{- include "apex.labels" (list $ "panel") | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
 spec:
@@ -267,7 +267,7 @@ kind: Ingress
 metadata:
   name: {{ $full }}
   labels:
-    {{- include "artex.labels" (list . "panel") | nindent 4 }}
+    {{- include "apex.labels" (list . "panel") | nindent 4 }}
   {{- with .Values.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
