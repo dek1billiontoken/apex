@@ -21,6 +21,12 @@ impl Manager {
         let (dsn, _source) = apex_config::postgres_dsn()?;
         let db = Arc::new(DB::open(&dsn).await?);
 
+        // Before anything reads or writes a stored secret: load the at-rest key
+        // and encrypt any legacy plaintext (Go: manager InitSecrets at startup).
+        db.init_secrets(&apex_config::key_dir())
+            .await
+            .map_err(|e| anyhow::anyhow!("secrets at rest: {e}"))?;
+
         let traffic = if !proxy_addr.trim().is_empty() {
             match ApexTraffic::open(&data_dir, &proxy_addr) {
                 Ok(t) => Some(t),

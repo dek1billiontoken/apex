@@ -563,6 +563,12 @@ async fn main() -> ExitCode {
         "APEX backend listening"
     );
 
+    // Start the scheduler, notifier, chat bridges, evidence GC and the task
+    // runtime (revive running tasks, admit queued ones). Without this the
+    // backend serves HTTP but never drives tasks. Needs the tokio runtime,
+    // which this async main provides.
+    srv.start_background_services();
+
     let app = srv.handler();
     let serve_res = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
