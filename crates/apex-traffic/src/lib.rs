@@ -10,6 +10,7 @@ pub mod external;
 pub mod fts_queue;
 pub mod har;
 pub mod hookvm;
+pub mod mitm_proxy;
 pub mod pace;
 pub mod raw_tcp;
 pub mod raw_udp;
@@ -24,6 +25,9 @@ pub mod stream;
 pub mod transparent;
 
 pub use fts_queue::{FtsJob, FtsQueue, FTS_PENDING_SCHEMA, FTS_WAIT_LIMIT};
+pub use mitm_proxy::{
+    normalize_proxy_addr, start_proxy, start_proxy_with_config, ProxyConfig, ProxyHandle,
+};
 pub use store::{
     ApexTraffic, ExchangeDetail, ExchangeSummary, FilterOptions, StoredBody,
     TRAFFIC_GET_DESCRIPTION, TRAFFIC_SEARCH_DESCRIPTION,
