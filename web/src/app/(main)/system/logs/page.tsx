@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
 import { openSSE } from "@/lib/api";
+import { normalizeLogsHistory } from "@/lib/api-compat";
 import { apiFetch } from "@/lib/api-fetch";
 import { MOCK } from "@/lib/mock/enabled";
 import type { LogLine } from "@/lib/types";
@@ -23,7 +24,7 @@ const MOCK_LOGS: LogLine[] = [
     ts: "2026-11-14T03:55:00Z",
     level: "info",
     tag: "engine",
-    text: "ARTEX v0.6.0 backend listening on :8787 (workers=3)",
+    text: "APEX v0.6.0 backend listening on :8787 (workers=3)",
   },
   {
     seq: 2,
@@ -105,7 +106,7 @@ export default function LogsPage() {
       return;
     }
     const es = openSSE("/api/logs/stream?since=0");
-    es.onmessage = (e) => {
+    const handleFrame = (e: MessageEvent) => {
       if (pausedRef.current) return;
       try {
         const l = JSON.parse(e.data) as LogLine;
@@ -114,6 +115,9 @@ export default function LogsPage() {
         /* ignore malformed frame */
       }
     };
+    es.onmessage = handleFrame;
+    // APEX Rust backend emits named SSE `event: log` frames.
+    es.addEventListener("log", handleFrame as EventListener);
     return () => es.close();
   }, []);
 
@@ -129,8 +133,8 @@ export default function LogsPage() {
       const params = minDbId > 0 ? `?before=${minDbId}&limit=200` : `?limit=200`;
       const res = await apiFetch(`/logs/history${params}`);
       if (!res.ok) return;
-      const data = (await res.json()) as { items: LogLine[]; has_more: boolean };
-      dispatch({ type: "olderLoaded", items: data.items ?? [], hasMore: data.has_more ?? false });
+      const data = normalizeLogsHistory(await res.json(), 200);
+      dispatch({ type: "olderLoaded", items: data.items, hasMore: data.has_more });
     } catch (reason) {
       // A 403 ForbiddenError carries the server message; a network failure carries its own.
       toast.error((reason as Error)?.message ?? String(reason));

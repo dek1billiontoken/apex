@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { auth } from "@/lib/auth";
 
 export function ChangePasswordDialog({
   open,
@@ -52,7 +53,10 @@ export function ChangePasswordDialog({
     setSaving(true);
     api
       .changePassword(oldPassword, newPassword)
-      .then(() => {
+      .then((res) => {
+        // APEX rotates the password version and returns a fresh session token; persist it
+        // immediately so subsequent API requests are not rejected with 401.
+        if (res?.token) auth.setToken(res.token);
         toast.success(t("Password changed"));
         onOpenChange(false);
       })
