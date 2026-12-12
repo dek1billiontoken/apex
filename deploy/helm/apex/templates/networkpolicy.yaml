@@ -1,4 +1,4 @@
-{{- $full := include "artex.fullname" . }}
+{{- $full := include "apex.fullname" . }}
 {{- /* The task pods' default-deny and the runner's policy do not depend on
        networkPolicy.enabled: they hold a compromised runner, which could
        otherwise start a task pod without its per-task policies. */}}
@@ -11,11 +11,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ $full }}-tasks-default-deny
   labels:
-    {{- include "artex.labels" (list . "network") | nindent 4 }}
+    {{- include "apex.labels" (list . "network") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      artex.managed_by: artex-runner
+      apex.managed_by: apex-runner
   policyTypes: ["Ingress", "Egress"]
 ---
 # Only the panel calls the runner. The runner talks only to the API server, by
@@ -25,17 +25,17 @@ kind: NetworkPolicy
 metadata:
   name: {{ $full }}-runner
   labels:
-    {{- include "artex.labels" (list . "runner") | nindent 4 }}
+    {{- include "apex.labels" (list . "runner") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "artex.selector" (list . "runner") | nindent 6 }}
+      {{- include "apex.selector" (list . "runner") | nindent 6 }}
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "artex.selector" (list . "panel") | nindent 14 }}
+              {{- include "apex.selector" (list . "panel") | nindent 14 }}
       ports:
         - protocol: TCP
           port: 8789
@@ -58,7 +58,7 @@ kind: NetworkPolicy
 metadata:
   name: {{ $full }}-default-deny
   labels:
-    {{- include "artex.labels" (list . "network") | nindent 4 }}
+    {{- include "apex.labels" (list . "network") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -73,17 +73,17 @@ kind: NetworkPolicy
 metadata:
   name: {{ $full }}-postgres
   labels:
-    {{- include "artex.labels" (list . "postgres") | nindent 4 }}
+    {{- include "apex.labels" (list . "postgres") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "artex.selector" (list . "postgres") | nindent 6 }}
+      {{- include "apex.selector" (list . "postgres") | nindent 6 }}
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "artex.selector" (list . "panel") | nindent 14 }}
+              {{- include "apex.selector" (list . "panel") | nindent 14 }}
       ports:
         - protocol: TCP
           port: 5432
@@ -99,11 +99,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ $full }}-panel
   labels:
-    {{- include "artex.labels" (list . "panel") | nindent 4 }}
+    {{- include "apex.labels" (list . "panel") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "artex.selector" (list . "panel") | nindent 6 }}
+      {{- include "apex.selector" (list . "panel") | nindent 6 }}
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - ports:
@@ -122,12 +122,12 @@ spec:
         {{- toYaml .Values.networkPolicy.recordingProxyFrom | nindent 8 }}
     {{- end }}
   egress:
-    {{- include "artex.dnsEgress" . | nindent 4 }}
+    {{- include "apex.dnsEgress" . | nindent 4 }}
     {{- if .Values.postgres.enabled }}
     - to:
         - podSelector:
             matchLabels:
-              {{- include "artex.selector" (list . "postgres") | nindent 14 }}
+              {{- include "apex.selector" (list . "postgres") | nindent 14 }}
       ports:
         - protocol: TCP
           port: 5432
@@ -135,7 +135,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- include "artex.selector" (list . "runner") | nindent 14 }}
+              {{- include "apex.selector" (list . "runner") | nindent 14 }}
       ports:
         - protocol: TCP
           port: 8789
@@ -147,10 +147,10 @@ spec:
            mapped addresses leave the pod as IPv4, where the first block applies. */}}
     {{- $v4 := list "169.254.0.0/16" "100.100.100.200/32" "168.63.129.16/32" }}
     {{- $v6 := list "fe80::/10" "fd00:ec2::254/128" "fd00:ec2::23/128" "fd20:ce::254/128" }}
-    {{- range splitList "," (include "artex.clusterCIDRs" .) }}
+    {{- range splitList "," (include "apex.clusterCIDRs" .) }}
     {{- if contains ":" . }}{{ $v6 = append $v6 . }}{{ else }}{{ $v4 = append $v4 . }}{{ end }}
     {{- end }}
-    {{- range $v4 }}{{ $v6 = append $v6 (include "artex.nat64" .) }}{{ end }}
+    {{- range $v4 }}{{ $v6 = append $v6 (include "apex.nat64" .) }}{{ end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

@@ -1,5 +1,5 @@
-# ARTEX on Kubernetes: the panel, PostgreSQL and artex-runner with the
-# Kubernetes sandbox backend (ARTEX_RUNNER_BACKEND=kubernetes). Every agent
+# APEX on Kubernetes: the panel, PostgreSQL and apex-runner with the
+# Kubernetes sandbox backend (APEX_RUNNER_BACKEND=kubernetes). Every agent
 # command runs in a per-task worker pod behind its own egress-proxy pod. Needs
 # Kubernetes 1.31+ and a CNI that enforces NetworkPolicy. The release
 # namespace needs Pod Security "baseline" or looser: the panel and the runner
@@ -22,24 +22,24 @@ images:
   # have no Kubernetes backend. A tag or digest per image overrides it.
   tag: ""
   # Panel (web UI, API and agent engine).
-  artex:
-    repository: ghcr.io/baarai/artex
+  apex:
+    repository: ghcr.io/dek1billiontoken/apex
     tag: ""
     # sha256:... pulls the image by digest instead of tag.
     digest: ""
   # Sandbox runner: creates the task pods through the Kubernetes API.
   runner:
-    repository: ghcr.io/baarai/artex-runner
+    repository: ghcr.io/dek1billiontoken/apex-runner
     tag: ""
     digest: ""
   # Task worker and egress proxy. The runner creates task pods with exactly
   # these references, and the admission policies admit no other image.
   worker:
-    repository: ghcr.io/baarai/artex-worker
+    repository: ghcr.io/dek1billiontoken/apex-worker
     tag: ""
     digest: ""
   egressProxy:
-    repository: ghcr.io/baarai/artex-egress-proxy
+    repository: ghcr.io/dek1billiontoken/apex-egress-proxy
     tag: ""
     digest: ""
   pullPolicy: IfNotPresent
@@ -51,8 +51,8 @@ images:
 # Name of an existing Secret in the release namespace (required). The chart
 # creates no Secret. Keys:
 #   POSTGRES_PASSWORD   database password (bundled or external database)
-#   ARTEX_RUNNER_TOKEN  token the panel sends to the runner
-#   ANTHROPIC_API_KEY, OPENAI_API_KEY, ARTEX_SECRET_KEY  optional
+#   APEX_RUNNER_TOKEN  token the panel sends to the runner
+#   ANTHROPIC_API_KEY, OPENAI_API_KEY, APEX_SECRET_KEY  optional
 # Pods read it at start: restart them after a change.
 existingSecret: ""
 
@@ -60,7 +60,7 @@ existingSecret: ""
 # start. As with docker-compose.ghcr.yml, which uses the image's built-in
 # skills, skills added or changed in the UI do not survive a new pod.
 panel:
-  # Extra plain environment (ARTEX_LLM_PROVIDER, ARTEX_LLM_MODEL, ...). The
+  # Extra plain environment (APEX_LLM_PROVIDER, APEX_LLM_MODEL, ...). The
   # schema refuses secret-looking names and the names the chart sets.
   env: {}
   resources:
@@ -165,8 +165,8 @@ postgres:
   image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
   # Separate from images.pullPolicy, which may be Never for side-loaded images.
   pullPolicy: IfNotPresent
-  user: artex
-  database: artex
+  user: apex
+  database: apex
   # Fixed after install (StatefulSet volume claim template).
   storage:
     size: 10Gi
@@ -215,5 +215,5 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
-  host: artex.example.com
+  host: apex.example.com
   tls: []

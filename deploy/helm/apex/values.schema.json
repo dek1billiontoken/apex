@@ -48,7 +48,7 @@
       "additionalProperties": false,
       "properties": {
         "tag": { "$ref": "#/definitions/tag" },
-        "artex": { "$ref": "#/definitions/image" },
+        "apex": { "$ref": "#/definitions/image" },
         "runner": { "$ref": "#/definitions/image" },
         "worker": { "$ref": "#/definitions/image" },
         "egressProxy": { "$ref": "#/definitions/image" },
@@ -68,8 +68,8 @@
             "not": {
               "anyOf": [
                 { "pattern": "_([kK][eE][yY]|[tT][oO][kK][eE][nN]|[pP][aA][sS][sS][wW][oO][rR][dD]|[sS][eE][cC][rR][eE][tT])$" },
-                { "pattern": "^(ARTEX_PG_|ARTEX_RUNNER_|ARTEX_KUBE_|PG)" },
-                { "enum": ["ARTEX_SANDBOX", "ARTEX_ALLOW_UNISOLATED", "ARTEX_JWT_KEY_DIR"] }
+                { "pattern": "^(APEX_PG_|APEX_RUNNER_|APEX_KUBE_|PG)" },
+                { "enum": ["APEX_SANDBOX", "APEX_ALLOW_UNISOLATED", "APEX_JWT_KEY_DIR"] }
               ]
             }
           },

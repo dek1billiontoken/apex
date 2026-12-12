@@ -1,6 +1,6 @@
 {{/* Release-scoped base name for every object. 40 characters leave room for
      the suffixes and for the admission policy names. */}}
-{{- define "artex.fullname" -}}
+{{- define "apex.fullname" -}}
 {{- if contains .Chart.Name .Release.Name -}}
 {{- .Release.Name | trunc 40 | trimSuffix "-" -}}
 {{- else -}}
@@ -8,69 +8,69 @@
 {{- end -}}
 {{- end -}}
 
-{{/* Selector labels of one component: include "artex.selector" (list . "panel").
+{{/* Selector labels of one component: include "apex.selector" (list . "panel").
      They never change, so Deployment and StatefulSet selectors stay valid on upgrade. */}}
-{{- define "artex.selector" -}}
+{{- define "apex.selector" -}}
 {{- $root := index . 0 -}}
 app.kubernetes.io/name: {{ $root.Chart.Name }}
 app.kubernetes.io/instance: {{ $root.Release.Name }}
 app.kubernetes.io/component: {{ index . 1 }}
 {{- end -}}
 
-{{/* All labels of one component: include "artex.labels" (list . "panel"). */}}
-{{- define "artex.labels" -}}
+{{/* All labels of one component: include "apex.labels" (list . "panel"). */}}
+{{- define "apex.labels" -}}
 {{- $root := index . 0 -}}
-{{ include "artex.selector" . }}
+{{ include "apex.selector" . }}
 {{- with $root.Values.images.tag }}
 app.kubernetes.io/version: {{ . | quote }}
 {{- end }}
-app.kubernetes.io/part-of: artex
+app.kubernetes.io/part-of: apex
 app.kubernetes.io/managed-by: {{ $root.Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version | replace "+" "_" }}
 {{- end -}}
 
-{{/* Image reference: include "artex.image" (list . .Values.images.runner). The
+{{/* Image reference: include "apex.image" (list . .Values.images.runner). The
      tag comes from the image or from images.tag; a digest pins it instead. The
      runner images of 0.7.1 and older have no Kubernetes backend, so there is no
      default tag. */}}
-{{- define "artex.image" -}}
+{{- define "apex.image" -}}
 {{- $root := index . 0 -}}
 {{- $img := index . 1 -}}
 {{- if $img.digest -}}
 {{- printf "%s@%s" $img.repository $img.digest -}}
 {{- else -}}
-{{- $msg := printf "%s needs a tag: set images.tag to an ARTEX release with the Kubernetes sandbox backend (after 0.7.1), or a tag or digest for this image" $img.repository -}}
+{{- $msg := printf "%s needs a tag: set images.tag to an APEX release with the Kubernetes sandbox backend (after 0.7.1), or a tag or digest for this image" $img.repository -}}
 {{- printf "%s:%s" $img.repository (required $msg ($img.tag | default $root.Values.images.tag)) -}}
 {{- end -}}
 {{- end -}}
 
-{{- define "artex.secretName" -}}
-{{- required "existingSecret is required: create a Secret with POSTGRES_PASSWORD and ARTEX_RUNNER_TOKEN (see values.yaml) and set its name" .Values.existingSecret -}}
+{{- define "apex.secretName" -}}
+{{- required "existingSecret is required: create a Secret with POSTGRES_PASSWORD and APEX_RUNNER_TOKEN (see values.yaml) and set its name" .Values.existingSecret -}}
 {{- end -}}
 
-{{- define "artex.dataClaim" -}}
-{{- .Values.persistence.data.existingClaim | default (printf "%s-data" (include "artex.fullname" .)) -}}
+{{- define "apex.dataClaim" -}}
+{{- .Values.persistence.data.existingClaim | default (printf "%s-data" (include "apex.fullname" .)) -}}
 {{- end -}}
 
-{{- define "artex.keysClaim" -}}
-{{- .Values.persistence.keys.existingClaim | default (printf "%s-keys" (include "artex.fullname" .)) -}}
+{{- define "apex.keysClaim" -}}
+{{- .Values.persistence.keys.existingClaim | default (printf "%s-keys" (include "apex.fullname" .)) -}}
 {{- end -}}
 
-{{- define "artex.sandboxClaim" -}}
-{{- .Values.persistence.sandbox.existingClaim | default (printf "%s-sandbox" (include "artex.fullname" .)) -}}
+{{- define "apex.sandboxClaim" -}}
+{{- .Values.persistence.sandbox.existingClaim | default (printf "%s-sandbox" (include "apex.fullname" .)) -}}
 {{- end -}}
 
 {{/* Non-empty when the sandbox volume is ReadWriteOnce: the panel, the runner
      and every task pod must then run on one node. */}}
-{{- define "artex.pinToNode" -}}
+{{- define "apex.pinToNode" -}}
 {{- if eq .Values.persistence.sandbox.accessMode "ReadWriteOnce" -}}true{{- end -}}
 {{- end -}}
 
-{{/* ARTEX_KUBE_CLUSTER_CIDRS: sandbox.clusterCIDRs plus the API server addresses,
+{{/* APEX_KUBE_CLUSTER_CIDRS: sandbox.clusterCIDRs plus the API server addresses,
      which on managed clusters often lie outside the node range. Both are
      required (the schema also refuses them empty): without them the runner
      could reach any address on 443 and 6443, and the panel every private range. */}}
-{{- define "artex.clusterCIDRs" -}}
+{{- define "apex.clusterCIDRs" -}}
 {{- $c := .Values.sandbox.clusterCIDRs -}}
 {{- $a := .Values.networkPolicy.apiServerCIDRs -}}
 {{- if not $c -}}
@@ -83,25 +83,25 @@ helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version | replace 
 {{- end -}}
 
 {{/* 2 to the power n, as a string. */}}
-{{- define "artex.pow2" -}}
+{{- define "apex.pow2" -}}
 {{- $r := 1 -}}{{- range until (int .) -}}{{- $r = mul $r 2 -}}{{- end -}}{{- $r -}}
 {{- end -}}
 
 {{/* An IPv4 CIDR as "<masked address as an integer>/<prefix length>". */}}
-{{- define "artex.v4" -}}
+{{- define "apex.v4" -}}
 {{- $p := splitList "/" . -}}
 {{- $o := splitList "." (index $p 0) -}}
 {{- $bits := atoi (index $p 1) -}}
 {{- $a := add (mul (atoi (index $o 0)) 16777216) (mul (atoi (index $o 1)) 65536) (mul (atoi (index $o 2)) 256) (atoi (index $o 3)) -}}
-{{- $s := atoi (include "artex.pow2" (sub 32 $bits)) -}}
+{{- $s := atoi (include "apex.pow2" (sub 32 $bits)) -}}
 {{- printf "%d/%d" (mul (div $a $s) $s) $bits -}}
 {{- end -}}
 
 {{/* NAT64 form of an IPv4 CIDR, as nat64Prefix in sandbox/kube.go: the masked
      address in the low 32 bits of 64:ff9b::/96 (RFC 6052), prefix length 96
      plus the IPv4 one, written as netip.Prefix.String writes it. */}}
-{{- define "artex.nat64" -}}
-{{- $v := splitList "/" (include "artex.v4" .) -}}
+{{- define "apex.nat64" -}}
+{{- $v := splitList "/" (include "apex.v4" .) -}}
 {{- $a := atoi (index $v 0) -}}
 {{- $hi := div $a 65536 -}}
 {{- $lo := mod $a 65536 -}}
@@ -115,21 +115,21 @@ helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version | replace 
      same values, as JSON. "denied": the egress proxy's internet rule excepts
      DefaultProxyDeniedCIDRs, then each IPv4 entry of kubeNeverCIDRs, the
      cluster CIDRs and sandbox.proxyDeniedCIDRs not inside an earlier one.
-     "never" (ARTEX_NEVER_CIDRS): no task scope opens kubeNeverCIDRs, the
+     "never" (APEX_NEVER_CIDRS): no task scope opens kubeNeverCIDRs, the
      cluster CIDRs and the NAT64 form of each denied range. The backend also
      adds the kubernetes Service IP when no cluster CIDR holds it: list it in
      networkPolicy.apiServerCIDRs. */}}
-{{- define "artex.sandboxRanges" -}}
+{{- define "apex.sandboxRanges" -}}
 {{- $never := list "0.0.0.0/8" "127.0.0.0/8" "169.254.0.0/16" "168.63.129.16/32" "100.100.100.200/32" "::/128" "::1/128" "::ffff:0.0.0.0/96" "fe80::/10" "fd00:ec2::254/128" "fd20:ce::254/128" -}}
-{{- $never = concat $never (splitList "," (include "artex.clusterCIDRs" .)) -}}
+{{- $never = concat $never (splitList "," (include "apex.clusterCIDRs" .)) -}}
 {{- $denied := list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "100.100.100.200/32" "127.0.0.0/8" "168.63.129.16/32" "169.254.0.0/16" "172.16.0.0/12" "192.168.0.0/16" "224.0.0.0/4" "240.0.0.0/4" -}}
 {{- range $p := concat $never .Values.sandbox.proxyDeniedCIDRs -}}
 {{- if not (contains ":" $p) -}}
-{{- $pv := splitList "/" (include "artex.v4" $p) -}}
+{{- $pv := splitList "/" (include "apex.v4" $p) -}}
 {{- $inside := false -}}
 {{- range $denied -}}
-{{- $dv := splitList "/" (include "artex.v4" .) -}}
-{{- $s := atoi (include "artex.pow2" (sub 32 (atoi (index $dv 1)))) -}}
+{{- $dv := splitList "/" (include "apex.v4" .) -}}
+{{- $s := atoi (include "apex.pow2" (sub 32 (atoi (index $dv 1)))) -}}
 {{- if and (le (atoi (index $dv 1)) (atoi (index $pv 1))) (eq (div (atoi (index $pv 0)) $s) (div (atoi (index $dv 0)) $s)) -}}{{- $inside = true -}}{{- end -}}
 {{- end -}}
 {{- if not $inside -}}
@@ -138,12 +138,12 @@ helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version | replace 
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- range $denied -}}{{- $never = append $never (include "artex.nat64" .) -}}{{- end -}}
+{{- range $denied -}}{{- $never = append $never (include "apex.nat64" .) -}}{{- end -}}
 {{- dict "never" $never "denied" $denied | toJson -}}
 {{- end -}}
 
 {{/* NetworkPolicy egress rule to the cluster DNS pods. */}}
-{{- define "artex.dnsEgress" -}}
+{{- define "apex.dnsEgress" -}}
 - to:
     - namespaceSelector:
         matchLabels:
@@ -159,7 +159,7 @@ helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version | replace 
 {{- end -}}
 
 {{/* imagePullSecrets of the chart's own pods; task pods never get one. */}}
-{{- define "artex.pullSecrets" -}}
+{{- define "apex.pullSecrets" -}}
 {{- with .Values.images.pullSecrets -}}
 imagePullSecrets:
 {{- range . }}
@@ -170,7 +170,7 @@ imagePullSecrets:
 
 {{/* A string map as a CEL literal. The schema keeps quotes out of the
      values. */}}
-{{- define "artex.celMap" -}}
+{{- define "apex.celMap" -}}
 {{- $l := list -}}
 {{- range $k, $v := . -}}{{- $l = append $l (printf "'%s': '%s'" $k $v) -}}{{- end -}}
 {{ "{" }}{{ join ", " $l }}{{ "}" }}
