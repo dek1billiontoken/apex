@@ -1,4 +1,4 @@
-//! Skill archive intake (port of artex server/skill_zip.go).
+//! Skill archive intake.
 //!
 //! Archivers at non-default settings write compression methods the stock zip
 //! readers do not decode. The Go build registered bzip2 and zstd decoders; the

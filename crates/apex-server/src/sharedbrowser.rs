@@ -1629,10 +1629,10 @@ fn extract_spki_from_x509_der(der: &[u8]) -> Option<&[u8]> {
     Some(spki_tlv)
 }
 
-/// Discovers a Chromium binary: `ARTEX_BROWSER_EXECUTABLE`, else the newest
+/// Discovers a Chromium binary: `APEX_BROWSER_EXECUTABLE`, else the newest
 /// Playwright-installed Chromium under `PLAYWRIGHT_BROWSERS_PATH`, else on PATH.
 pub fn find_chromium() -> Result<PathBuf, String> {
-    if let Ok(p) = std::env::var("ARTEX_BROWSER_EXECUTABLE") {
+    if let Ok(p) = std::env::var("APEX_BROWSER_EXECUTABLE") {
         let p = p.trim();
         if !p.is_empty() {
             return Ok(PathBuf::from(p));
@@ -1702,7 +1702,7 @@ pub fn find_chromium() -> Result<PathBuf, String> {
     }
 
     Err(
-        "no Chromium found: set ARTEX_BROWSER_EXECUTABLE or install Playwright's chromium"
+        "no Chromium found: set APEX_BROWSER_EXECUTABLE or install Playwright's chromium"
             .to_string(),
     )
 }

@@ -1,5 +1,4 @@
-//! Credential routing for LLM requests (port of artex server/llm_credential_route.go
-//! and the `sameLLMEndpoint` helper from server/server.go).
+//! Credential routing for LLM requests and endpoint matching.
 //!
 //! A saved API key may only be sent when the request's endpoint matches the
 //! endpoint it was saved for, so these comparisons decide whether a stored key

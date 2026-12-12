@@ -1,4 +1,4 @@
-//! Draft LLM policy preview (port of artex server/llm_policy_preview.go).
+//! Draft LLM policy preview.
 //!
 //! Resolves draft settings without credentials, database access, DNS lookups or
 //! requests to the provider. It uses the runtime policy resolver

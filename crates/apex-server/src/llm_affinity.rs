@@ -1,5 +1,4 @@
-//! Session-affinity input resolution for LLM profiles (port of artex
-//! server/llm_affinity.go).
+//! Session-affinity input resolution for LLM profiles.
 //!
 //! Pointers preserve omitted versus explicit settings, including legacy clients
 //! that clear a custom header by sending the empty string.

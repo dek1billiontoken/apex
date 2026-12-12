@@ -1,5 +1,5 @@
 //! Finding-workflow tool seeding, finding access checks and the
-//! `bind_finding_traffic` tool (port of `ARTEX/server/finding_workflow.go`).
+//! `bind_finding_traffic` tool.
 
 use std::fmt;
 use std::future::Future;

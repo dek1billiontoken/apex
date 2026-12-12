@@ -6,12 +6,12 @@ pub use crate::execpriv::{
 };
 
 pub const DEV_NO_ISOLATION_FLAG: &str = "dev-insecure-no-isolation";
-pub const ALLOW_UNISOLATED_ENV: &str = "ARTEX_ALLOW_UNISOLATED";
+pub const ALLOW_UNISOLATED_ENV: &str = "APEX_ALLOW_UNISOLATED";
 
 pub const ISOLATION_ISOLATED: &str = "isolated";
 pub const ISOLATION_DEGRADED: &str = "degraded";
 
-/// Reports whether `ARTEX_ALLOW_UNISOLATED=1` is set.
+/// Reports whether `APEX_ALLOW_UNISOLATED=1` is set.
 pub fn allow_unisolated_from_env() -> bool {
     std::env::var(ALLOW_UNISOLATED_ENV)
         .map(|v| v.trim() == "1")
@@ -19,7 +19,7 @@ pub fn allow_unisolated_from_env() -> bool {
 }
 
 /// Decides startup from the self-test result. Startup is fail-closed on every
-/// platform and privilege mode unless `ARTEX_ALLOW_UNISOLATED=1` (or
+/// platform and privilege mode unless `APEX_ALLOW_UNISOLATED=1` (or
 /// `-dev-insecure-no-isolation`) is explicitly set.
 pub fn enforce_isolation(
     goos: &str,
@@ -175,7 +175,7 @@ mod unix_impl {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
-    pub const ISOLATION_PROBE_ARG: &str = "__artex-isolation-probe";
+    pub const ISOLATION_PROBE_ARG: &str = "__apex-isolation-probe";
     const SKILL_TREE_MAX_FAILURES: usize = 20;
 
     const EXECUTOR_ENV_ALLOWLIST: &[&str] = &[
@@ -205,7 +205,7 @@ mod unix_impl {
     const BASH_OWN_ENV: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_"];
 
     pub fn executor_env_allowed(name: &str) -> bool {
-        EXECUTOR_ENV_ALLOWLIST.contains(&name) || name.starts_with("ARTEX_EXEC_")
+        EXECUTOR_ENV_ALLOWLIST.contains(&name) || name.starts_with("APEX_EXEC_")
     }
 
     /// Checks whether a directory or file with `(mode, uid, gid)` is writable by `(exec_uid, exec_gid)`.
@@ -606,7 +606,7 @@ mod unix_impl {
         }
         for dir in &spec.unwritable {
             if let Ok(f) = tempfile::Builder::new()
-                .prefix(".artex-isolation-probe-")
+                .prefix(".apex-isolation-probe-")
                 .tempfile_in(dir)
             {
                 drop(f);

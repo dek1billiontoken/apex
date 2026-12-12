@@ -53,7 +53,7 @@ pub const MCP_LEGACY_PROTOCOL_VERSION: &str = "2024-11-05";
 
 /// Opt-in environment variable allowing remote HTTP/SSE MCP clients to dial
 /// loopback addresses (`127.0.0.0/8`, `::1`). Matches `apex-mcphttp`.
-pub const ALLOW_LOCAL_TARGETS_ENV: &str = "ARTEX_MCP_ALLOW_LOCAL";
+pub const ALLOW_LOCAL_TARGETS_ENV: &str = "APEX_MCP_ALLOW_LOCAL";
 
 /// Canonical tool name shared across apex (`mcp__<server>__<tool>`).
 /// Avoids double-prefixing if the server already returned a prefixed name.
@@ -66,7 +66,7 @@ pub fn mcp_tool_name(server: &str, tool: &str) -> String {
     }
 }
 
-/// Returns whether `ARTEX_MCP_ALLOW_LOCAL` opts in to dialing loopback targets.
+/// Returns whether `APEX_MCP_ALLOW_LOCAL` opts in to dialing loopback targets.
 pub fn allow_local_targets() -> bool {
     match std::env::var(ALLOW_LOCAL_TARGETS_ENV) {
         Ok(v) => {

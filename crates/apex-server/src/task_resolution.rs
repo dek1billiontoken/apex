@@ -1,4 +1,4 @@
-//! Which LLM a task role will use (port of artex server/task_resolution.go).
+//! Which LLM a task role will use.
 //!
 //! Resolution order per role: agent binding, then the task's profile chain, then
 //! the active global profile, then the environment configuration. The Go code

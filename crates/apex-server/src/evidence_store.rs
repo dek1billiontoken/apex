@@ -1,4 +1,4 @@
-//! Postgres-backed finding evidence store (port of `ARTEX/evidence/store.go`).
+//! Postgres-backed finding evidence store.
 //!
 //! Evidence is preserved independently of the disposable capture store: a bind
 //! copies the exchange's bodies into a content-addressed blob directory and

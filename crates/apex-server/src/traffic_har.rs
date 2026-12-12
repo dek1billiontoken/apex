@@ -119,7 +119,7 @@ pub async fn import_traffic_har(
 }
 
 /// Exports recorded traffic matching the query filters as an `application/json`
-/// HAR 1.2 document in stable chronological order with `X-ARTEX-HAR-*` headers.
+/// HAR 1.2 document in stable chronological order with `X-APEX-HAR-*` headers.
 pub async fn export_traffic_har(
     State(srv): State<Arc<Server>>,
     Query(q): Query<TrafficHarQuery>,
@@ -135,21 +135,21 @@ pub async fn export_traffic_har(
         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
         .header(
             header::CONTENT_DISPOSITION,
-            r#"attachment; filename="artex-traffic.har""#,
+            r#"attachment; filename="apex-traffic.har""#,
         )
         .header(
-            "X-ARTEX-HAR-Truncated",
+            "X-APEX-HAR-Truncated",
             if meta.truncated { "true" } else { "false" },
         )
-        .header("X-ARTEX-HAR-Exported", meta.exported.to_string())
-        .header("X-ARTEX-HAR-Matched", meta.total_matched.to_string())
+        .header("X-APEX-HAR-Exported", meta.exported.to_string())
+        .header("X-APEX-HAR-Matched", meta.total_matched.to_string())
         .body(axum::body::Body::from(payload))
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
     if meta.truncated {
         if let Ok(v) = HeaderValue::from_str(&meta.truncated_reason) {
             resp.headers_mut()
-                .insert("X-ARTEX-HAR-Truncated-Reason", v);
+                .insert("X-APEX-HAR-Truncated-Reason", v);
         }
     }
     Ok(resp)

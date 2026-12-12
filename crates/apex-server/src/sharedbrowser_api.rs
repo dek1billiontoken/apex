@@ -18,7 +18,7 @@ use crate::sharedbrowser_guard::{
 use crate::Server;
 
 const DISABLED_ERR: &str =
-    "the shared browser is turned off (opt-in via -shared-browser or ARTEX_SHARED_BROWSER=true)";
+    "the shared browser is turned off (opt-in via -shared-browser or APEX_SHARED_BROWSER=true)";
 
 #[derive(Clone)]
 pub struct SharedBrowserApiState {

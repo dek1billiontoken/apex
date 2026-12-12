@@ -67,8 +67,8 @@ pub struct HAREntry {
     pub cache: HARCache,
     #[serde(default)]
     pub timings: HARTimings,
-    #[serde(rename = "_artexExchangeId", default, skip_serializing_if = "String::is_empty")]
-    pub artex_exchange_id: String,
+    #[serde(rename = "_apexExchangeId", default, skip_serializing_if = "String::is_empty")]
+    pub apex_exchange_id: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -264,7 +264,7 @@ impl ApexTraffic {
                     wait: -1.0,
                     receive: -1.0,
                 },
-                artex_exchange_id: s.id,
+                apex_exchange_id: s.id,
             });
         }
 
@@ -364,8 +364,8 @@ impl ApexTraffic {
                 .map(|dt| dt.timestamp())
                 .unwrap_or_else(|_| Utc::now().timestamp());
             let n = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
-            let id = if !entry.artex_exchange_id.is_empty() && entry.artex_exchange_id.len() <= 128 {
-                entry.artex_exchange_id.clone()
+            let id = if !entry.apex_exchange_id.is_empty() && entry.apex_exchange_id.len() <= 128 {
+                entry.apex_exchange_id.clone()
             } else {
                 format!("{ts}-{:04}", n % 10000)
             };

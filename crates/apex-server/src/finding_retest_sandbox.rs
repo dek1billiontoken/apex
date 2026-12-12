@@ -85,14 +85,14 @@ pub fn retest_task_dir(data_dir: &Path, task_id: &str) -> PathBuf {
 }
 
 /// Verifies that `apex-runner` is reachable and connected to Docker before
-/// starting a task or retest in `ARTEX_SANDBOX=required` mode.
+/// starting a task or retest in `APEX_SANDBOX=required` mode.
 pub async fn check_sandbox_ready(srv: &Server) -> anyhow::Result<()> {
     if srv.sandbox_mode != MODE_REQUIRED {
         return Ok(());
     }
     let Some(client) = &srv.sandbox_client else {
         bail!(
-            "{}: ARTEX_SANDBOX=required but no runner client is configured (set ARTEX_RUNNER_URL and ARTEX_RUNNER_TOKEN)",
+            "{}: APEX_SANDBOX=required but no runner client is configured (set APEX_RUNNER_URL and APEX_RUNNER_TOKEN)",
             SandboxError::RunnerUnavailable("runner client missing".to_string())
         );
     };

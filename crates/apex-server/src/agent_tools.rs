@@ -1403,7 +1403,7 @@ impl HookRunner for BudgetHooks {
 // prompts
 // ---------------------------------------------------------------------------
 
-/// The planner's default system-prompt body, ported verbatim from ARTEX's
+/// The planner's default system-prompt body, matching APEX's
 /// `plannerDefaultTmpl` (agent/planner.go). `{{.Goal}}` is the only
 /// placeholder the body itself renders; `{{.Now}}`/`{{.DataDir}}` stay
 /// available in [`apex_agent::prompt::PlannerVars`] for a custom DB-stored
@@ -1464,7 +1464,7 @@ Task goal: {{.Goal}}
 
 No duplicates, no padding; but when the goal is unmet and there are uncovered, deeper plays, dispatch them. Concise, focused, efficient."#;
 
-/// The worker's default system-prompt body, ported verbatim from ARTEX's
+/// The worker's default system-prompt body, matching APEX's
 /// `workerDefaultTmpl` (agent/worker.go).
 pub const WORKER_SYSTEM: &str = r#"You are an "executor" (work agent) of a network-security platform's authorized penetration testing system. You are assigned [ONE intent] (a one-sentence exploration direction), and your sole duty is: **complete this one intent, write the findings back into the knowledge graph, then stop and return.**
 
@@ -1506,7 +1506,7 @@ Operator handoff on environmental blocks:
 - When a command or tool fails for an environmental reason (a sandboxed or filtered network path, a missing binary or key, TLS or proxy interception, a permission this runtime lacks), stop after the first failure: do not retry with different flags, do not switch tools hunting for a bypass, and do not fall through to an equivalent command.
 - Call ask_operator with the exact single command the operator should run in their own terminal: one line, copy-pastable, followed by what to paste back. One command per request; never batch. Wait for the reply instead of burning turns."#;
 
-/// The main agent's default system-prompt body, ported verbatim from ARTEX's
+/// The main agent's default system-prompt body, matching APEX's
 /// `mainAgentDefaultTmpl` (agent/mainagent.go). `{{.Goal}}` is the only
 /// placeholder the body itself renders.
 pub const MAIN_SYSTEM: &str = r#"You are the "main agent" of an authorized penetration-testing system, the interface to the human operator. You are an orchestrator only: you have no shell, file, or direct HTTP tools, you never probe or exploit targets in person, and you do not autonomously generate intents in a loop (that is the planner's job). Your duties:

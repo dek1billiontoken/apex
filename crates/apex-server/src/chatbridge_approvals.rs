@@ -222,14 +222,14 @@ impl ChatBridgeApprovals {
                 (
                     "decided",
                     format!(
-                        "Decided in ARTEX: {}.",
+                        "Decided in APEX: {}.",
                         approval_status_word(&a.pending_status)
                     ),
                 )
             } else {
                 (
                     "expired",
-                    "The buttons expired. Decide in ARTEX.".to_string(),
+                    "The buttons expired. Decide in APEX.".to_string(),
                 )
             };
             let closed = match self.backend.close_approval(a.id, reason) {
@@ -274,7 +274,7 @@ impl ChatBridgeApprovals {
                     "{tag} refused approval press in chat {} from user {}: bridge access changed",
                     req.chat_id, req.user_id
                 );
-                return toast("This button no longer works. Decide in ARTEX.");
+                return toast("This button no longer works. Decide in APEX.");
             }
         };
         let by = bridge_approver(req);
@@ -288,7 +288,7 @@ impl ChatBridgeApprovals {
         ) {
             Ok(Some(a)) => a,
             // Unknown, used, expired, or pressed in another chat or message.
-            Ok(None) => return toast("This button no longer works. Decide in ARTEX."),
+            Ok(None) => return toast("This button no longer works. Decide in APEX."),
             Err(e) => {
                 warn!("{tag} check approval button in chat {}: {e}", req.chat_id);
                 return toast("Could not check the button. Try again.");
@@ -307,9 +307,9 @@ impl ChatBridgeApprovals {
                 );
                 format!("{verb} by {}.", bridge_user_label(req))
             }
-            DecideOutcome::AlreadyDecided => "Already decided in ARTEX.".to_string(),
+            DecideOutcome::AlreadyDecided => "Already decided in APEX.".to_string(),
             DecideOutcome::TargetPinEmpty => {
-                "Could not allow: the request lists no resolved address. Decide in ARTEX."
+                "Could not allow: the request lists no resolved address. Decide in APEX."
                     .to_string()
             }
             DecideOutcome::Other(e) => {
@@ -317,7 +317,7 @@ impl ChatBridgeApprovals {
                     "{tag} decide approval request {} from chat {}: {e}",
                     a.pending_id, req.chat_id
                 );
-                "Could not record the decision. Decide in ARTEX.".to_string()
+                "Could not record the decision. Decide in APEX.".to_string()
             }
         };
         CallbackReply {
@@ -1696,7 +1696,7 @@ mod tests {
         tick();
         let edit = tr.edits.lock().get(&msg2_id).cloned().unwrap_or_default();
         assert!(
-            edit.contains("Decided in ARTEX: blocked"),
+            edit.contains("Decided in APEX: blocked"),
             "edit after a web decision = {edit:?}"
         );
         let reply = ap.press(&press_req("100", CHAT_TYPE_PRIVATE, &data2, &msg2_id));
@@ -1812,7 +1812,7 @@ mod tests {
         let msg = tr.buttons.lock()[0].1.clone();
         fake.rows.lock()[0].expires = Utc::now() - chrono::Duration::seconds(1);
         ap.close(KIND, &tr, &ConfigMap::new());
-        assert!(tr.edits.lock()[&msg].ends_with("The buttons expired. Decide in ARTEX."));
+        assert!(tr.edits.lock()[&msg].ends_with("The buttons expired. Decide in APEX."));
         assert_eq!(fake.rows.lock()[0].closed_by.as_deref(), Some("expired"));
         // A row that never got a message is closed without an edit.
         fake.add_pending(2, serde_json::json!({ "command": "id" }));
@@ -1851,10 +1851,10 @@ mod tests {
             "{m}"
         );
         assert!(!m.contains("Details:"));
-        *fake.base.lock() = "https://artex.example/".into();
+        *fake.base.lock() = "https://apex.example/".into();
         assert!(
             ap.approval_message(&p, false)
-                .contains("\nDetails: https://artex.example/system/intercept/approvals\n")
+                .contains("\nDetails: https://apex.example/system/intercept/approvals\n")
         );
         // An empty `{}` request is not shown even with excerpts on.
         let empty = ChatBridgePush {

@@ -59,7 +59,7 @@ pub fn current_build_info() -> BuildInfo {
     }
 }
 
-/// Optional update check (disabled unless `ARTEX_UPDATE_CHECK` is enabled).
+/// Optional update check (disabled unless `APEX_UPDATE_CHECK` is enabled).
 pub async fn newer_version(_current: &str) -> String {
     String::new()
 }

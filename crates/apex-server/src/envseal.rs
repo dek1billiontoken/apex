@@ -4,7 +4,7 @@ use tracing::warn;
 use crate::env_scrub::{is_secret_name, without_secret_env, SECRET_ENV};
 
 /// Inherited descriptor name that carries the sealed values across re-exec.
-pub const SEAL_FD_ENV: &str = "ARTEX_SEALED_FD";
+pub const SEAL_FD_ENV: &str = "APEX_SEALED_FD";
 
 /// Keeps the handoff well inside a pipe buffer (64 KiB on Linux) so the write
 /// before exec never blocks.
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn encode_and_decode_sealed_env_roundtrip() {
         let kvs = vec![
-            "ARTEX_PG_DSN=postgres://u:p@host/db".to_string(),
+            "APEX_PG_DSN=postgres://u:p@host/db".to_string(),
             "OPENAI_API_KEY=sk-123".to_string(),
         ];
         let encoded = encode_sealed_env(&kvs);
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn decode_sealed_env_rejects_unterminated_and_non_secret_names() {
-        assert!(decode_sealed_env(b"ARTEX_PG_DSN=foo").is_err());
+        assert!(decode_sealed_env(b"APEX_PG_DSN=foo").is_err());
         assert!(decode_sealed_env(b"NOT_A_SECRET=foo\0").is_err());
         assert!(decode_sealed_env(b"NO_EQUALS\0").is_err());
     }

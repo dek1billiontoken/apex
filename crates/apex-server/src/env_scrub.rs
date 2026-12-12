@@ -1,21 +1,21 @@
 /// Credentials read from the environment only at startup:
-/// `ARTEX_PG_DSN` and `ARTEX_PG_PASSWORD` by Manager, `ARTEX_SECRET_KEY`,
-/// LLM API keys and custom headers, `ARTEX_LLM_PROXY` and `ARTEX_LLM_BASE_URL`
+/// `APEX_PG_DSN` and `APEX_PG_PASSWORD` by Manager, `APEX_SECRET_KEY`,
+/// LLM API keys and custom headers, `APEX_LLM_PROXY` and `APEX_LLM_BASE_URL`
 /// (both can carry credentials in userinfo), archive S3 credentials, and
 /// standard AWS SDK environment credentials.
 pub const SECRET_ENV: &[&str] = &[
-    "ARTEX_PG_DSN",
-    "ARTEX_PG_PASSWORD",
-    "ARTEX_SECRET_KEY",
+    "APEX_PG_DSN",
+    "APEX_PG_PASSWORD",
+    "APEX_SECRET_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
-    "ARTEX_LLM_API_KEY",
-    "ARTEX_LLM_CUSTOM_HEADERS",
-    "ARTEX_LLM_PROXY",
-    "ARTEX_LLM_BASE_URL",
-    "ARTEX_ARCHIVE_S3_ACCESS_KEY_ID",
-    "ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY",
-    "ARTEX_ARCHIVE_S3_SESSION_TOKEN",
+    "APEX_LLM_API_KEY",
+    "APEX_LLM_CUSTOM_HEADERS",
+    "APEX_LLM_PROXY",
+    "APEX_LLM_BASE_URL",
+    "APEX_ARCHIVE_S3_ACCESS_KEY_ID",
+    "APEX_ARCHIVE_S3_SECRET_ACCESS_KEY",
+    "APEX_ARCHIVE_S3_SESSION_TOKEN",
     "AWS_ACCESS_KEY_ID",
     "AWS_ACCESS_KEY",
     "AWS_SECRET_ACCESS_KEY",
@@ -81,7 +81,7 @@ mod tests {
             }
         }
         unsafe {
-            std::env::set_var("ARTEX_SCRUB_KEEP", "kept");
+            std::env::set_var("APEX_SCRUB_KEEP", "kept");
         }
 
         scrub_secret_env();
@@ -105,12 +105,12 @@ mod tests {
             );
         }
         assert!(
-            env_str.contains("\nARTEX_SCRUB_KEEP=kept\n"),
+            env_str.contains("\nAPEX_SCRUB_KEEP=kept\n"),
             "non-secret variable did not reach the child process"
         );
 
         unsafe {
-            std::env::remove_var("ARTEX_SCRUB_KEEP");
+            std::env::remove_var("APEX_SCRUB_KEEP");
             for (k, val) in saved {
                 if let Some(v) = val {
                     std::env::set_var(k, v);
@@ -123,15 +123,15 @@ mod tests {
 
     #[test]
     fn secret_env_covers_gateway_and_credential_urls() {
-        assert!(is_secret_name("ARTEX_LLM_API_KEY"));
-        assert!(is_secret_name("ARTEX_LLM_CUSTOM_HEADERS"));
-        assert!(is_secret_name("ARTEX_LLM_PROXY"));
-        assert!(is_secret_name("ARTEX_LLM_BASE_URL"));
+        assert!(is_secret_name("APEX_LLM_API_KEY"));
+        assert!(is_secret_name("APEX_LLM_CUSTOM_HEADERS"));
+        assert!(is_secret_name("APEX_LLM_PROXY"));
+        assert!(is_secret_name("APEX_LLM_BASE_URL"));
 
         let input = vec![
             "PATH=/usr/bin".to_string(),
-            "ARTEX_PG_DSN=postgres://u:p@host/db".to_string(),
-            "ARTEX_LLM_PROXY=http://proxyuser:proxypass@proxy.internal:3128".to_string(),
+            "APEX_PG_DSN=postgres://u:p@host/db".to_string(),
+            "APEX_LLM_PROXY=http://proxyuser:proxypass@proxy.internal:3128".to_string(),
             "HOME=/home/user".to_string(),
         ];
         let filtered = without_secret_env(&input);

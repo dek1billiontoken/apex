@@ -1,7 +1,7 @@
 //! Live runtime Skills loader, path-confined reference reader, prompt catalog
 //! formatter, and `CoreTool` implementations (`Skill` and `list_skills`).
 //!
-//! Matches ARTEX's skill conventions (`crates/apex-agent/src/deferred.rs`,
+//! Matches APEX's skill conventions (`crates/apex-agent/src/deferred.rs`,
 //! `toolrag.rs`, and `crates/apex-db/src/skill_usage.rs`):
 //! * `Skill` loads a skill's `SKILL.md` instructions (or a bundled reference
 //!   file via `file`) on demand, optionally invokes an unlock hook, and
@@ -28,7 +28,7 @@ use tracing::warn;
 
 use crate::tool_registry::{RunScope, ToolDescriptor};
 
-/// Primary ARTEX skill tool name (matches `apex-agent/src/deferred.rs` and `toolrag.rs`).
+/// Primary APEX skill tool name (matches `apex-agent/src/deferred.rs` and `toolrag.rs`).
 pub const SKILL_TOOL_NAME: &str = "Skill";
 
 /// Companion skill catalog discovery tool name.
@@ -589,7 +589,7 @@ pub fn format_skills_catalog(skills: &[SkillMeta]) -> String {
     out
 }
 
-/// Formats the compact ARTEX skill-index block using `apex_agent::deferred::skill_index_block`.
+/// Formats the compact APEX skill-index block using `apex_agent::deferred::skill_index_block`.
 pub fn format_skill_index_block(skills: &[SkillMeta]) -> String {
     let names: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
     skill_index_block(&names)
@@ -644,7 +644,7 @@ pub async fn resolve_allowed_skills_from_db(db: &DB, agent_key: &str) -> Option<
 /// unlocking skill-gated deferred MCP tools).
 pub type OnSkillUnlock = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Live `CoreTool` implementing ARTEX's `Skill` tool.
+/// Live `CoreTool` implementing APEX's `Skill` tool.
 pub struct SkillTool {
     skill_dir: PathBuf,
     db: Option<Arc<DB>>,

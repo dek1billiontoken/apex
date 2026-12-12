@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use crate::middleware::console_headers;
 
 /// Fallback handler for non-`/api/` routes.
-/// Serves static files from `ARTEX_WEBUI_DIR` (if configured) with gzip + ETag +
+/// Serves static files from `APEX_WEBUI_DIR` (if configured) with gzip + ETag +
 /// immutable caching for `/_next/static/*`, or falls back to SPA `index.html`,
 /// or returns 404 when no static UI directory is present (e.g. `next dev` mode).
 pub async fn webui_fallback(req: Request) -> Response {
@@ -28,7 +28,7 @@ pub async fn webui_fallback(req: Request) -> Response {
         .and_then(|v| v.to_str().ok())
         .map(|s| s.trim().to_string());
 
-    let webui_dir = std::env::var("ARTEX_WEBUI_DIR")
+    let webui_dir = std::env::var("APEX_WEBUI_DIR")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
