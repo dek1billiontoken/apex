@@ -1,10 +1,44 @@
 import type { LLMCachePolicy, LLMPolicyInput } from "@/lib/types";
-// Real backend client. /api/* is proxied to the Go backend (next.config rewrites).
+// Real backend client. /api/* is proxied to the APEX backend (next.config rewrites).
 // Returns the domain types in lib/types.ts. Shapes match the backend handlers;
 // a few fields the backend serializes differently (e.g. created_at as a unix int)
 // are passed through and formatted at the call site.
 
 import { t } from "@/i18n";
+import {
+  normalizeActiveTask,
+  normalizeActivityHistoryResp,
+  normalizeActivityResp,
+  normalizeArchiveBatch,
+  normalizeAssetsList,
+  normalizeAudit,
+  normalizeChangePasswordResp,
+  normalizeCommandsResp,
+  normalizeDeepenFinding,
+  normalizeDetectPython,
+  normalizeExplorationNodesPage,
+  normalizeFinding,
+  normalizeFindingAssetTree,
+  normalizeFindingGroupsPage,
+  normalizeFindingsPage,
+  normalizeGC,
+  normalizeHARExportHeaders,
+  normalizeIntentsPage,
+  normalizeLLMRecordsResp,
+  normalizeMainSessions,
+  normalizeNotifyDeliveries,
+  normalizeStartFindingRetest,
+  normalizeTaskArchivesPage,
+  normalizeTaskGoal,
+  normalizeTaskGoals,
+  normalizeTaskList,
+  normalizeTokenStats,
+  normalizeTrafficHooksResp,
+  normalizeTrafficResp,
+  normalizeWorkspaceListing,
+  toNumericIds,
+  unwrapList,
+} from "@/lib/api-compat";
 import { ApiError, apiFetch, errorMessage, getToken } from "@/lib/api-fetch";
 import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
@@ -198,7 +232,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
 // a reusable session token never becomes part of the URL.
 // mockReport returns a canned Markdown report for the demo.
 function mockReport(_task?: string): string {
-  return `# ARTEX Penetration Test Report — Acme Corp
+  return `# APEX Penetration Test Report — Acme Corp
 
 ## Overview
 - Scope: acme.com (incl. www / admin / api / shop / vpn subdomains)
@@ -354,14 +388,15 @@ export const api = {
   initPassword: (password: string, setupToken: string) =>
     post<{ token: string }>("/auth/init", { password, setup_token: setupToken }),
   changePassword: (oldPassword: string, newPassword: string) =>
-    post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+    post<unknown>("/auth/change-password", {
+      old_password: oldPassword,
+      current_password: oldPassword,
+      new_password: newPassword,
+    }).then(normalizeChangePasswordResp),
 
   // ---- tasks ----
   tasks: (companyId: number | null = null) =>
-    get<{ tasks: Task[]; active: string }>(`/tasks${companyId ? `?company=${companyId}` : ""}`).then((r) => ({
-      tasks: arr(r.tasks),
-      active: r.active ?? "",
-    })),
+    get<unknown>(`/tasks${companyId ? `?company=${companyId}` : ""}`).then(normalizeTaskList),
   task: (id: string) => get<Task>(`/tasks/${encodeURIComponent(id)}`),
   createTask: (input: {
     name?: string;
@@ -397,7 +432,7 @@ export const api = {
       credentials: input.credentials ?? [], // test accounts declared at creation; an empty password = the agent generates and records it (#3)
       target_gate: input.targetGate, // undefined is dropped by JSON.stringify: the backend then defaults it on for scoped tasks
     }),
-  taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
+  taskCategories: () => get<unknown>("/task-categories").then((r) => unwrapList<TaskCategory>(r, "categories")),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   setTaskTargetGate: (id: string, targetGate: boolean) => patch<Task>(`/tasks/${id}`, { target_gate: targetGate }),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
@@ -412,12 +447,14 @@ export const api = {
   updateTaskCategory: (taskId: string, categoryId?: number) =>
     patch<Task>(`/tasks/${taskId}/category`, { category_id: categoryId ?? null }),
   // omitting categoryId / undefined = move out of the category (the backend receives null)
-  updateTasksCategory: (taskIds: string[], categoryId?: number) =>
-    post<{ items: BatchCategoryItem[]; category: TaskCategory | null }>("/tasks/category/batch", {
-      task_ids: taskIds,
+  updateTasksCategory: (taskIds: string[], categoryId?: number) => {
+    const numericIds = toNumericIds(taskIds);
+    return post<{ items: BatchCategoryItem[]; category: TaskCategory | null } | undefined>("/tasks/category/batch", {
+      task_ids: numericIds.length === taskIds.length ? numericIds : taskIds,
       category_id: categoryId ?? null,
-    }),
-  taskTemplates: () => get<{ templates: TaskTemplate[] }>("/task-templates").then((r) => arr(r.templates)),
+    }).then((r) => r ?? { items: [], category: null });
+  },
+  taskTemplates: () => get<unknown>("/task-templates").then((r) => unwrapList<TaskTemplate>(r, "templates")),
   createTaskTemplate: (
     input: Pick<TaskTemplate, "name" | "description" | "goal" | "category_id" | "intercept_rules">,
   ) => post<TaskTemplate>("/task-templates", input),
@@ -465,21 +502,24 @@ export const api = {
     query.set("size", String(input?.size ?? 20));
     if (input?.q) query.set("q", input.q);
     if (input?.state) query.set("state", input.state);
-    return get<TaskArchivePage>(`/task-archives?${query.toString()}`).then((response) => ({
-      ...response,
-      items: arr(response.items),
-    }));
+    return get<unknown>(`/task-archives?${query.toString()}`).then((response) =>
+      normalizeTaskArchivesPage(response, input?.page ?? 1, input?.size ?? 20),
+    );
   },
   taskArchive: (id: number) => get<TaskArchive>(`/task-archives/${id}`),
   archiveTask: (id: string) => post<TaskArchive>(`/tasks/${id}/archive`),
   archiveTasks: (taskIds: string[]) =>
-    post<{ items: ArchiveBatchItem[] }>("/tasks/archive/batch", { task_ids: taskIds }),
+    post<unknown>("/tasks/archive/batch", { task_ids: taskIds, ids: toNumericIds(taskIds) }).then(normalizeArchiveBatch),
   restoreTaskArchive: (id: number) => post<TaskArchive>(`/task-archives/${id}/restore`),
   restoreTaskArchives: (archiveIds: number[]) =>
-    post<{ items: ArchiveBatchItem[] }>("/task-archives/restore/batch", { archive_ids: archiveIds }),
+    post<unknown>("/task-archives/restore/batch", { archive_ids: archiveIds, ids: archiveIds }).then(
+      normalizeArchiveBatch,
+    ),
   deleteTaskArchive: (id: number) => del<TaskArchive>(`/task-archives/${id}`),
   deleteTaskArchives: (archiveIds: number[]) =>
-    post<{ items: ArchiveBatchItem[] }>("/task-archives/delete/batch", { archive_ids: archiveIds }),
+    post<unknown>("/task-archives/delete/batch", { archive_ids: archiveIds, ids: archiveIds }).then(
+      normalizeArchiveBatch,
+    ),
   controlIntent: (
     taskId: string,
     intentId: string,
@@ -506,7 +546,7 @@ export const api = {
     post<{ id: string; reopened: number }>(`/tasks/${taskId}/intents/${intentId}/rerun`),
   // Batch-rerun every blocked intent of this task (one-click retry all when a single network/LLM outage blocked several).
   rerunBlocked: (taskId: string) => post<{ id: string; reopened: number }>(`/tasks/${taskId}/intents/rerun-blocked`),
-  setActive: (id: string) => post<{ active: string }>("/active", { id }),
+  setActive: (id: string) => post<unknown>("/active", { id, task_id: Number(id) || null }).then(normalizeActiveTask),
   // ---- stats ----
   stats: (task?: string) => get<Stats>(`/stats${tq(task)}`),
   // Asset test coverage (rough estimate, for reference): share of in-scope assets touched by facts + total/tested per type.
@@ -529,21 +569,31 @@ export const api = {
   // ---- Goal management (overview) ----
   // All goals of this task (text/vulnclass/state).
   taskGoals: (id: string) =>
-    get<{ goals: TaskGoal[] | null }>(`/tasks/${id}/goals`).then((response) => ({ goals: arr(response.goals) })),
+    get<unknown>(`/tasks/${id}/goals`).then((response) => ({ goals: normalizeTaskGoals(response) })),
   // Manually add a goal: write it into the graph, notify the planner, revive the task.
   addGoal: (id: string, text: string, vulnclass?: string) =>
-    post<TaskGoal>(`/tasks/${id}/goals`, { text, vulnclass: vulnclass ?? "" }),
+    post<unknown>(`/tasks/${id}/goals`, {
+      text,
+      title: text,
+      vulnclass: vulnclass ?? "",
+      description: vulnclass ?? "",
+    }).then(normalizeTaskGoal),
   // Manually edit goal text (and vulnclass): notify the planner it changed "from old to new", revive the task.
   updateGoal: (id: string, goalId: string, text: string, vulnclass?: string) =>
-    patch<TaskGoal>(`/tasks/${id}/goals/${goalId}`, { text, vulnclass: vulnclass ?? "" }),
+    patch<unknown>(`/tasks/${id}/goals/${goalId}`, {
+      text,
+      title: text,
+      vulnclass: vulnclass ?? "",
+      description: vulnclass ?? "",
+    }).then(normalizeTaskGoal),
   // Manually delete a goal (hard delete): notify the planner; deleting does not revive the task.
   deleteGoal: (id: string, goalId: string) => del<{ ok: boolean }>(`/tasks/${id}/goals/${goalId}`),
 
   // ---- Operation constraints management (overview) ----
   // All operation constraints of this task (allow/deny).
   taskConstraints: (id: string) =>
-    get<{ constraints: TaskConstraint[] | null }>(`/tasks/${id}/constraints`).then((response) => ({
-      constraints: arr(response.constraints),
+    get<unknown>(`/tasks/${id}/constraints`).then((response) => ({
+      constraints: unwrapList<TaskConstraint>(response, "constraints"),
     })),
   // Add a constraint (no planner notification; the next planning round reads it naturally).
   addConstraint: (id: string, text: string, kind: TaskConstraint["kind"]) =>
@@ -557,7 +607,7 @@ export const api = {
 
   // ---- Task-level asset interception/allow rules (overview) ----
   taskInterceptRules: (id: string) =>
-    get<{ rules: AssetInterceptRule[] | null }>(`/tasks/${id}/intercept-rules`).then((r) => arr(r.rules)),
+    get<unknown>(`/tasks/${id}/intercept-rules`).then((r) => unwrapList<AssetInterceptRule>(r, "rules")),
   createTaskInterceptRule: (id: string, rule: AssetInterceptRuleInput) =>
     post<AssetInterceptRule>(`/tasks/${id}/intercept-rules`, rule),
   updateTaskInterceptRule: (id: string, ruleId: number, rule: AssetInterceptRuleInput) =>
@@ -568,19 +618,19 @@ export const api = {
     post<{ ok: boolean; enabled: boolean }>(`/tasks/${id}/intercept-rules/${ruleId}/toggle`, { enabled }),
 
   // Test scope list of this task (including scopes inherited from source tasks).
-  taskScope: (id: string) => get<{ scope: TaskScopeRow[] }>(`/tasks/${id}/scope`),
+  taskScope: (id: string) => get<unknown>(`/tasks/${id}/scope`).then((r) => ({ scope: unwrapList<TaskScopeRow>(r, "scope") })),
   // Enforced sandbox egress allowlist + recent proxy decisions of this task (degraded reads stay 200).
   taskEgress: (id: string) => get<TaskEgressView>(`/tasks/${id}/egress`),
   // Manually add one test scope row (kind=company/root_domain/subdomain/ip/cidr).
   addTaskScope: (id: string, kind: string, value: string, reason?: string) =>
-    post<TaskScopeRow>(`/tasks/${id}/scope`, { kind, value, reason }),
+    post<TaskScopeRow>(`/tasks/${id}/scope`, { kind, value, reason, note: reason ?? "" }),
   // Delete one test scope row of this task.
   deleteTaskScope: (id: string, scopeId: number) => del<{ ok: boolean }>(`/tasks/${id}/scope/${scopeId}`),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 
   // ---- workspace file manager (workDir) ----
-  workspaceList: (path = "") => get<WorkspaceListing>(`/workspace/list?path=${encodeURIComponent(path)}`),
+  workspaceList: (path = "") => get<unknown>(`/workspace/list?path=${encodeURIComponent(path)}`).then((r) => normalizeWorkspaceListing(r, path)),
   workspaceRead: (path: string) => get<WorkspaceFile>(`/workspace/read?path=${encodeURIComponent(path)}`),
   workspaceWrite: (path: string, content: string) =>
     post<{ ok: boolean; path: string }>(`/workspace/write`, { path, content }),
@@ -647,28 +697,28 @@ export const api = {
   // ---- assets ----
   // Server-side paginated: pass limit/offset, get back the page + full match total.
   assets: (type = "", limit = 50, offset = 0, companyId: number | null = null) =>
-    get<{ count: number; total: number; assets: Asset[] }>(
+    get<unknown>(
       `/assets?type=${type}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
-    ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
+    ).then(normalizeAssetsList),
   searchAssets: (dsl: string, type = "", limit = 50, offset = 0, companyId: number | null = null) =>
-    get<{ count: number; total: number; assets: Asset[] }>(
+    get<unknown>(
       `/assets?dsl=${encodeURIComponent(dsl)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=${limit}&offset=${offset}${companyId ? `&company_id=${companyId}` : ""}`,
-    ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
+    ).then(normalizeAssetsList),
   assetCounts: (taskId = "") =>
     get<Record<string, number>>(`/assets/counts${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`),
   deleteAssets: (ids: number[]) =>
     http<{ deleted: number }>("/assets", { method: "DELETE", body: JSON.stringify({ ids }) }),
   // task-scoped view of the same endpoint — server-side paginated like `assets`
   taskAssets: (taskId: string, type = "", limit = 50, offset = 0) =>
-    get<{ count: number; total: number; assets: Asset[] }>(
+    get<unknown>(
       `/assets?task_id=${encodeURIComponent(taskId)}&type=${encodeURIComponent(type)}&limit=${limit}&offset=${offset}`,
-    ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
+    ).then(normalizeAssetsList),
   // DSL search scoped to a task — the backend forces the task_id filter, so it
   // always stays within that task's assets (same DSL grammar as `searchAssets`).
   searchTaskAssets: (taskId: string, dsl: string, type = "", limit = 50, offset = 0) =>
-    get<{ count: number; total: number; assets: Asset[] }>(
+    get<unknown>(
       `/assets?task_id=${encodeURIComponent(taskId)}&dsl=${encodeURIComponent(dsl)}&type=${encodeURIComponent(type)}&limit=${limit}&offset=${offset}`,
-    ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
+    ).then(normalizeAssetsList),
   attachTaskAssets: (taskId: string, assetIds: number[], sourceSummary: string) =>
     post<TaskAssetMutation>(`/tasks/${taskId}/assets`, {
       asset_ids: assetIds,
@@ -678,7 +728,7 @@ export const api = {
     post<TaskAssetScopeMutation>(`/tasks/${taskId}/assets`, { scope }),
   detachTaskAsset: (taskId: string, assetId: number) => del<{ detached: number }>(`/tasks/${taskId}/assets/${assetId}`),
   taskIntentAssets: (taskId: string) =>
-    get<{ assets: IntentAsset[] }>(`/tasks/${taskId}/intent-assets`).then((r) => arr(r.assets)),
+    get<unknown>(`/tasks/${taskId}/intent-assets`).then((r) => unwrapList<IntentAsset>(r, "assets")),
 
   // ---- companies (company + asset scope; the single source of ownership) ----
   companies: () => get<Company[]>("/companies").then(arr),
@@ -714,24 +764,31 @@ export const api = {
     if (task) p.set("task", task);
     if (company) p.set("company", company);
     const qs = p.toString();
-    return get<Finding[]>(`/exploration/findings${qs ? `?${qs}` : ""}`).then(arr);
+    return get<unknown>(`/exploration/findings${qs ? `?${qs}` : ""}`).then((r) => unwrapList<unknown>(r, "items", "findings").map(normalizeFinding));
   },
   findingsPage: (q: FindingQuery) => {
     const p = findingFilterParams(q);
     p.set("page", String(q.page));
     p.set("limit", String(q.pageSize));
-    return get<FindingsPage>(`/exploration/findings?${p.toString()}`);
+    return get<unknown>(`/exploration/findings?${p.toString()}`).then((r) =>
+      normalizeFindingsPage(r, q.page, q.pageSize),
+    );
   },
   findingGroups: (q: FindingQuery) => {
     const p = findingFilterParams(q);
     p.set("page", String(q.page));
     p.set("limit", String(q.pageSize));
-    return get<FindingGroupsPage>(`/exploration/findings/groups?${p.toString()}`);
+    p.set("page_size", String(q.pageSize));
+    return get<unknown>(`/exploration/findings/groups?${p.toString()}`).then((r) =>
+      normalizeFindingGroupsPage(r, q.page, q.pageSize),
+    );
   },
   // findingAssetTree fetches the left-side tree of the "by asset" view: only assets with
   // findings and their ancestors, nodes carrying subtree aggregate counts. Not paginated — the tree is a navigation structure, fetched in one go.
   findingAssetTree: (q: Omit<FindingQuery, "page" | "pageSize">) =>
-    get<FindingAssetTree>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`),
+    get<unknown>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`).then(
+      normalizeFindingAssetTree,
+    ),
   findingStats: (company?: string) =>
     get<FindingStats>(`/exploration/findings/stats${company ? `?company=${encodeURIComponent(company)}` : ""}`),
   // exportFindings triggers the findings page export and downloads the file. scope=selected
@@ -765,9 +822,9 @@ export const api = {
     URL.revokeObjectURL(url);
   },
   getFinding: (id: string, contextTaskId?: string) =>
-    get<Finding>(
+    get<unknown>(
       `/exploration/findings/${id}${contextTaskId ? `?context_task=${encodeURIComponent(contextTaskId)}` : ""}`,
-    ),
+    ).then(normalizeFinding),
   findingTraffic: (id: string, contextTask?: string) =>
     get<FindingTraffic>(
       `/exploration/findings/${id}/traffic${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
@@ -861,30 +918,32 @@ export const api = {
       status?: FindingStatus;
       report_state?: FindingReportState;
     },
-  ) => patch<Finding>(`/exploration/findings/${id}`, fields),
+  ) =>
+    patch<unknown>(`/exploration/findings/${id}`, {
+      ...fields,
+      ...(fields.vulnclass !== undefined ? { vuln_class: fields.vulnclass } : {}),
+    }).then(normalizeFinding),
   // Delete a vulnerability: removes the findings record + the source exploration node (gone from the findings list, the task findings tab, and the exploration graph together).
   deleteFinding: (id: string) => del<{ deleted: boolean; id: number }>(`/exploration/findings/${id}`),
   findingRetests: (id: string) =>
-    get<{ retests: FindingRetest[] }>(`/exploration/findings/${encodeURIComponent(id)}/retests`).then((r) =>
-      arr(r.retests),
+    get<unknown>(`/exploration/findings/${encodeURIComponent(id)}/retests`).then((r) =>
+      unwrapList<FindingRetest>(r, "retests"),
     ),
   activeFindingRetests: () =>
-    get<{ retests: ActiveFindingRetest[] }>("/exploration/findings/retests/active").then((r) => arr(r.retests)),
+    get<unknown>("/exploration/findings/retests/active").then((r) => unwrapList<ActiveFindingRetest>(r, "retests")),
   startFindingRetest: (id: string, notes: string) =>
-    post<{ retest: FindingRetest; created: boolean }>(`/exploration/findings/${encodeURIComponent(id)}/retests`, {
+    post<unknown>(`/exploration/findings/${encodeURIComponent(id)}/retests`, {
       notes,
-    }),
+      note: notes,
+    }).then(normalizeStartFindingRetest),
   deepenFinding: (id: string, description: string) =>
-    post<FindingDeepenResponse>(`/exploration/findings/${id}/deepen`, { description }),
+    post<unknown>(`/exploration/findings/${id}/deepen`, {
+      description,
+      goal: description,
+    }).then(normalizeDeepenFinding),
   intents: (task?: string) => get<TaskNode[]>(`/exploration/intents${tq(task)}`).then(arr),
   tokenStats: (task?: string) =>
-    get<{ workers: TokenUsage[]; sessions: SessionTokenUsage[]; total: TokenTotal }>(
-      `/exploration/tokens${tq(task)}`,
-    ).then((r) => ({
-      workers: arr(r.workers),
-      sessions: arr(r.sessions),
-      total: r.total,
-    })),
+    get<unknown>(`/exploration/tokens${tq(task)}`).then(normalizeTokenStats),
   tokenDaily: (days = 30) => get<DailyTokenBucket[]>(`/tokens/daily?days=${days}`).then(arr),
   conversationTokens: () =>
     get<ConvTokenSummary[]>("/tokens/conversations")
@@ -901,15 +960,9 @@ export const api = {
     if (query.states?.length) q.set("state", query.states.join(","));
     if (query.q?.trim()) q.set("q", query.q.trim());
     if (query.order === "asc") q.set("order", "asc");
-    return get<ExplorationNodePage>(`/exploration/nodes?${q.toString()}`).then((r) => ({
-      items: arr(r.items),
-      total: r.total ?? 0,
-      page: r.page ?? 1,
-      size: r.size ?? query.size ?? 20,
-      edges: arr(r.edges),
-      refs: r.refs ?? {},
-      assets: r.assets ?? {},
-    }));
+    return get<unknown>(`/exploration/nodes?${q.toString()}`).then((r) =>
+      normalizeExplorationNodesPage(r, query.page ?? 1, query.size ?? 20),
+    );
   },
   activity: (task?: string, opts?: { intent?: string; since?: number; limit?: number }) => {
     const q = new URLSearchParams();
@@ -917,10 +970,7 @@ export const api = {
     if (opts?.intent) q.set("intent", opts.intent);
     if (opts?.since) q.set("since", String(opts.since));
     if (opts?.limit) q.set("limit", String(opts.limit));
-    return get<{ items: Activity[]; cursor: number }>(`/exploration/activity?${q.toString()}`).then((r) => ({
-      items: arr(r.items),
-      cursor: r.cursor ?? 0,
-    }));
+    return get<unknown>(`/exploration/activity?${q.toString()}`).then(normalizeActivityResp);
   },
   activityDetail: (id: number, task?: string) => get<{ detail: string }>(`/exploration/activity/${id}${tq(task)}`),
   // Reverse-paginated session history. session = "main" | "plan" | "intent:<id>".
@@ -932,14 +982,10 @@ export const api = {
     const q = new URLSearchParams({ session, limit: String(limit) });
     if (task) q.set("task", task);
     if (before > 0) q.set("before", String(before));
-    return get<{ items: Activity[]; snapshot_cursor: number; earliest_cursor: number; has_more: boolean }>(
-      `/exploration/activity/history?${q.toString()}`,
-    ).then((r) => ({
-      items: arr(r.items),
-      snapshotCursor: r.snapshot_cursor ?? 0,
-      earliestCursor: r.earliest_cursor ?? 0,
-      hasMore: !!r.has_more,
-    }));
+    if (before > 0) q.set("before_id", String(before));
+    return get<unknown>(`/exploration/activity/history?${q.toString()}`).then((r) =>
+      normalizeActivityHistoryResp(r, limit),
+    );
   },
   // Paged worker (intent) session list — reaches past the legacy fixed 300 cap.
   // before=0 → newest page; before=<id> → older page. has_more = older intents exist.
@@ -948,24 +994,19 @@ export const api = {
     if (task) q.set("task", task);
     q.set("before", String(before > 0 ? before : 0));
     q.set("page", "1"); // marker so the backend returns the paged {items,has_more} shape
-    return get<{ items: TaskNode[]; has_more: boolean }>(`/exploration/intents?${q.toString()}`).then((r) => ({
-      items: arr(r.items),
-      hasMore: !!r.has_more,
-    }));
+    return get<unknown>(`/exploration/intents?${q.toString()}`).then((r) => normalizeIntentsPage(r, limit));
   },
 
   // Main-agent conversation segments of a task. Each segment is a resettable session
   // (clean transcript/context) over the same task; `current` is the writable one.
   mainSessions: (task: string) =>
-    get<{ sessions: { seq: number; created_at: string }[]; current: number }>(
-      `/exploration/main-sessions${tq(task)}`,
-    ).then((r) => ({ sessions: arr(r.sessions), current: r.current ?? 0 })),
+    get<unknown>(`/exploration/main-sessions${tq(task)}`).then(normalizeMainSessions),
   // Start a fresh main-agent session segment (does not touch the task's graph/assets/goal).
   newMainSession: (task: string) =>
     post<{ seq: number; created_at: string; current: number }>(`/exploration/main-session/new${tq(task)}`),
 
   // ---- traffic / audit / report / chat ----
-  audit: (task?: string) => get<Audit>(`/audit${tq(task)}`),
+  audit: (task?: string) => get<unknown>(`/audit${tq(task)}`).then(normalizeAudit),
   traffic: (
     page = 0,
     size = 100,
@@ -984,11 +1025,11 @@ export const api = {
       company?: number | null;
     } = {},
   ) =>
-    get<TrafficResp>(
-      `/traffic?page=${page}&size=${size}` +
+    get<unknown>(
+      `/traffic?page=${page}&size=${size}&limit=${size}&offset=${page * size}` +
         (host ? `&host=${encodeURIComponent(host)}` : "") +
         (method && method !== "all" ? `&method=${encodeURIComponent(method)}` : "") +
-        (q ? `&q=${encodeURIComponent(q)}` : "") +
+        (q ? `&q=${encodeURIComponent(q)}&search=${encodeURIComponent(q)}` : "") +
         (opts.body ? `&body=${encodeURIComponent(opts.body)}` : "") +
         (opts.path ? `&path=${encodeURIComponent(opts.path)}` : "") +
         (opts.status && opts.status !== "all" ? `&status=${encodeURIComponent(opts.status)}` : "") +
@@ -998,7 +1039,7 @@ export const api = {
         (opts.sort ? `&sort=${encodeURIComponent(opts.sort)}` : "") +
         (opts.order ? `&order=${encodeURIComponent(opts.order)}` : "") +
         (opts.company ? `&company=${opts.company}` : ""),
-    ),
+    ).then(normalizeTrafficResp),
   trafficExchange: (id: string) => get<TrafficDetail>(`/traffic/exchange?id=${encodeURIComponent(id)}`),
   // One page of a WebSocket/SSE exchange's messages, in order.
   trafficStream: (id: string, offset = 0, limit = 50, direction: TrafficStreamDirection = "") =>
@@ -1069,21 +1110,20 @@ export const api = {
       throw new ApiError(t("HAR export failed: {error}", { error: msg }), r.status);
     }
     const blob = await r.blob();
-    const exported = Number(r.headers.get("X-ARTEX-HAR-Exported") ?? "0") || 0;
-    const matched = Number(r.headers.get("X-ARTEX-HAR-Matched") ?? "0") || 0;
-    const truncated = r.headers.get("X-ARTEX-HAR-Truncated") === "true";
-    const truncatedReason = r.headers.get("X-ARTEX-HAR-Truncated-Reason") ?? undefined;
+    const { exported, matched, truncated, truncatedReason } = normalizeHARExportHeaders((name) =>
+      r.headers.get(name),
+    );
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = "artex-traffic.har";
+    a.download = "apex-traffic.har";
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(objectUrl);
     return { exported, matched, truncated, truncatedReason };
   },
-  trafficHosts: () => get<{ hosts: TrafficHost[] }>(`/traffic/hosts`),
+  trafficHosts: () => get<unknown>(`/traffic/hosts`).then((r) => ({ hosts: unwrapList<TrafficHost>(r, "hosts") })),
   trafficDeleteHost: (host: string) => del<{ deleted: number }>(`/traffic?host=${encodeURIComponent(host)}`),
   trafficDeleteHosts: (hosts: string[]) => del<{ deleted: number }>(`/traffic/hosts`, { hosts }),
   // Purges every exchange and compacts the index; `reclaimed` is the bytes of
@@ -1091,13 +1131,13 @@ export const api = {
   trafficDeleteAll: () => del<{ deleted: number; reclaimed: number }>(`/traffic/all`),
 
   // ---- capture-proxy constrained Go tampering hooks (P4.2, admin-only) ----
-  trafficHooks: () => get<TamperHooksListResp>(`/traffic/hooks`),
+  trafficHooks: () => get<unknown>(`/traffic/hooks`).then(normalizeTrafficHooksResp),
   createTrafficHook: (body: TamperHookInput) => post<TamperHook>(`/traffic/hooks`, { ...body, enabled: false }),
   updateTrafficHook: (id: number, body: TamperHookInput) => put<TamperHook>(`/traffic/hooks/${id}`, body),
   deleteTrafficHook: (id: number) => del<{ deleted: boolean }>(`/traffic/hooks/${id}`),
   toggleTrafficHook: (id: number, enabled: boolean) => post<TamperHook>(`/traffic/hooks/${id}/toggle`, { enabled }),
-  trafficHookVersions: (id: number) => get<{ versions: TamperHookVersion[] }>(`/traffic/hooks/${id}/versions`),
-  rollbackTrafficHook: (id: number, version: number) => post<TamperHook>(`/traffic/hooks/${id}/rollback`, { version }),
+  trafficHookVersions: (id: number) => get<unknown>(`/traffic/hooks/${id}/versions`).then((r) => ({ versions: unwrapList<TamperHookVersion>(r, "versions") })),
+  rollbackTrafficHook: (id: number, version: number) => post<TamperHook>(`/traffic/hooks/${id}/rollback`, { version, version_id: version }),
   dryRunTrafficHook: (body: TamperDryRunRequest) => post<TamperDryRunResult>(`/traffic/hooks/dry-run`, body),
 
   // ---- app settings (runtime toggles) ----
@@ -1122,7 +1162,7 @@ export const api = {
   // Channels are multi-instance resources (several bots of the same kind, each with its own
   // filter rules), so they form their own group instead of the flat settings key/value store.
   notifyMeta: () => get<NotificationMeta>(`/notify/meta`),
-  notifyChannels: () => get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
+  notifyChannels: () => get<unknown>(`/notify/channels`).then((r) => unwrapList<NotificationChannel>(r, "channels")),
   notifyCreateChannel: (payload: {
     name: string;
     kind: string;
@@ -1154,9 +1194,9 @@ export const api = {
     if (q.state) p.set("state", q.state);
     p.set("page", String(q.page ?? 1));
     p.set("page_size", String(q.pageSize ?? 50));
-    return get<{ deliveries: NotificationDelivery[]; total: number; page: number; page_size: number }>(
-      `/notify/deliveries?${p.toString()}`,
-    ).then((r) => ({ ...r, deliveries: arr(r.deliveries) }));
+    return get<unknown>(`/notify/deliveries?${p.toString()}`).then((r) =>
+      normalizeNotifyDeliveries(r, q.page ?? 1, q.pageSize ?? 50),
+    );
   },
   notifyRetryDelivery: (id: number) => post<{ ok: boolean }>(`/notify/deliveries/${id}/retry`),
 
@@ -1218,7 +1258,7 @@ export const api = {
     return r.json() as Promise<{ attachments: ChatAttachment[] }>;
   },
   stopChat: (taskId: string) => post<{ status: string }>(`/tasks/${taskId}/chat/stop`, {}),
-  gc: (ttl = 86400) => post<{ removed: number }>(`/gc?ttl=${ttl}`, {}),
+  gc: (ttl = 86400) => post<unknown>(`/gc?ttl=${ttl}`, {}).then(normalizeGC),
 
   // ---- LLM ----
   getLLM: () =>
@@ -1323,7 +1363,7 @@ export const api = {
   // The pool chain's actual order + each profile's breaker state.
   llmPool: () => get<LLMPoolStatus>("/llm/pool"),
   // Clear the breaker so the next call retries this profile immediately; no id = clear all.
-  resetLLMPool: (id?: string) => post<LLMPoolStatus>("/llm/pool/reset", { id: id ? Number(id) : 0 }),
+  resetLLMPool: (id?: string) => post<LLMPoolStatus>("/llm/pool/reset", { id: id ? Number(id) : 0, profile_id: id ? Number(id) : undefined }),
   // Global retry policy (count + interval for each of the five layers). All zeros = built-in defaults everywhere.
   llmRetryPolicy: () => get<LLMRetryPolicy>("/llm/retry-policy"),
   saveLLMRetryPolicy: (p: LLMRetryPolicy) => post<LLMRetryPolicy>("/llm/retry-policy", p),
@@ -1337,7 +1377,7 @@ export const api = {
     }),
 
   // ---- agents ----
-  agents: () => get<{ agents: Agent[] }>("/agents").then((r) => arr(r.agents)),
+  agents: () => get<unknown>("/agents").then((r) => unwrapList<Agent>(r, "agents")),
   getAgent: (key: string) => get<AgentDetail>(`/agents/${key}`),
   createAgent: (key: string, name: string, description = "") => post<Agent>("/agents", { key, name, description }),
   updateAgent: (key: string, name: string, description = "") =>
@@ -1377,7 +1417,7 @@ export const api = {
     post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments }),
   stopConversation: (id: number) => post<{ status: string }>(`/conversations/${id}/stop`, {}),
   saveAgentPrompt: (key: string, template: string, note = "") =>
-    put<{ version: number }>(`/agents/${key}/prompt`, { template, note }),
+    put<{ version: number }>(`/agents/${key}/prompt`, { template, prompt: template, note }),
   resetAgentPrompt: (key: string) => post<{ version: number }>(`/agents/${key}/prompt/reset`, {}),
   // Wrap-up prompt (the settlement prompt for timeout/step exhaustion); an empty prompt
   // clears the override and uses the built-in default; omitting max_turns leaves it untouched, passing 0 uses the built-in default turn count
@@ -1395,7 +1435,7 @@ export const api = {
     ),
   // P3 triggers (custom agents only)
   agentTriggers: (key: string) =>
-    get<{ triggers: AgentTrigger[] }>(`/agents/${key}/triggers`).then((r) => arr(r.triggers)),
+    get<unknown>(`/agents/${key}/triggers`).then((r) => unwrapList<AgentTrigger>(r, "triggers")),
   createTrigger: (key: string, t: Omit<AgentTrigger, "id" | "agent_key" | "last_fire">) =>
     post<AgentTrigger>(`/agents/${key}/triggers`, t),
   updateTrigger: (id: number, t: Omit<AgentTrigger, "id" | "agent_key" | "last_fire">) =>
@@ -1415,17 +1455,17 @@ export const api = {
     },
   ) => put<{ ok: boolean }>(`/agents/${key}/config`, patch),
   agentPromptVersions: (key: string) =>
-    get<{ versions: PromptVersion[] }>(`/agents/${key}/prompts`).then((r) => arr(r.versions)),
+    get<unknown>(`/agents/${key}/prompts`).then((r) => unwrapList<PromptVersion>(r, "versions")),
   agentVariables: (key: string) =>
-    get<{ variables: PromptVar[] }>(`/agents/${key}/variables`).then((r) => arr(r.variables)),
+    get<unknown>(`/agents/${key}/variables`).then((r) => unwrapList<PromptVar>(r, "variables")),
   previewAgentPrompt: (key: string, template: string, sample?: Record<string, string>) =>
-    post<{ rendered: string; error?: string }>(`/agents/${key}/prompt/preview`, { template, sample }),
+    post<{ rendered: string; error?: string }>(`/agents/${key}/prompt/preview`, { template, prompt: template, sample }),
   getAgentVisibility: (key: string) => get<{ mcp: number[]; skill: string[] }>(`/agents/${key}/visibility`),
   setAgentVisibility: (key: string, mcp: number[], skill: string[]) =>
     put<{ ok: boolean }>(`/agents/${key}/visibility`, { mcp, skill }),
 
   // ---- tools (built-in tool catalog) ----
-  tools: () => get<{ tools: Tool[] }>("/tools").then((r) => arr(r.tools)),
+  tools: () => get<unknown>("/tools").then((r) => unwrapList<Tool>(r, "tools")),
   saveTool: (key: string, patch: Pick<Tool, "description" | "schema" | "agents" | "enabled">) =>
     put<{ ok: boolean }>(`/tools/${key}`, patch),
   resetTool: (key: string) => post<{ ok: boolean }>(`/tools/${key}/reset`, {}),
@@ -1444,14 +1484,14 @@ export const api = {
     exec: Record<string, unknown>;
     params: Record<string, unknown>;
   }) => post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
-  detectPython: () => post<{ python_interpreter: string }>("/settings/python/detect", {}),
+  detectPython: () => post<unknown>("/settings/python/detect", {}).then(normalizeDetectPython),
 
   // ---- mcp ----
-  mcpServers: () => get<{ servers: MCPServer[] }>("/mcp").then((r) => arr(r.servers)),
+  mcpServers: () => get<unknown>("/mcp").then((r) => unwrapList<MCPServer>(r, "servers")),
   saveMcpServer: (m: Partial<MCPServer>) => post<{ id: number }>("/mcp", m),
   deleteMcpServer: (id: number) => del<{ deleted: number }>(`/mcp/${id}`),
-  mcpTools: (id: number) => get<{ tools: MCPTool[] }>(`/mcp/${id}/tools`).then((r) => arr(r.tools)),
-  refreshMcpServer: (id: number) => post<{ tools: MCPTool[] }>(`/mcp/${id}/refresh`, {}).then((r) => arr(r.tools)),
+  mcpTools: (id: number) => get<unknown>(`/mcp/${id}/tools`).then((r) => unwrapList<MCPTool>(r, "tools")),
+  refreshMcpServer: (id: number) => post<unknown>(`/mcp/${id}/refresh`, {}).then((r) => unwrapList<MCPTool>(r, "tools")),
 
   // ---- asset sync (ScopeSentry data source) ----
   ssStatus: () =>
@@ -1483,7 +1523,7 @@ export const api = {
     }>("/sync/scopesentry/sync", body),
 
   // ---- skills (file system) ----
-  skills: () => get<{ skills: SkillItem[] }>("/skills").then((r) => arr(r.skills)),
+  skills: () => get<unknown>("/skills").then((r) => unwrapList<SkillItem>(r, "skills")),
   createSkill: (s: {
     name: string;
     description: string;
@@ -1512,16 +1552,16 @@ export const api = {
     meta: { mcps?: string[]; description?: string; license?: string; compatibility?: string },
   ) => put<{ ok: boolean }>(`/skills/${name}/meta`, meta),
   createSkillDir: (skill: string, path: string) => post<{ dir: string }>(`/skills/${skill}/dirs`, { path }),
-  skillFiles: (name: string) => get<{ files: string[] }>(`/skills/${name}/files`).then((r) => r.files),
+  skillFiles: (name: string) => get<unknown>(`/skills/${name}/files`).then((r) => unwrapList<string>(r, "files")),
   readSkillFile: (name: string, file: string) =>
     get<{ content: string; file: string }>(`/skills/${name}/files/${file}`).then((r) => r.content),
   writeSkillFile: (name: string, file: string, content: string) =>
     put<{ ok: boolean }>(`/skills/${name}/files/${file}`, { content }),
   deleteSkillPath: (skill: string, path: string) => del<{ deleted: string }>(`/skills/${skill}/files/${path}`),
   skillUsage: (name: string, limit = 50) =>
-    get<{ calls: SkillCall[] }>(`/skills/${name}/usage?limit=${limit}`).then((r) => arr(r.calls)),
+    get<unknown>(`/skills/${name}/usage?limit=${limit}`).then((r) => unwrapList<SkillCall>(r, "calls")),
   missingSkills: (limit = 20) =>
-    get<{ missing: MissingSkill[] }>(`/skills/missing?limit=${limit}`).then((r) => arr(r.missing)),
+    get<unknown>(`/skills/missing?limit=${limit}`).then((r) => unwrapList<MissingSkill>(r, "missing")),
 
   // ---- visibility (MCP resource side) ---- (agent ids are strings per spec)
   resourceVisibility: (kind: string, id: number) =>
@@ -1535,7 +1575,7 @@ export const api = {
     post<{ ok: boolean }>("/visibility/skill/toggle", { agent_id: agentId, skill_name: skillName, visible }),
 
   // ---- intercept rules ----
-  interceptRules: () => get<{ rules: InterceptRule[] }>("/intercept/rules").then((r) => arr(r.rules)),
+  interceptRules: () => get<unknown>("/intercept/rules").then((r) => unwrapList<InterceptRule>(r, "rules")),
   createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
     post<InterceptRule>("/intercept/rules", rule),
   updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
@@ -1545,7 +1585,7 @@ export const api = {
     post<{ ok: boolean; enabled: boolean }>(`/intercept/rules/${id}/toggle`, { enabled }),
 
   // ---- asset intercept rules (asset interception: global blocklist) ----
-  assetInterceptRules: () => get<{ rules: AssetInterceptRule[] }>("/asset-intercept/rules").then((r) => arr(r.rules)),
+  assetInterceptRules: () => get<unknown>("/asset-intercept/rules").then((r) => unwrapList<AssetInterceptRule>(r, "rules")),
   createAssetInterceptRule: (rule: Pick<AssetInterceptRule, "enabled" | "kind" | "pattern" | "note">) =>
     post<AssetInterceptRule>("/asset-intercept/rules", rule),
   updateAssetInterceptRule: (id: number, rule: Pick<AssetInterceptRule, "enabled" | "kind" | "pattern" | "note">) =>
@@ -1624,14 +1664,14 @@ export const api = {
     if (params?.q) sp.set("q", params.q);
     sp.set("page", String(params?.page ?? 0));
     sp.set("size", String(params?.size ?? 50));
-    return get<{ commands: CommandRecord[]; total: number }>(`/commands?${sp}`);
+    return get<unknown>(`/commands?${sp}`).then(normalizeCommandsResp);
   },
   // Per-tool call counts; reuses the list's task/q filters and stats the whole result set, not the current page.
   commandStats: (params?: { task?: string; q?: string }) => {
     const sp = new URLSearchParams();
     if (params?.task) sp.set("task", params.task);
     if (params?.q) sp.set("q", params.q);
-    return get<{ stats: ToolStat[] }>(`/commands/stats?${sp}`);
+    return get<unknown>(`/commands/stats?${sp}`).then((r) => ({ stats: unwrapList<ToolStat>(r, "stats") }));
   },
 
   // ---- LLM records ----
@@ -1642,13 +1682,19 @@ export const api = {
     if (params?.task) sp.set("task", params.task);
     if (params?.page !== undefined) sp.set("page", String(params.page));
     sp.set("size", String(params?.size ?? 50));
-    return get<{ records: LLMRecordItem[]; total: number }>(`/llm/records?${sp}`);
+    const page = params?.page ?? 0;
+    const size = params?.size ?? 50;
+    sp.set("limit", String(size));
+    sp.set("offset", String(page * size));
+    return get<unknown>(`/llm/records?${sp}`).then(normalizeLLMRecordsResp);
   },
   llmRecordDetail: (id: number) => get<LLMRecordDetail>(`/llm/records/${id}`),
-  llmTasks: () => get<{ tasks: LLMTask[] }>(`/llm/records/tasks`),
+  llmTasks: () => get<unknown>(`/llm/records/tasks`).then((r) => ({ tasks: unwrapList<LLMTask>(r, "tasks") })),
   llmRecordsDeleteTask: (task: string) => del<{ deleted: number }>(`/llm/records?task=${encodeURIComponent(task)}`),
   // Token usage of this task aggregated per model (from the always-on llm_usage metering
   // ledger, exact per call, covering per-agent bindings / pooling / interrupted spend).
   tokensByModel: (task: string) =>
-    get<{ models: ModelTokenStat[] }>(`/llm/records/by-model?task=${encodeURIComponent(task)}`),
+    get<unknown>(`/llm/records/by-model?task=${encodeURIComponent(task)}`).then((r) => ({
+      models: unwrapList<ModelTokenStat>(r, "models"),
+    })),
 };
