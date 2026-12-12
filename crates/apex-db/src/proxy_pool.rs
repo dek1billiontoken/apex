@@ -17,7 +17,7 @@ use crate::settings::seal_setting;
 pub const MAX_PROXY_POOL_ENTRIES: i64 = 100;
 pub const MAX_PROXY_POOL_LABEL_RUNES: usize = 100;
 pub const GLOBAL_PROXY_SETTING: &str = "global_proxy";
-pub const PROXY_POOL_HASH_DOMAIN: &str = "artex-proxy-pool-address";
+pub const PROXY_POOL_HASH_DOMAIN: &str = "apex-proxy-pool-address";
 
 pub const COL_PROXY_POOL_ADDRESS: SecretColumn = SecretColumn {
     table: "proxy_pool",

@@ -22,10 +22,10 @@ pub enum ConfigError {
     Read { path: String, source: io::Error },
     #[error("parse config file {path}: {message}")]
     Parse { path: String, message: String },
-    #[error("ARTEX_PG_PORT {port:?} is not a TCP port")]
+    #[error("APEX_PG_PORT {port:?} is not a TCP port")]
     InvalidPort { port: String },
     #[error(
-        "no database config found: ARTEX_PG_DSN is not set, ARTEX_PG_HOST/USER/PASSWORD/DBNAME are not set, and config file {path} provides no database (dsn or host/user/dbname). Create the config file or set the environment variable and retry"
+        "no database config found: APEX_PG_DSN is not set, APEX_PG_HOST/USER/PASSWORD/DBNAME are not set, and config file {path} provides no database (dsn or host/user/dbname). Create the config file or set the environment variable and retry"
     )]
     MissingDatabaseConfig { path: String },
 }
@@ -121,9 +121,9 @@ pub fn base_dir() -> PathBuf {
     dir.to_path_buf()
 }
 
-/// KeyDir holds jwt.key and secret.key: ARTEX_JWT_KEY_DIR or the base dir.
+/// KeyDir holds jwt.key and secret.key: APEX_JWT_KEY_DIR or the base dir.
 pub fn key_dir() -> PathBuf {
-    let raw = env::var("ARTEX_JWT_KEY_DIR").unwrap_or_default();
+    let raw = env::var("APEX_JWT_KEY_DIR").unwrap_or_default();
     let trimmed = raw.trim();
     let dir = if trimmed.is_empty() {
         base_dir()
@@ -152,7 +152,7 @@ fn is_go_run_dir(dir: &Path) -> bool {
 
 /// Path returns the config file path.
 pub fn path() -> PathBuf {
-    if let Ok(v) = env::var("ARTEX_CONFIG") {
+    if let Ok(v) = env::var("APEX_CONFIG") {
         let trimmed = v.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
@@ -215,9 +215,9 @@ pub fn load() -> Result<Config, ConfigError> {
 }
 
 /// SkillDir returns the skill root directory with precedence:
-/// env ARTEX_SKILL_DIR > config file (skill_dir) > BaseDir()/skills.
+/// env APEX_SKILL_DIR > config file (skill_dir) > BaseDir()/skills.
 pub fn skill_dir() -> Result<PathBuf, ConfigError> {
-    let dir = if let Some(v) = env::var("ARTEX_SKILL_DIR")
+    let dir = if let Some(v) = env::var("APEX_SKILL_DIR")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -237,21 +237,21 @@ pub fn skill_dir() -> Result<PathBuf, ConfigError> {
 }
 
 /// PostgresDSN resolves the connection string with precedence:
-/// env ARTEX_PG_DSN > env ARTEX_PG_HOST/... > config file.
+/// env APEX_PG_DSN > env APEX_PG_HOST/... > config file.
 pub fn postgres_dsn() -> Result<(String, String), ConfigError> {
-    if let Ok(v) = env::var("ARTEX_PG_DSN") {
+    if let Ok(v) = env::var("APEX_PG_DSN") {
         let trimmed = v.trim();
         if !trimmed.is_empty() {
             return Ok((
                 trimmed.to_string(),
-                "environment variable ARTEX_PG_DSN".to_string(),
+                "environment variable APEX_PG_DSN".to_string(),
             ));
         }
     }
     if let Some(dsn) = postgres_dsn_from_env()? {
         return Ok((
             dsn,
-            "environment variables ARTEX_PG_HOST/USER/PASSWORD/DBNAME".to_string(),
+            "environment variables APEX_PG_HOST/USER/PASSWORD/DBNAME".to_string(),
         ));
     }
     let c = load()?;
@@ -275,12 +275,12 @@ pub fn postgres_dsn() -> Result<(String, String), ConfigError> {
 }
 
 fn postgres_dsn_from_env() -> Result<Option<String>, ConfigError> {
-    let host = env::var("ARTEX_PG_HOST").unwrap_or_default().trim().to_string();
-    let user = env::var("ARTEX_PG_USER").unwrap_or_default().trim().to_string();
-    let password = env::var("ARTEX_PG_PASSWORD").unwrap_or_default();
-    let dbname = env::var("ARTEX_PG_DBNAME").unwrap_or_default().trim().to_string();
-    let port_str = env::var("ARTEX_PG_PORT").unwrap_or_default().trim().to_string();
-    let ssl = env::var("ARTEX_PG_SSLMODE").unwrap_or_default().trim().to_string();
+    let host = env::var("APEX_PG_HOST").unwrap_or_default().trim().to_string();
+    let user = env::var("APEX_PG_USER").unwrap_or_default().trim().to_string();
+    let password = env::var("APEX_PG_PASSWORD").unwrap_or_default();
+    let dbname = env::var("APEX_PG_DBNAME").unwrap_or_default().trim().to_string();
+    let port_str = env::var("APEX_PG_PORT").unwrap_or_default().trim().to_string();
+    let ssl = env::var("APEX_PG_SSLMODE").unwrap_or_default().trim().to_string();
 
     if host.is_empty()
         && user.is_empty()
@@ -689,12 +689,12 @@ mod tests {
 
     fn clear_pg_env() {
         for k in [
-            "ARTEX_PG_HOST",
-            "ARTEX_PG_PORT",
-            "ARTEX_PG_USER",
-            "ARTEX_PG_PASSWORD",
-            "ARTEX_PG_DBNAME",
-            "ARTEX_PG_SSLMODE",
+            "APEX_PG_HOST",
+            "APEX_PG_PORT",
+            "APEX_PG_USER",
+            "APEX_PG_PASSWORD",
+            "APEX_PG_DBNAME",
+            "APEX_PG_SSLMODE",
         ] {
             unsafe { env::remove_var(k) };
         }
@@ -711,26 +711,26 @@ mod tests {
         )
         .unwrap();
         unsafe {
-            env::set_var("ARTEX_CONFIG", &cfg_path);
-            env::remove_var("ARTEX_PG_DSN");
+            env::set_var("APEX_CONFIG", &cfg_path);
+            env::remove_var("APEX_PG_DSN");
         }
         clear_pg_env();
 
         let (got, _,) = postgres_dsn().unwrap();
         assert_eq!(got, "postgres://u:p@10.1.2.3:6000/d?sslmode=require");
 
-        unsafe { env::set_var("ARTEX_PG_DSN", "postgres://envwins/x") };
+        unsafe { env::set_var("APEX_PG_DSN", "postgres://envwins/x") };
         let (got, _) = postgres_dsn().unwrap();
         assert_eq!(got, "postgres://envwins/x");
 
         unsafe {
-            env::remove_var("ARTEX_PG_DSN");
-            env::set_var("ARTEX_CONFIG", dir.path().join("nope.json"));
+            env::remove_var("APEX_PG_DSN");
+            env::set_var("APEX_CONFIG", dir.path().join("nope.json"));
         }
         assert!(postgres_dsn().is_err());
 
         fs::write(&cfg_path, r#"{"database":{"dsn":"postgres://full/dsn"}}"#).unwrap();
-        unsafe { env::set_var("ARTEX_CONFIG", &cfg_path) };
+        unsafe { env::set_var("APEX_CONFIG", &cfg_path) };
         let (got, _) = postgres_dsn().unwrap();
         assert_eq!(got, "postgres://full/dsn");
     }
@@ -742,35 +742,35 @@ mod tests {
         clear_pg_env();
         let password = "p/ss w@rd?#%";
         unsafe {
-            env::remove_var("ARTEX_PG_DSN");
-            env::set_var("ARTEX_CONFIG", dir.path().join("nope.json"));
-            env::set_var("ARTEX_PG_HOST", "postgres");
-            env::set_var("ARTEX_PG_PORT", "5432");
-            env::set_var("ARTEX_PG_USER", "artex");
-            env::set_var("ARTEX_PG_PASSWORD", password);
-            env::set_var("ARTEX_PG_DBNAME", "artex");
-            env::set_var("ARTEX_PG_SSLMODE", "disable");
+            env::remove_var("APEX_PG_DSN");
+            env::set_var("APEX_CONFIG", dir.path().join("nope.json"));
+            env::set_var("APEX_PG_HOST", "postgres");
+            env::set_var("APEX_PG_PORT", "5432");
+            env::set_var("APEX_PG_USER", "apex");
+            env::set_var("APEX_PG_PASSWORD", password);
+            env::set_var("APEX_PG_DBNAME", "apex");
+            env::set_var("APEX_PG_SSLMODE", "disable");
         }
 
         let (got, source) = postgres_dsn().unwrap();
-        assert!(source.contains("ARTEX_PG_HOST"));
+        assert!(source.contains("APEX_PG_HOST"));
         let u = Url::parse(&got).unwrap();
-        assert_eq!(u.username(), "artex");
+        assert_eq!(u.username(), "apex");
         assert!(!got.contains(password));
         assert_eq!(u.host_str(), Some("postgres"));
         assert_eq!(u.port(), Some(5432));
-        assert_eq!(u.path(), "/artex");
+        assert_eq!(u.path(), "/apex");
 
-        unsafe { env::set_var("ARTEX_PG_DSN", "postgres://already/set") };
+        unsafe { env::set_var("APEX_PG_DSN", "postgres://already/set") };
         let (got, _) = postgres_dsn().unwrap();
         assert_eq!(got, "postgres://already/set");
 
         unsafe {
-            env::remove_var("ARTEX_PG_DSN");
-            env::set_var("ARTEX_PG_PORT", "nope");
+            env::remove_var("APEX_PG_DSN");
+            env::set_var("APEX_PG_PORT", "nope");
         }
         let err = postgres_dsn().unwrap_err();
-        assert!(err.to_string().contains("ARTEX_PG_PORT"));
+        assert!(err.to_string().contains("APEX_PG_PORT"));
         clear_pg_env();
     }
 
@@ -881,11 +881,11 @@ mod tests {
             "postgresql:[redacted]"
         );
         assert_eq!(
-            redact("postgres://artex:p%ssSecret@db:5432/artex"),
+            redact("postgres://apex:p%ssSecret@db:5432/apex"),
             "postgres://[redacted]"
         );
         assert_eq!(
-            redact("postgresql://artex:TopSecret!@db:badport/artex"),
+            redact("postgresql://apex:TopSecret!@db:badport/apex"),
             "postgres://[redacted]"
         );
         assert_eq!(
@@ -921,9 +921,9 @@ mod tests {
         )
         .unwrap();
         unsafe {
-            env::set_var("ARTEX_CONFIG", &cfg_path);
-            env::remove_var("ARTEX_PG_DSN");
-            env::remove_var("ARTEX_SKILL_DIR");
+            env::set_var("APEX_CONFIG", &cfg_path);
+            env::remove_var("APEX_PG_DSN");
+            env::remove_var("APEX_SKILL_DIR");
         }
         clear_pg_env();
 
@@ -946,7 +946,7 @@ mod tests {
                 host: host.to_string(),
                 port: 5433,
                 user: "u".to_string(),
-                dbname: "artex".to_string(),
+                dbname: "apex".to_string(),
                 ..Default::default()
             }
             .build_dsn();
@@ -961,7 +961,7 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap();
         let dir = TempDir::new().unwrap();
         let cfg_path = dir.path().join("config.json");
-        unsafe { env::set_var("ARTEX_CONFIG", &cfg_path) };
+        unsafe { env::set_var("APEX_CONFIG", &cfg_path) };
 
         let cfg = load().unwrap();
         assert!(cfg.task_user_agents.is_empty());
@@ -979,19 +979,19 @@ mod tests {
         let cfg = load().unwrap();
         assert_eq!(
             cfg.task_user_agents.get("42").unwrap().user_agent(),
-            "ARTEX-Assessment/1.0 (engagement=FS-17)"
+            "APEX-Assessment/1.0 (engagement=FS-17)"
         );
         assert_eq!(
             cfg.task_user_agents.get("43").unwrap().user_agent(),
-            "ARTEX-Assessment/1.0"
+            "APEX-Assessment/1.0"
         );
         assert_eq!(
             cfg.task_user_agents.get("44").unwrap().user_agent(),
-            format!("ARTEX-Assessment/1.0 (engagement={max_ref})")
+            format!("APEX-Assessment/1.0 (engagement={max_ref})")
         );
         assert_eq!(
             cfg.task_user_agents.get("45").unwrap().user_agent(),
-            "ARTEX-Assessment/1.0"
+            "APEX-Assessment/1.0"
         );
 
         let id = cfg.task_user_agents.get("42").unwrap();
@@ -1040,7 +1040,7 @@ mod tests {
             let dir = TempDir::new().unwrap();
             let cfg_path = dir.path().join("config.json");
             fs::write(&cfg_path, format!(r#"{{"task_user_agents":{entries}}}"#)).unwrap();
-            unsafe { env::set_var("ARTEX_CONFIG", &cfg_path) };
+            unsafe { env::set_var("APEX_CONFIG", &cfg_path) };
             let err = load().unwrap_err();
             assert!(
                 err.to_string().contains("task_user_agents"),
@@ -1060,7 +1060,7 @@ mod tests {
             let dir = TempDir::new().unwrap();
             let cfg_path = dir.path().join("config.json");
             fs::write(&cfg_path, body).unwrap();
-            unsafe { env::set_var("ARTEX_CONFIG", &cfg_path) };
+            unsafe { env::set_var("APEX_CONFIG", &cfg_path) };
             let err = load().unwrap_err();
             assert!(err
                 .to_string()

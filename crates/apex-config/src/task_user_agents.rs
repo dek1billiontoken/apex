@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use std::sync::LazyLock;
 use url::Url;
 
-const ASSESSMENT_USER_AGENT: &str = "ARTEX-Assessment/1.0";
+const ASSESSMENT_USER_AGENT: &str = "APEX-Assessment/1.0";
 
 static ASSESSMENT_REFERENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._-]{0,64}$").unwrap());
