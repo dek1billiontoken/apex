@@ -158,7 +158,15 @@ pub fn descriptor(name: &str) -> Option<(String, String, Value)> {
         "goal_met" => ts.goal_met(),
         "report_finding" => ts.add_finding(),
         "record_fact" => ts.record_fact(),
-        _ => return crate::agent_builtin_tools::builtin_descriptor(name),
+        _ => {
+            if let Some(d) = crate::agent_builtin_tools::builtin_descriptor(name) {
+                return Some(d);
+            }
+            return crate::tool_registry::orchestration_descriptors()
+                .into_iter()
+                .find(|d| d.name == name)
+                .map(|d| (d.name.to_string(), d.description, d.schema));
+        }
     };
     Some(spec_of(t))
 }
@@ -1156,7 +1164,9 @@ pub fn trusted_tool_names() -> HashSet<String> {
     .collect()
 }
 
-/// Tools hidden during the wrap-up phase of a worker.
+/// Tools hidden during the wrap-up phase of a worker (includes `mcp__*`
+/// prefix pattern so both static and dynamically skill-unlocked MCP tools are
+/// disabled alongside shell/file/web tools).
 pub fn worker_wrapup_disabled() -> Vec<String> {
     [
         "Bash",
@@ -1169,10 +1179,142 @@ pub fn worker_wrapup_disabled() -> Vec<String> {
         "shell_write",
         "shell_read",
         "shell_close",
+        "mcp__*",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect()
+}
+
+/// Checks whether `tool_name` is disabled by `disabled` (supporting both exact
+/// tool names and trailing-`*` prefix patterns such as `mcp__*`).
+pub fn is_wrapup_tool_disabled(disabled: &[String], tool_name: &str) -> bool {
+    disabled.iter().any(|pat| {
+        if pat == tool_name {
+            return true;
+        }
+        pat.strip_suffix('*')
+            .is_some_and(|prefix| !prefix.is_empty() && tool_name.starts_with(prefix))
+    })
+}
+
+/// Read-only cross-task orchestration tools usable outside a single task graph
+/// (e.g. standalone conversations for `auto`, `planner`, `mainagent`, `reporter`).
+fn orchestration_readonly_tools(c: &ToolCtx) -> Vec<Arc<dyn CoreTool>> {
+    let mut out = Vec::new();
+    {
+        let c = c.clone();
+        out.push(FnTool::build(spec("list_tasks"), move |_| {
+            let c = c.clone();
+            Box::pin(async move {
+                let profiles = c.env.db.list_profiles().await.unwrap_or_default();
+                let prof_map: std::collections::HashMap<i64, String> =
+                    profiles.into_iter().map(|p| (p.id, p.name)).collect();
+                let tasks = c.env.db.list_tasks().await.map_err(|e| e.to_string())?;
+                let rows: Vec<Value> = tasks
+                    .into_iter()
+                    .map(|t| {
+                        let llm_profile = match t.active_llm_profile_id {
+                            None => "(active profile)".to_string(),
+                            Some(pid) => prof_map
+                                .get(&pid)
+                                .cloned()
+                                .unwrap_or_else(|| format!("#{pid}(deleted)")),
+                        };
+                        json!({
+                            "id": t.id,
+                            "description": t.description,
+                            "goal": t.goal,
+                            "status": t.status,
+                            "llm_profile": llm_profile,
+                        })
+                    })
+                    .collect();
+                Ok(pretty(&Value::Array(rows)))
+            })
+        }));
+    }
+    {
+        let c = c.clone();
+        out.push(FnTool::build(spec("list_llm_profiles"), move |_| {
+            let c = c.clone();
+            Box::pin(async move {
+                let profiles = c.env.db.list_profiles().await.map_err(|e| e.to_string())?;
+                let rows: Vec<Value> = profiles
+                    .into_iter()
+                    .map(|p| {
+                        json!({
+                            "id": p.id,
+                            "name": p.name,
+                            "model": p.model,
+                            "format": p.format,
+                            "is_default": p.is_default,
+                        })
+                    })
+                    .collect();
+                Ok(pretty(&Value::Array(rows)))
+            })
+        }));
+    }
+    {
+        let c = c.clone();
+        out.push(FnTool::build(spec("list_task_findings"), move |input| {
+            let c = c.clone();
+            Box::pin(async move {
+                let task_id = crate::orchestration::parse_profile_id(input.get("task_id"));
+                if task_id <= 0 {
+                    return Err("task_id is required".into());
+                }
+                let task = c
+                    .env
+                    .db
+                    .get_task(task_id)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| format!("task {task_id} not found"))?;
+                if task.exploration_id <= 0 {
+                    return Ok("[]".into());
+                }
+                let findings = c
+                    .env
+                    .db
+                    .exploration(task.exploration_id)
+                    .list_by_kind(KIND_FINDING, 500)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(pretty(&Value::Array(
+                    findings.iter().map(compact_node).collect(),
+                )))
+            })
+        }));
+    }
+    {
+        let c = c.clone();
+        out.push(FnTool::build(spec("get_task_graph"), move |input| {
+            let c = c.clone();
+            Box::pin(async move {
+                let task_id = crate::orchestration::parse_profile_id(input.get("task_id"));
+                if task_id <= 0 {
+                    return Err("task_id is required".into());
+                }
+                let task = c
+                    .env
+                    .db
+                    .get_task(task_id)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| format!("task {task_id} not found"))?;
+                if task.exploration_id <= 0 {
+                    return Err(format!("task {task_id} has no exploration graph"));
+                }
+                let mut scoped = c.clone();
+                scoped.task_id = task.id;
+                scoped.exp_id = task.exploration_id;
+                overview(&scoped).await
+            })
+        }));
+    }
+    out
 }
 
 /// The role's tools before the registry decorates them.
@@ -1191,6 +1333,30 @@ pub fn role_tools(role: &str, c: &ToolCtx) -> Vec<Arc<dyn CoreTool>> {
             tools.extend(crate::agent_builtin_tools::web_tools(c));
         }
         _ => {} // mainagent: read-only views (plus the registry's tools)
+    }
+    tools
+}
+
+/// Role-appropriate host and orchestration tools for standalone conversations
+/// (where no task exploration graph is attached).
+pub fn conversation_role_tools(role: &str, c: &ToolCtx) -> Vec<Arc<dyn CoreTool>> {
+    let mut tools: Vec<Arc<dyn CoreTool>> = Vec::new();
+    match role {
+        "worker" | "pentest" => {
+            tools.push(Arc::new(BashTool { c: c.clone() }));
+            tools.extend(crate::agent_builtin_tools::workspace_file_tools(c));
+            tools.extend(crate::agent_builtin_tools::web_tools(c));
+        }
+        "reporter" => {
+            tools.extend(crate::agent_builtin_tools::readonly_file_tools(c));
+            tools.extend(orchestration_readonly_tools(c));
+        }
+        _ => {
+            // planner, auto, mainagent, custom chat agents: read-only host tools + orchestration views
+            tools.extend(crate::agent_builtin_tools::readonly_file_tools(c));
+            tools.extend(crate::agent_builtin_tools::web_tools(c));
+            tools.extend(orchestration_readonly_tools(c));
+        }
     }
     tools
 }
@@ -1522,5 +1688,100 @@ mod tests {
             FACT_PROVENANCE_UNVERIFIED,
         );
         assert_eq!(conf, "inferred");
+    }
+
+    #[test]
+    fn worker_wrapup_disables_mcp_prefix_and_keeps_writeback_tools() {
+        let wrapup = worker_wrapup_disabled();
+        assert!(
+            wrapup.iter().any(|p| p == "mcp__*"),
+            "worker_wrapup_disabled() must include mcp__*: {wrapup:?}"
+        );
+        for blocked in [
+            "Bash",
+            "Write",
+            "Edit",
+            "WebFetch",
+            "web_search",
+            "mcp__demo__ping",
+            "mcp__rea__analyze",
+        ] {
+            assert!(
+                is_wrapup_tool_disabled(&wrapup, blocked),
+                "{blocked} must be disabled during worker wrap-up"
+            );
+        }
+        for allowed in [
+            "record_fact",
+            "report_finding",
+            "insert_assets",
+            "graph_overview",
+            "list_findings",
+        ] {
+            assert!(
+                !is_wrapup_tool_disabled(&wrapup, allowed),
+                "{allowed} must remain available during worker wrap-up"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn conversation_role_tools_match_agent_roles() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(50))
+            .connect_lazy("postgres://postgres@127.0.0.1:1/apex_offline_test")
+            .expect("lazy pool");
+        let db = Arc::new(DB { pool });
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let env = Arc::new(AgentEnv {
+            db: db.clone(),
+            evidence: EvidenceStore::new(db, None, tmp.path().join("evidence")),
+            registry: None,
+            runtime: Weak::new(),
+            data_dir: tmp.path().to_path_buf(),
+            proxy_addr: String::new(),
+            guard: None,
+        });
+        let c = ToolCtx {
+            env,
+            task_id: 0,
+            exp_id: 0,
+            intent_id: 0,
+            worker: "test".into(),
+            handle: crate::task_runtime::TaskHandle::new(0),
+            plan: Arc::new(PlanState::default()),
+            run_dir: tmp.path().join("conv1"),
+        };
+
+        let names = |role: &str| -> Vec<String> {
+            conversation_role_tools(role, &c)
+                .into_iter()
+                .map(|t| t.name().to_string())
+                .collect()
+        };
+
+        let worker = names("worker");
+        for expected in ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "web_search"] {
+            assert!(worker.contains(&expected.to_string()), "worker missing {expected}: {worker:?}");
+        }
+
+        let planner = names("planner");
+        for expected in ["Read", "Glob", "Grep", "WebFetch", "web_search", "list_tasks", "list_llm_profiles"] {
+            assert!(planner.contains(&expected.to_string()), "planner missing {expected}: {planner:?}");
+        }
+        assert!(!planner.contains(&"Bash".to_string()));
+        assert!(!planner.contains(&"Write".to_string()));
+
+        let auto = names("auto");
+        assert!(auto.contains(&"list_tasks".to_string()));
+        assert!(auto.contains(&"list_task_findings".to_string()));
+        assert!(auto.contains(&"get_task_graph".to_string()));
+        assert!(!auto.contains(&"Bash".to_string()));
+
+        let reporter = names("reporter");
+        assert!(reporter.contains(&"Read".to_string()));
+        assert!(reporter.contains(&"list_task_findings".to_string()));
+        assert!(!reporter.contains(&"Bash".to_string()));
+        assert!(!reporter.contains(&"WebFetch".to_string()));
     }
 }
