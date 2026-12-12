@@ -6,7 +6,7 @@ use axum::Json;
 use futures::stream::Stream;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -29,7 +29,21 @@ pub struct TaskQuery {
     #[serde(default)]
     pub page_size: Option<i64>,
     #[serde(default)]
+    pub size: Option<i64>,
+    #[serde(default)]
     pub q: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub order: Option<String>,
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub intent: Option<String>,
+    #[serde(default)]
+    pub since: Option<i64>,
     #[serde(default)]
     pub severity: Option<String>,
     #[serde(default)]
@@ -56,6 +70,64 @@ pub struct TaskQuery {
     pub before_id: Option<i64>,
     #[serde(default)]
     pub before: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedActivitySession {
+    All,
+    Planner,
+    MainCurrent,
+    MainSegment(i32),
+    Intent(i64),
+    Worker(String),
+}
+
+impl ParsedActivitySession {
+    fn into_filter(self, current_main_seg: i32) -> apex_db::exploration::ActivitySessionFilter {
+        use apex_db::exploration::ActivitySessionFilter;
+        match self {
+            ParsedActivitySession::All => ActivitySessionFilter::default(),
+            ParsedActivitySession::Planner => ActivitySessionFilter {
+                worker: "planner".into(),
+                ..Default::default()
+            },
+            ParsedActivitySession::MainCurrent => ActivitySessionFilter {
+                main: true,
+                main_seg: Some(current_main_seg),
+                ..Default::default()
+            },
+            ParsedActivitySession::MainSegment(seg) => ActivitySessionFilter {
+                main: true,
+                main_seg: Some(seg),
+                ..Default::default()
+            },
+            ParsedActivitySession::Intent(id) => ActivitySessionFilter {
+                node_id: Some(id),
+                ..Default::default()
+            },
+            ParsedActivitySession::Worker(worker) => ActivitySessionFilter {
+                worker,
+                ..Default::default()
+            },
+        }
+    }
+}
+
+fn parse_csv_tokens(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
 }
 
 impl TaskQuery {
@@ -88,6 +160,7 @@ impl TaskQuery {
         let default_size = if self.page.is_some() { 20 } else { 200 };
         let page_size = self
             .page_size
+            .or(self.size)
             .or(self.limit)
             .filter(|&v| v > 0)
             .unwrap_or(default_size);
@@ -100,6 +173,260 @@ impl TaskQuery {
         };
         (page, page_size)
     }
+
+    fn to_node_filter(&self) -> apex_db::exploration::NodeFilter {
+        apex_db::exploration::NodeFilter {
+            kinds: parse_csv_tokens(self.kind.as_deref()),
+            states: parse_csv_tokens(self.state.as_deref()),
+            query: self.q.as_deref().unwrap_or("").trim().to_string(),
+            asc: self
+                .order
+                .as_deref()
+                .map(|s| s.trim().eq_ignore_ascii_case("asc"))
+                .unwrap_or(false),
+        }
+    }
+
+    fn nodes_pagination(&self) -> (i64, i64) {
+        let page = self.page.filter(|&v| v > 0).unwrap_or(1);
+        let size = self
+            .size
+            .or(self.page_size)
+            .or(self.limit)
+            .filter(|&v| v > 0)
+            .unwrap_or(20)
+            .clamp(1, 200);
+        (page, size)
+    }
+
+    fn activity_limit(&self, default_limit: i64) -> i64 {
+        self.limit
+            .or(self.page_size)
+            .or(self.size)
+            .filter(|&v| v > 0)
+            .unwrap_or(default_limit)
+            .clamp(1, 1000)
+    }
+
+    fn before_cursor(&self) -> i64 {
+        self.before
+            .filter(|&v| v > 0)
+            .or_else(|| self.before_id.filter(|&v| v > 0))
+            .unwrap_or(0)
+    }
+
+    fn intent_id(&self) -> ApiResult<Option<i64>> {
+        let Some(raw) = self.intent.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        match raw.parse::<i64>() {
+            Ok(id) if id > 0 => Ok(Some(id)),
+            _ => Err(ApiError::bad_request(format!("bad intent id: {raw}"))),
+        }
+    }
+
+    fn parse_activity_session(&self) -> ApiResult<ParsedActivitySession> {
+        let raw = self.session.as_deref().unwrap_or("").trim();
+        if raw.is_empty() || raw.eq_ignore_ascii_case("all") {
+            return Ok(ParsedActivitySession::All);
+        }
+        if raw.eq_ignore_ascii_case("plan") || raw.eq_ignore_ascii_case("planner") {
+            return Ok(ParsedActivitySession::Planner);
+        }
+        if raw.eq_ignore_ascii_case("main") || raw.eq_ignore_ascii_case("mainagent") {
+            return Ok(ParsedActivitySession::MainCurrent);
+        }
+        if let Some(seg_str) = raw.strip_prefix("main:") {
+            return match seg_str.trim().parse::<i32>() {
+                Ok(seg) if seg >= 0 => Ok(ParsedActivitySession::MainSegment(seg)),
+                _ => Err(ApiError::bad_request(format!(
+                    "bad main session segment: {raw}"
+                ))),
+            };
+        }
+        if let Some(id_str) = raw.strip_prefix("intent:") {
+            return match id_str.trim().parse::<i64>() {
+                Ok(id) if id > 0 => Ok(ParsedActivitySession::Intent(id)),
+                _ => Err(ApiError::bad_request(format!("bad intent session: {raw}"))),
+            };
+        }
+        Ok(ParsedActivitySession::Worker(raw.to_string()))
+    }
+}
+
+fn node_payload_string(payload: &Value) -> String {
+    match payload {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => serde_json::to_string(other).unwrap_or_default(),
+    }
+}
+
+fn node_to_json(n: &apex_db::exploration::Node) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), json!(n.id.to_string()));
+    obj.insert("type".into(), json!(n.kind));
+    obj.insert("kind".into(), json!(n.kind));
+    let payload_str = node_payload_string(&n.payload);
+    if !payload_str.is_empty() {
+        obj.insert("payload".into(), json!(payload_str));
+    }
+    obj.insert("priority".into(), json!(n.priority));
+    obj.insert("state".into(), json!(n.state));
+    obj.insert("origin".into(), json!(n.origin));
+    if !n.owner.is_empty() {
+        obj.insert("owner".into(), json!(n.owner));
+    }
+    if !n.blocked_reason.is_empty() {
+        obj.insert("blocked_reason".into(), json!(n.blocked_reason));
+    }
+    if !n.delete_reason.is_empty() {
+        obj.insert("delete_reason".into(), json!(n.delete_reason));
+    }
+    let ts = n.created_at.to_rfc3339();
+    obj.insert("ts".into(), json!(ts));
+    obj.insert("created_at".into(), json!(n.created_at.to_rfc3339()));
+    if n.source_task_id > 0 {
+        obj.insert("source_task_id".into(), json!(n.source_task_id.to_string()));
+    }
+    if n.inherited {
+        obj.insert("inherited".into(), json!(true));
+    }
+    if n.finding_id > 0 {
+        obj.insert("finding_id".into(), json!(n.finding_id));
+    }
+    if n.finding_node_id > 0 {
+        obj.insert("finding_node_id".into(), json!(n.finding_node_id));
+    }
+    if n.traffic_count > 0 {
+        obj.insert("traffic_count".into(), json!(n.traffic_count));
+    }
+    if !n.anchors.is_empty() {
+        obj.insert("anchors".into(), json!(n.anchors));
+    }
+    Value::Object(obj)
+}
+
+fn edge_to_json(e: &apex_db::exploration::Edge) -> Value {
+    json!({
+        "src": e.from.to_string(),
+        "dst": e.to.to_string(),
+        "rel": e.rel,
+        "from": e.from,
+        "to": e.to,
+    })
+}
+
+fn activity_to_json(a: &apex_db::exploration::Activity) -> Value {
+    let mut v = serde_json::to_value(a).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("seq".into(), json!(a.id));
+        obj.insert("ts".into(), json!(a.created_at.to_rfc3339()));
+        if let Some(nid) = a.node_id {
+            obj.insert("intent_id".into(), json!(nid.to_string()));
+        }
+        if a.source_task_id > 0 {
+            obj.insert("source_task_id".into(), json!(a.source_task_id.to_string()));
+        }
+    }
+    v
+}
+
+fn exploration_nodes_page_payload(
+    items: &[apex_db::exploration::Node],
+    total: i64,
+    page: i64,
+    size: i64,
+    edges: &[apex_db::exploration::Edge],
+    refs: &HashMap<String, Value>,
+    assets: &HashMap<String, Vec<Value>>,
+) -> Value {
+    let item_vals: Vec<Value> = items.iter().map(node_to_json).collect();
+    let edge_vals: Vec<Value> = edges.iter().map(edge_to_json).collect();
+    json!({
+        "items": item_vals,
+        "total": total,
+        "page": page,
+        "size": size,
+        "edges": edge_vals,
+        "refs": refs,
+        "assets": assets,
+    })
+}
+
+fn activity_payload(items: &[apex_db::exploration::Activity], cursor: i64) -> Value {
+    let item_vals: Vec<Value> = items.iter().map(activity_to_json).collect();
+    let effective_cursor = items
+        .iter()
+        .map(|a| a.id)
+        .max()
+        .unwrap_or(0)
+        .max(cursor);
+    json!({
+        "items": item_vals,
+        "cursor": effective_cursor,
+    })
+}
+
+fn activity_history_payload(
+    items: &[apex_db::exploration::Activity],
+    snapshot_cursor: i64,
+    has_more: bool,
+) -> Value {
+    let item_vals: Vec<Value> = items.iter().map(activity_to_json).collect();
+    let earliest_cursor = items.iter().map(|a| a.id).min().unwrap_or(0);
+    let effective_snapshot = items
+        .iter()
+        .map(|a| a.id)
+        .max()
+        .unwrap_or(0)
+        .max(snapshot_cursor);
+    json!({
+        "items": item_vals,
+        "snapshot_cursor": effective_snapshot,
+        "earliest_cursor": earliest_cursor,
+        "has_more": has_more,
+    })
+}
+
+fn intents_page_payload(
+    items: &[apex_db::exploration::Node],
+    has_more: bool,
+    total: i64,
+) -> Value {
+    let item_vals: Vec<Value> = items.iter().map(node_to_json).collect();
+    json!({
+        "items": item_vals,
+        "has_more": has_more,
+        "total": total,
+    })
+}
+
+fn main_sessions_payload(
+    sessions: &[apex_db::exploration::MainSession],
+    current: i32,
+) -> Value {
+    json!({
+        "sessions": sessions,
+        "current": current,
+    })
+}
+
+fn activity_matches_filter(
+    a: &apex_db::exploration::Activity,
+    f: &apex_db::exploration::ActivitySessionFilter,
+) -> bool {
+    if let Some(nid) = f.node_id {
+        return a.node_id == Some(nid);
+    }
+    if f.main {
+        let seg = f.main_seg.unwrap_or(0);
+        return a.worker == "mainagent" && a.main_seg.unwrap_or(0) == seg;
+    }
+    if !f.worker.is_empty() {
+        return a.worker == f.worker;
+    }
+    true
 }
 
 fn finding_to_json(f: &apex_db::findings::DBFinding) -> Value {
@@ -165,7 +492,8 @@ pub async fn frontier(
         .exploration(exp_id)
         .frontier(q.limit.unwrap_or(100))
         .await?;
-    ok_json(nodes)
+    let items: Vec<Value> = nodes.iter().map(node_to_json).collect();
+    ok_json(items)
 }
 
 pub async fn findings(
@@ -505,7 +833,9 @@ pub async fn finding_lineage(
         .exploration(exp_id)
         .finding_lineage(node_id)
         .await?;
-    ok_json(json!({ "nodes": nodes, "edges": edges }))
+    let node_vals: Vec<Value> = nodes.iter().map(node_to_json).collect();
+    let edge_vals: Vec<Value> = edges.iter().map(edge_to_json).collect();
+    ok_json(json!({ "nodes": node_vals, "edges": edge_vals }))
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -1010,15 +1340,27 @@ pub async fn intents(
     Query(q): Query<TaskQuery>,
 ) -> ApiResult<Json<Value>> {
     let exp_id = resolve_exp_id(&srv, q.task).await?;
+    let paged = q.page.is_some() || q.before.is_some() || q.before_id.is_some();
     if exp_id == 0 {
-        return ok_json(json!([]));
+        return if paged {
+            ok_json(intents_page_payload(&[], false, 0))
+        } else {
+            ok_json(json!([]))
+        };
     }
-    let items = srv
-        .db()
-        .exploration(exp_id)
-        .list_by_kind("intent", q.limit.unwrap_or(200))
-        .await?;
-    ok_json(items)
+    let exp = srv.db().exploration(exp_id);
+    if paged {
+        let before = q.before_cursor();
+        let limit = q.activity_limit(300);
+        let search = q.q.as_deref().unwrap_or("").trim();
+        let (items, has_more, total) = exp
+            .list_by_kind_page_with_sources("intent", before, limit, search)
+            .await?;
+        return ok_json(intents_page_payload(&items, has_more, total));
+    }
+    let items = exp.list_by_kind("intent", q.activity_limit(300)).await?;
+    let vals: Vec<Value> = items.iter().map(node_to_json).collect();
+    ok_json(vals)
 }
 
 pub async fn exploration_graph(
@@ -1032,7 +1374,9 @@ pub async fn exploration_graph(
     let exp = srv.db().exploration(exp_id);
     let nodes = exp.nodes(q.limit.unwrap_or(500)).await?;
     let edges = exp.edges(q.limit.unwrap_or(1000)).await?;
-    ok_json(json!({ "nodes": nodes, "edges": edges }))
+    let node_vals: Vec<Value> = nodes.iter().map(node_to_json).collect();
+    let edge_vals: Vec<Value> = edges.iter().map(edge_to_json).collect();
+    ok_json(json!({ "nodes": node_vals, "edges": edge_vals }))
 }
 
 pub async fn exploration_nodes(
@@ -1040,15 +1384,89 @@ pub async fn exploration_nodes(
     Query(q): Query<TaskQuery>,
 ) -> ApiResult<Json<Value>> {
     let exp_id = resolve_exp_id(&srv, q.task).await?;
+    let (page, size) = q.nodes_pagination();
     if exp_id == 0 {
-        return ok_json(json!([]));
+        return ok_json(exploration_nodes_page_payload(
+            &[],
+            0,
+            page,
+            size,
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+        ));
     }
-    let nodes = srv
-        .db()
-        .exploration(exp_id)
-        .nodes(q.limit.unwrap_or(200))
-        .await?;
-    ok_json(nodes)
+    let exp = srv.db().exploration(exp_id);
+    let filter = q.to_node_filter();
+    let (items, total) = exp.nodes_page(&filter, page, size).await?;
+
+    let page_ids: Vec<i64> = items.iter().map(|n| n.id).collect();
+    let page_id_set: HashSet<i64> = page_ids.iter().copied().collect();
+    let edges = exp.edges_touching(&page_ids).await?;
+
+    let mut ref_ids: Vec<i64> = Vec::new();
+    let mut seen_refs: HashSet<i64> = HashSet::new();
+    for e in &edges {
+        for nid in [e.from, e.to] {
+            if !page_id_set.contains(&nid) && seen_refs.insert(nid) {
+                ref_ids.push(nid);
+            }
+        }
+    }
+    let ref_nodes = exp.nodes_by_ids(&ref_ids).await?;
+    let refs: HashMap<String, Value> = ref_nodes
+        .iter()
+        .map(|n| (n.id.to_string(), node_to_json(n)))
+        .collect();
+
+    let mut all_node_ids = page_ids;
+    all_node_ids.extend_from_slice(&ref_ids);
+    let node_asset_ids = exp.node_assets(&all_node_ids).await.unwrap_or_default();
+    let mut unique_asset_ids: Vec<i64> = node_asset_ids
+        .values()
+        .flat_map(|ids| ids.iter().copied())
+        .filter(|&aid| aid > 0)
+        .collect();
+    unique_asset_ids.sort_unstable();
+    unique_asset_ids.dedup();
+    let asset_map: HashMap<i64, apex_db::assets::Asset> = if unique_asset_ids.is_empty() {
+        HashMap::new()
+    } else {
+        srv.db()
+            .assets()
+            .get_by_ids(&unique_asset_ids)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| (a.id, a))
+            .collect()
+    };
+    let mut assets: HashMap<String, Vec<Value>> = HashMap::new();
+    for (nid, aids) in node_asset_ids {
+        let mut list = Vec::new();
+        for aid in aids {
+            if let Some(a) = asset_map.get(&aid) {
+                list.push(json!({
+                    "id": a.id.to_string(),
+                    "type": a.r#type,
+                    "label": crate::finding_export::asset_label(a),
+                }));
+            }
+        }
+        if !list.is_empty() {
+            assets.insert(nid.to_string(), list);
+        }
+    }
+
+    ok_json(exploration_nodes_page_payload(
+        &items,
+        total,
+        page,
+        size,
+        &edges,
+        &refs,
+        &assets,
+    ))
 }
 
 pub async fn activity(
@@ -1057,14 +1475,41 @@ pub async fn activity(
 ) -> ApiResult<Json<Value>> {
     let exp_id = resolve_exp_id(&srv, q.task).await?;
     if exp_id == 0 {
-        return ok_json(json!([]));
+        return ok_json(activity_payload(&[], 0));
     }
-    let (list, _max_id) = srv
-        .db()
-        .exploration(exp_id)
-        .activity_list(None, 0, q.limit.unwrap_or(100))
-        .await?;
-    ok_json(list)
+    let exp = srv.db().exploration(exp_id);
+    let intent_id = q.intent_id()?;
+    let since = q.since.unwrap_or(0).max(0);
+    let limit = q.activity_limit(200);
+    let session = q.parse_activity_session()?;
+
+    if let Some(iid) = intent_id {
+        let (list, cursor) = exp.activity_list_with_sources(iid, since, limit).await?;
+        return ok_json(activity_payload(&list, cursor));
+    }
+
+    if session != ParsedActivitySession::All {
+        let main_seg = if session == ParsedActivitySession::MainCurrent {
+            exp.current_main_seg().await?
+        } else {
+            0
+        };
+        let filter = session.into_filter(main_seg);
+        if since == 0 {
+            let (list, _) = exp.activity_page(&filter, 0, limit).await?;
+            let cursor = list.iter().map(|a| a.id).max().unwrap_or(0);
+            return ok_json(activity_payload(&list, cursor));
+        }
+        let (raw_list, cursor) = exp.activity_list(filter.node_id, since, limit).await?;
+        let filtered: Vec<_> = raw_list
+            .into_iter()
+            .filter(|a| activity_matches_filter(a, &filter))
+            .collect();
+        return ok_json(activity_payload(&filtered, cursor));
+    }
+
+    let (list, cursor) = exp.activity_list(None, since, limit).await?;
+    ok_json(activity_payload(&list, cursor))
 }
 
 pub async fn activity_history(
@@ -1073,15 +1518,27 @@ pub async fn activity_history(
 ) -> ApiResult<Json<Value>> {
     let exp_id = resolve_exp_id(&srv, q.task).await?;
     if exp_id == 0 {
-        return ok_json(json!([]));
+        return ok_json(activity_history_payload(&[], 0, false));
     }
-    let before = q.before_id.or(q.before).unwrap_or(0);
-    let (list, _has_more) = srv
-        .db()
-        .exploration(exp_id)
-        .activity_page(&Default::default(), before, q.limit.unwrap_or(100))
-        .await?;
-    ok_json(list)
+    let exp = srv.db().exploration(exp_id);
+    let mut session = q.parse_activity_session()?;
+    if session == ParsedActivitySession::All {
+        if let Some(iid) = q.intent_id()? {
+            session = ParsedActivitySession::Intent(iid);
+        }
+    }
+    let main_seg = if session == ParsedActivitySession::MainCurrent {
+        exp.current_main_seg().await?
+    } else {
+        0
+    };
+    let filter = session.into_filter(main_seg);
+    let before = q.before_cursor();
+    let limit = q.activity_limit(200);
+
+    let snapshot_cursor = exp.activity_max_id().await?;
+    let (list, has_more) = exp.activity_page(&filter, before, limit).await?;
+    ok_json(activity_history_payload(&list, snapshot_cursor, has_more))
 }
 
 pub async fn stream_activity(
@@ -1097,7 +1554,11 @@ pub async fn activity_detail(
     Query(q): Query<TaskQuery>,
 ) -> ApiResult<Json<Value>> {
     let exp_id = resolve_exp_id(&srv, q.task).await?;
-    let detail = srv.db().exploration(exp_id).activity_detail(seq).await?;
+    let detail = srv
+        .db()
+        .exploration(exp_id)
+        .activity_detail_with_sources(seq)
+        .await?;
     ok_json(json!({ "seq": seq, "detail": detail }))
 }
 
@@ -1107,10 +1568,12 @@ pub async fn main_sessions(
 ) -> ApiResult<Json<Value>> {
     let exp_id = resolve_exp_id(&srv, q.task).await?;
     if exp_id == 0 {
-        return ok_json(json!([]));
+        return ok_json(main_sessions_payload(&[], 0));
     }
-    let sessions = srv.db().exploration(exp_id).list_main_sessions().await?;
-    ok_json(sessions)
+    let exp = srv.db().exploration(exp_id);
+    let sessions = exp.list_main_sessions().await?;
+    let current = exp.current_main_seg().await?;
+    ok_json(main_sessions_payload(&sessions, current))
 }
 
 pub async fn new_main_session(
@@ -1122,7 +1585,11 @@ pub async fn new_main_session(
         return Err(ApiError::bad_request("no active task"));
     }
     let session = srv.db().exploration(exp_id).new_main_session().await?;
-    created_json(session)
+    created_json(json!({
+        "seq": session.seq,
+        "created_at": session.created_at,
+        "current": session.seq,
+    }))
 }
 
 pub async fn token_stats(
@@ -1210,9 +1677,10 @@ pub async fn get_report(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apex_db::exploration::{SessionTokenUsage, TokenUsage};
+    use apex_db::exploration::{Activity, Edge, MainSession, Node, SessionTokenUsage, TokenUsage};
     use apex_db::finding_retests::FindingRetest;
     use apex_db::findings::DBFinding;
+    use chrono::Utc;
 
     #[test]
     fn task_query_maps_all_finding_filters_and_pagination() {
@@ -1257,6 +1725,225 @@ mod tests {
         assert_eq!(legacy_filter.task_id, "7");
         assert_eq!(legacy_filter.vuln_class, "xss");
         assert_eq!(legacy.findings_pagination(), (3, 10));
+    }
+
+    #[test]
+    fn exploration_nodes_query_parses_kinds_states_order_and_pagination() {
+        let q: TaskQuery = serde_json::from_value(json!({
+            "task": 4,
+            "page": 2,
+            "size": 50,
+            "kind": "intent, fact, all, intent",
+            "state": "open,running",
+            "q": "  /api/v1  ",
+            "order": "asc"
+        }))
+        .unwrap();
+        let nf = q.to_node_filter();
+        assert_eq!(nf.kinds, vec!["intent", "fact"]);
+        assert_eq!(nf.states, vec!["open", "running"]);
+        assert_eq!(nf.query, "/api/v1");
+        assert!(nf.asc);
+        assert_eq!(q.nodes_pagination(), (2, 50));
+
+        // Falls back to page_size / limit and clamps size to [1, 200].
+        let fallback: TaskQuery = serde_json::from_value(json!({
+            "page_size": 500,
+            "order": "desc"
+        }))
+        .unwrap();
+        assert!(!fallback.to_node_filter().asc);
+        assert_eq!(fallback.nodes_pagination(), (1, 200));
+    }
+
+    #[test]
+    fn activity_session_and_cursor_parsing_supports_all_forms() {
+        let plan: TaskQuery = serde_json::from_value(json!({
+            "session": "plan",
+            "before": 90,
+            "limit": 50
+        }))
+        .unwrap();
+        assert_eq!(
+            plan.parse_activity_session().unwrap(),
+            ParsedActivitySession::Planner
+        );
+        assert_eq!(plan.before_cursor(), 90);
+        assert_eq!(plan.activity_limit(200), 50);
+
+        let main_cur: TaskQuery = serde_json::from_value(json!({
+            "session": "main",
+            "before_id": 44,
+            "page_size": 75
+        }))
+        .unwrap();
+        assert_eq!(
+            main_cur.parse_activity_session().unwrap(),
+            ParsedActivitySession::MainCurrent
+        );
+        assert_eq!(main_cur.before_cursor(), 44);
+        assert_eq!(main_cur.activity_limit(200), 75);
+        let main_filter = main_cur.parse_activity_session().unwrap().into_filter(3);
+        assert!(main_filter.main);
+        assert_eq!(main_filter.main_seg, Some(3));
+
+        let main_seg: TaskQuery = serde_json::from_value(json!({
+            "session": "main:2"
+        }))
+        .unwrap();
+        assert_eq!(
+            main_seg.parse_activity_session().unwrap(),
+            ParsedActivitySession::MainSegment(2)
+        );
+
+        let intent_sess: TaskQuery = serde_json::from_value(json!({
+            "session": "intent:18",
+            "intent": "18",
+            "since": 120
+        }))
+        .unwrap();
+        assert_eq!(
+            intent_sess.parse_activity_session().unwrap(),
+            ParsedActivitySession::Intent(18)
+        );
+        assert_eq!(intent_sess.intent_id().unwrap(), Some(18));
+        assert_eq!(intent_sess.since, Some(120));
+
+        let bad_main: TaskQuery = serde_json::from_value(json!({ "session": "main:abc" })).unwrap();
+        assert_eq!(
+            bad_main.parse_activity_session().unwrap_err().status,
+            StatusCode::BAD_REQUEST
+        );
+
+        let bad_intent: TaskQuery =
+            serde_json::from_value(json!({ "session": "intent:0" })).unwrap();
+        assert_eq!(
+            bad_intent.parse_activity_session().unwrap_err().status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn exploration_nodes_page_payload_formats_nodes_edges_refs_and_assets() {
+        let now = Utc::now();
+        let node = Node {
+            id: 10,
+            kind: "intent".into(),
+            payload: json!({ "summary": "Test BOLA on /orders" }),
+            priority: 8,
+            state: "running".into(),
+            origin: "planner".into(),
+            created_at: now,
+            source_task_id: 2,
+            inherited: true,
+            ..Default::default()
+        };
+        let edge = Edge {
+            from: 10,
+            rel: "yields".into(),
+            to: 11,
+        };
+        let mut refs = HashMap::new();
+        refs.insert(
+            "11".into(),
+            node_to_json(&Node {
+                id: 11,
+                kind: "fact".into(),
+                payload: json!({ "summary": "Found JWT" }),
+                state: "active".into(),
+                created_at: now,
+                ..Default::default()
+            }),
+        );
+        let mut assets = HashMap::new();
+        assets.insert(
+            "10".into(),
+            vec![json!({ "id": "5", "type": "endpoint", "label": "GET https://api.example.com/orders" })],
+        );
+
+        let payload = exploration_nodes_page_payload(&[node], 35, 2, 20, &[edge], &refs, &assets);
+        assert_eq!(payload["total"], json!(35));
+        assert_eq!(payload["page"], json!(2));
+        assert_eq!(payload["size"], json!(20));
+        assert_eq!(payload["items"][0]["id"], json!("10"));
+        assert_eq!(payload["items"][0]["type"], json!("intent"));
+        assert_eq!(payload["items"][0]["source_task_id"], json!("2"));
+        assert_eq!(payload["items"][0]["inherited"], json!(true));
+        // Payload is serialized as a JSON string for frontend broadcast/session parsers.
+        assert!(payload["items"][0]["payload"].is_string());
+        assert_eq!(payload["edges"][0]["src"], json!("10"));
+        assert_eq!(payload["edges"][0]["dst"], json!("11"));
+        assert_eq!(payload["edges"][0]["rel"], json!("yields"));
+        assert_eq!(payload["refs"]["11"]["type"], json!("fact"));
+        assert_eq!(payload["assets"]["10"][0]["id"], json!("5"));
+    }
+
+    #[test]
+    fn activity_and_history_payloads_compute_cursors_and_wrap_fields() {
+        let now = Utc::now();
+        let a1 = Activity {
+            id: 50,
+            node_id: Some(7),
+            worker: "work#7".into(),
+            kind: "tool_call".into(),
+            summary: "curl /api".into(),
+            created_at: now,
+            ..Default::default()
+        };
+        let a2 = Activity {
+            id: 62,
+            node_id: Some(7),
+            worker: "work#7".into(),
+            kind: "result".into(),
+            summary: "200 OK".into(),
+            created_at: now,
+            ..Default::default()
+        };
+
+        let live = activity_payload(&[a1.clone(), a2.clone()], 60);
+        assert_eq!(live["cursor"], json!(62));
+        assert_eq!(live["items"].as_array().unwrap().len(), 2);
+        assert_eq!(live["items"][0]["seq"], json!(50));
+        assert_eq!(live["items"][0]["intent_id"], json!("7"));
+        assert!(live["items"][0]["ts"].is_string());
+
+        let history = activity_history_payload(&[a1, a2], 120, true);
+        assert_eq!(history["snapshot_cursor"], json!(120));
+        assert_eq!(history["earliest_cursor"], json!(50));
+        assert_eq!(history["has_more"], json!(true));
+        assert_eq!(history["items"].as_array().unwrap().len(), 2);
+
+        let empty_history = activity_history_payload(&[], 0, false);
+        assert_eq!(empty_history["snapshot_cursor"], json!(0));
+        assert_eq!(empty_history["earliest_cursor"], json!(0));
+        assert_eq!(empty_history["has_more"], json!(false));
+        assert_eq!(empty_history["items"], json!([]));
+    }
+
+    #[test]
+    fn intents_page_and_main_sessions_payloads_match_frontend_compat() {
+        let now = Utc::now();
+        let intent = Node {
+            id: 21,
+            kind: "intent".into(),
+            payload: json!({ "summary": "Check CORS" }),
+            state: "open".into(),
+            created_at: now,
+            ..Default::default()
+        };
+        let paged = intents_page_payload(&[intent], true, 14);
+        assert_eq!(paged["has_more"], json!(true));
+        assert_eq!(paged["total"], json!(14));
+        assert_eq!(paged["items"][0]["id"], json!("21"));
+        assert_eq!(paged["items"][0]["type"], json!("intent"));
+
+        let sessions = vec![MainSession {
+            seq: 2,
+            created_at: now,
+        }];
+        let ms = main_sessions_payload(&sessions, 2);
+        assert_eq!(ms["current"], json!(2));
+        assert_eq!(ms["sessions"][0]["seq"], json!(2));
     }
 
     #[test]

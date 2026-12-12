@@ -2,17 +2,68 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
 use crate::error::{created_json, ok_json, ApiError, ApiResult};
 use crate::task_control;
 use crate::Server;
 
-pub async fn list_tasks(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
-    let tasks = srv.db().list_tasks().await?;
-    ok_json(tasks)
+const EGRESS_AUDIT_TAIL_MAX_BYTES: u64 = 256 * 1024;
+const EGRESS_AUDIT_MAX_ENTRIES: usize = 100;
+
+#[derive(Deserialize, Default, Debug)]
+pub struct ListTasksQuery {
+    #[serde(default)]
+    pub company: Option<String>,
+    #[serde(default)]
+    pub company_id: Option<String>,
+}
+
+pub fn parse_company_filter(q: &ListTasksQuery) -> ApiResult<Option<i64>> {
+    let raw = q
+        .company
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| q.company_id.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+    match raw {
+        None | Some("all") | Some("0") => Ok(None),
+        Some(s) => match s.parse::<i64>() {
+            Ok(id) if id > 0 => Ok(Some(id)),
+            _ => Err(ApiError::bad_request("invalid company id")),
+        },
+    }
+}
+
+pub fn filter_tasks_by_company(
+    mut tasks: Vec<apex_db::tasks::Task>,
+    company_id: Option<i64>,
+) -> Vec<apex_db::tasks::Task> {
+    if let Some(cid) = company_id {
+        tasks.retain(|t| t.company_ids.contains(&cid));
+    }
+    tasks
+}
+
+pub fn task_list_payload(tasks: &[apex_db::tasks::Task], active: Option<i64>) -> Value {
+    json!({
+        "tasks": tasks,
+        "active": active.map(|id| id.to_string()).unwrap_or_default(),
+    })
+}
+
+pub async fn list_tasks(
+    State(srv): State<Arc<Server>>,
+    Query(q): Query<ListTasksQuery>,
+) -> ApiResult<Json<Value>> {
+    let company_id = parse_company_filter(&q)?;
+    let tasks = filter_tasks_by_company(srv.db().list_tasks().await?, company_id);
+    ok_json(task_list_payload(&tasks, srv.engine.active_task_id()))
 }
 
 #[derive(Deserialize, Default)]
@@ -180,12 +231,165 @@ pub async fn task_outcome(
     ok_json(outcome)
 }
 
+#[derive(Debug, Default)]
+pub struct EgressAuditTail {
+    pub audit_written: bool,
+    pub audit_size: u64,
+    pub audit_mtime: String,
+    pub entries: Vec<apex_sandbox::policy::EgressLogEntry>,
+    pub entries_truncated: bool,
+}
+
+fn egress_audit_candidates(data_dir: &FsPath, task_id: i64) -> Vec<PathBuf> {
+    let tid = task_id.to_string();
+    vec![
+        data_dir.join("egress-audit").join(&tid).join("egress.jsonl"),
+        data_dir.join("tasks").join(&tid).join("egress.jsonl"),
+        PathBuf::from("/app/data")
+            .join("egress-audit")
+            .join(&tid)
+            .join("egress.jsonl"),
+    ]
+}
+
+pub fn read_egress_audit_file(
+    path: &FsPath,
+    max_bytes: u64,
+    max_entries: usize,
+) -> std::io::Result<EgressAuditTail> {
+    let mut file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    let audit_size = meta.len();
+    let audit_mtime = meta
+        .modified()
+        .ok()
+        .map(|t| DateTime::<Utc>::from(t).to_rfc3339())
+        .unwrap_or_default();
+
+    let mut truncated = false;
+    let mut buf = Vec::new();
+    if audit_size > max_bytes {
+        truncated = true;
+        file.seek(SeekFrom::Start(audit_size - max_bytes))?;
+        file.read_to_end(&mut buf)?;
+        // Drop the partial leading line after seeking mid-file.
+        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            buf.drain(..=pos);
+        } else {
+            buf.clear();
+        }
+    } else {
+        file.read_to_end(&mut buf)?;
+    }
+
+    let text = String::from_utf8_lossy(&buf);
+    let mut parsed: Vec<apex_sandbox::policy::EgressLogEntry> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(entry) = serde_json::from_str::<apex_sandbox::policy::EgressLogEntry>(trimmed) {
+            parsed.push(entry);
+        }
+    }
+    if parsed.len() > max_entries {
+        truncated = true;
+        let drain_count = parsed.len() - max_entries;
+        parsed.drain(..drain_count);
+    }
+
+    Ok(EgressAuditTail {
+        audit_written: true,
+        audit_size,
+        audit_mtime,
+        entries: parsed,
+        entries_truncated: truncated,
+    })
+}
+
+pub fn read_egress_audit_tail(data_dir: &FsPath, task_id: i64) -> EgressAuditTail {
+    for path in egress_audit_candidates(data_dir, task_id) {
+        if path.is_file() {
+            if let Ok(tail) =
+                read_egress_audit_file(&path, EGRESS_AUDIT_TAIL_MAX_BYTES, EGRESS_AUDIT_MAX_ENTRIES)
+            {
+                return tail;
+            }
+        }
+    }
+    EgressAuditTail::default()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_task_egress_view(
+    task_id: i64,
+    sandbox_mode: &str,
+    domains: &[String],
+    cidrs: &[String],
+    allow_rule_count: i64,
+    scope_error: &str,
+    audit: &EgressAuditTail,
+    grants: &[apex_db::task_scope_egress::ScopeEgress],
+) -> Value {
+    json!({
+        "task_id": task_id,
+        "sandbox_mode": sandbox_mode,
+        "domains": domains,
+        "cidrs": cidrs,
+        "allow_rule_count": allow_rule_count.max(0),
+        "scope_error": scope_error,
+        "audit_written": audit.audit_written,
+        "audit_size": audit.audit_size,
+        "audit_mtime": audit.audit_mtime,
+        "entries": audit.entries,
+        "entries_truncated": audit.entries_truncated,
+        "egress": grants,
+    })
+}
+
 pub async fn task_egress(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
-    let grants = srv.db().task_egress_grants(id).await?;
-    ok_json(json!({ "task_id": id, "egress": grants }))
+    srv.db()
+        .get_task(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("task not found"))?;
+
+    let (domains, cidrs, scope_error) = match crate::finding_retest_sandbox::task_sandbox_run_info_checked(
+        srv.db(),
+        &srv.data_dir,
+        &id.to_string(),
+    )
+    .await
+    {
+        Ok(info) => (info.scope_domains, info.scope_cidrs, String::new()),
+        Err(e) => (Vec::new(), Vec::new(), e.to_string()),
+    };
+
+    let allow_rule_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM task_intercept_rules
+         WHERE task_id = $1 AND enabled = true AND action = 'allow'",
+    )
+    .bind(id)
+    .fetch_one(&srv.db().pool)
+    .await
+    .unwrap_or(0);
+
+    let grants = srv.db().task_egress_grants(id).await.unwrap_or_default();
+    let audit = read_egress_audit_tail(&srv.data_dir, id);
+
+    ok_json(build_task_egress_view(
+        id,
+        &srv.sandbox_mode,
+        &domains,
+        &cidrs,
+        allow_rule_count,
+        &scope_error,
+        &audit,
+        &grants,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -622,27 +826,83 @@ pub async fn task_coverage_graph(
     ok_json(g)
 }
 
+#[derive(Deserialize, Default, Debug)]
+pub struct AssetRefsQuery {
+    #[serde(default)]
+    pub asset_id: Option<i64>,
+}
+
+fn asset_ref_to_json(r: &apex_db::exploration::AssetRef) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), json!(r.id));
+    obj.insert("kind".into(), json!(r.kind));
+    obj.insert("state".into(), json!(r.state));
+    obj.insert("summary".into(), json!(r.summary));
+    if r.source_task_id > 0 {
+        obj.insert("source_task_id".into(), json!(r.source_task_id.to_string()));
+    }
+    if r.inherited {
+        obj.insert("inherited".into(), json!(true));
+    }
+    Value::Object(obj)
+}
+
+pub fn partition_asset_refs(refs: &[apex_db::exploration::AssetRef]) -> Value {
+    let mut intents = Vec::new();
+    let mut facts = Vec::new();
+    let mut findings = Vec::new();
+    for r in refs {
+        let item = asset_ref_to_json(r);
+        match r.kind.as_str() {
+            "intent" => intents.push(item),
+            "fact" => facts.push(item),
+            "finding" => findings.push(item),
+            _ => {}
+        }
+    }
+    json!({
+        "intents": intents,
+        "facts": facts,
+        "findings": findings,
+    })
+}
+
 pub async fn task_asset_refs(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
+    Query(q): Query<AssetRefsQuery>,
 ) -> ApiResult<Json<Value>> {
-    let rows: Vec<(i64, String, String)> = sqlx::query_as(
-        "SELECT id, kind, value FROM assets WHERE task_id = $1 ORDER BY id",
-    )
-    .bind(id)
-    .fetch_all(&srv.db().pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|(aid, kind, value)| json!({ "id": aid, "kind": kind, "value": value }))
-        .collect();
-    ok_json(items)
+    let task = srv
+        .db()
+        .get_task(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("task not found"))?;
+    let Some(asset_id) = q.asset_id.filter(|&aid| aid > 0) else {
+        return ok_json(partition_asset_refs(&[]));
+    };
+    let refs = srv
+        .db()
+        .exploration(task.exploration_id)
+        .asset_refs_with_sources(asset_id)
+        .await?;
+    ok_json(partition_asset_refs(&refs))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default, Debug)]
 pub struct AttachAssetsBody {
+    #[serde(default)]
     pub asset_ids: Vec<i64>,
+    #[serde(default)]
+    pub source_summary: String,
+    #[serde(default)]
+    pub scope: Vec<apex_db::company_scope::ScopeInput>,
+}
+
+pub fn validate_attach_assets_body(body: &AttachAssetsBody) -> ApiResult<()> {
+    if body.asset_ids.is_empty() && body.scope.is_empty() {
+        return Err(ApiError::bad_request("asset_ids or scope is required"));
+    }
+    Ok(())
 }
 
 pub async fn attach_task_assets(
@@ -650,12 +910,52 @@ pub async fn attach_task_assets(
     Path(id): Path<i64>,
     Json(body): Json<AttachAssetsBody>,
 ) -> ApiResult<Json<Value>> {
-    let res = srv
-        .db()
-        .assets()
-        .attach_assets_to_task(id, &body.asset_ids, "operator")
-        .await?;
-    ok_json(res)
+    validate_attach_assets_body(&body)?;
+    let summary = if body.source_summary.trim().is_empty() {
+        "operator"
+    } else {
+        body.source_summary.trim()
+    };
+    match (body.asset_ids.is_empty(), body.scope.is_empty()) {
+        (true, false) => {
+            let res = srv
+                .db()
+                .assets()
+                .register_task_asset_scopes(id, &body.scope)
+                .await?;
+            ok_json(res)
+        }
+        (false, true) => {
+            let res = srv
+                .db()
+                .assets()
+                .attach_assets_to_task(id, &body.asset_ids, summary)
+                .await?;
+            ok_json(res)
+        }
+        (false, false) => {
+            let attached = srv
+                .db()
+                .assets()
+                .attach_assets_to_task(id, &body.asset_ids, summary)
+                .await?;
+            let scoped = srv
+                .db()
+                .assets()
+                .register_task_asset_scopes(id, &body.scope)
+                .await?;
+            ok_json(json!({
+                "requested": attached.requested + scoped.requested,
+                "attached": attached.attached,
+                "existing": attached.existing,
+                "assets_linked": scoped.assets_linked,
+                "assets_existing": scoped.assets_existing,
+                "scopes_added": scoped.scopes_added,
+                "scopes_existing": scoped.scopes_existing,
+            }))
+        }
+        (true, true) => Err(ApiError::bad_request("asset_ids or scope is required")),
+    }
 }
 
 pub async fn detach_task_asset(
@@ -819,21 +1119,46 @@ pub async fn delete_constraint(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default, Debug)]
 pub struct TaskArchivesQuery {
     #[serde(default)]
+    pub page: Option<i64>,
+    #[serde(default)]
+    pub size: Option<i64>,
+    #[serde(default)]
     pub limit: Option<i64>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+pub fn resolve_task_archives_query(q: &TaskArchivesQuery) -> (String, String, i64, i64) {
+    let search = q.q.as_deref().unwrap_or("").trim().to_string();
+    let state = match q.state.as_deref().map(str::trim) {
+        None | Some("") | Some("all") => String::new(),
+        Some(s) => s.to_string(),
+    };
+    let page = q.page.filter(|&v| v > 0).unwrap_or(1);
+    let size = q
+        .size
+        .or(q.limit)
+        .filter(|&v| v > 0)
+        .unwrap_or(20)
+        .clamp(1, 100);
+    (search, state, page, size)
 }
 
 pub async fn list_task_archives(
     State(srv): State<Arc<Server>>,
     Query(q): Query<TaskArchivesQuery>,
 ) -> ApiResult<Json<Value>> {
-    let items = srv
+    let (search, state, page, size) = resolve_task_archives_query(&q);
+    let archive_page = srv
         .db()
-        .list_task_archives("", "", 1, q.limit.unwrap_or(100))
+        .list_task_archives(&search, &state, page, size)
         .await?;
-    ok_json(items)
+    ok_json(archive_page)
 }
 
 pub async fn get_task_archive(
@@ -919,9 +1244,49 @@ pub async fn delete_task_archives_batch(
     ok_json(deleted)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default, Debug)]
 pub struct UpdateTaskLLMProfilesBody {
+    #[serde(default)]
     pub llm_profile_ids: Vec<i64>,
+    #[serde(default)]
+    pub active_llm_profile_id: Option<i64>,
+    #[serde(default)]
+    pub llm_rotate: Option<bool>,
+}
+
+pub fn task_llm_update_payload(
+    task: &apex_db::tasks::Task,
+    reopened_intents: i64,
+    switch_event: Option<&apex_db::exploration::Activity>,
+) -> Value {
+    let mut val = serde_json::to_value(task).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("reopened_intents".into(), json!(reopened_intents));
+        if let Some(ev) = switch_event {
+            let mut ev_val = serde_json::to_value(ev).unwrap_or(Value::Null);
+            if let Some(ev_obj) = ev_val.as_object_mut() {
+                ev_obj.insert("seq".into(), json!(ev.id));
+                ev_obj.insert("ts".into(), json!(ev.created_at.to_rfc3339()));
+            }
+            obj.insert("switch_event".into(), ev_val);
+        }
+    }
+    val
+}
+
+async fn wake_or_revive_task(srv: &Server, task: &apex_db::tasks::Task) {
+    if apex_db::tasks::is_terminal(&task.status) {
+        let _ = srv.db().clear_run_end_reason(task.id).await;
+        let _ = srv.db().set_paused(task.id, false).await;
+        let _ = srv.db().set_status(task.id, "running").await;
+        let _ = srv.db().enqueue(task.id, "resume").await;
+        srv.engine.resume(task.id);
+        let rt = srv.runtime.clone();
+        tokio::spawn(async move {
+            rt.reconcile_concurrency().await;
+        });
+    }
+    srv.runtime.handle(task.id).notify();
 }
 
 pub async fn update_task_llm_profiles(
@@ -929,15 +1294,74 @@ pub async fn update_task_llm_profiles(
     Path(id): Path<i64>,
     Json(body): Json<UpdateTaskLLMProfilesBody>,
 ) -> ApiResult<Json<Value>> {
+    let previous = srv
+        .db()
+        .get_task(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("task not found"))?;
+    let previous_active = previous.active_llm_profile_id;
+    let was_exhausted = previous.llm_failover_state == "chain_exhausted";
+
     srv.db()
-        .replace_task_llm_profiles(id, &body.llm_profile_ids, 0, None)
+        .replace_task_llm_profiles(
+            id,
+            &body.llm_profile_ids,
+            body.active_llm_profile_id.unwrap_or(0),
+            body.llm_rotate,
+        )
         .await?;
+
     let task = srv
         .db()
         .get_task(id)
         .await?
         .ok_or_else(|| ApiError::not_found("task not found"))?;
-    ok_json(task)
+
+    let switched = !crate::task_llm::same_optional_id(previous_active, task.active_llm_profile_id);
+    let switch_event = if switched {
+        let ev = crate::task_llm::emit_manual_task_llm_switch(
+            srv.db(),
+            id,
+            previous_active,
+            task.active_llm_profile_id,
+        )
+        .await;
+        if let Some(ref activity) = ev {
+            srv.broadcaster.publish_activity(
+                "activity",
+                json!({
+                    "task_id": id,
+                    "activity": activity,
+                }),
+            );
+        }
+        ev
+    } else {
+        None
+    };
+
+    let mut reopened_intents = 0i64;
+    if was_exhausted && task.llm_failover_state != "chain_exhausted" && task.exploration_id > 0 {
+        reopened_intents = srv
+            .db()
+            .exploration(task.exploration_id)
+            .reopen_blocked_intents()
+            .await
+            .unwrap_or(0);
+        if reopened_intents > 0 {
+            wake_or_revive_task(&srv, &task).await;
+        } else {
+            srv.runtime.handle(id).notify();
+        }
+    } else if switched {
+        srv.runtime.handle(id).notify();
+    }
+
+    ok_json(task_llm_update_payload(
+        &task,
+        reopened_intents,
+        switch_event.as_ref(),
+    ))
 }
 
 /// `GET /api/tasks/{id}/llm/resolution`: which LLM the main agent, planner and
@@ -1034,39 +1458,199 @@ pub async fn control_intent(
     ok_json(result)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default, Debug)]
 pub struct WorkerMessageBody {
+    #[serde(default)]
     pub message: String,
+    #[serde(default)]
+    pub request_id: String,
+}
+
+pub fn resolve_worker_request_id(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn worker_message_response_payload(task_id: i64, intent_id: i64, request_id: &str) -> Value {
+    json!({
+        "ok": true,
+        "task_id": task_id,
+        "intent_id": intent_id,
+        "id": intent_id,
+        "state": "running",
+        "accepted": true,
+        "request_id": request_id,
+    })
+}
+
+pub fn rerun_intent_payload(task_id: i64, intent_id: i64, reopened: i64) -> Value {
+    json!({
+        "ok": true,
+        "id": task_id.to_string(),
+        "task_id": task_id,
+        "intent_id": intent_id,
+        "reopened": reopened,
+    })
+}
+
+pub fn rerun_blocked_payload(task_id: i64, reopened: i64) -> Value {
+    json!({
+        "ok": true,
+        "id": task_id.to_string(),
+        "task_id": task_id,
+        "reopened": reopened,
+    })
 }
 
 pub async fn send_worker_message(
-    State(_srv): State<Arc<Server>>,
+    State(srv): State<Arc<Server>>,
     Path((id, iid)): Path<(i64, i64)>,
     Json(body): Json<WorkerMessageBody>,
 ) -> ApiResult<Json<Value>> {
-    if body.message.trim().is_empty() {
+    let msg = body.message.trim();
+    if msg.is_empty() {
         return Err(ApiError::bad_request("message is required"));
     }
-    ok_json(json!({ "ok": true, "task_id": id, "intent_id": iid }))
+    if iid <= 0 {
+        return Err(ApiError::bad_request("bad intent id"));
+    }
+    let task = srv
+        .db()
+        .get_task(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("task not found"))?;
+    let Some(_op) = srv.engine.begin_task_op_guard(id) else {
+        return Err(ApiError::conflict(
+            "task is being deleted; cannot message worker",
+        ));
+    };
+    let store = srv.db().exploration(task.exploration_id);
+    let node = match store.get_node(iid).await? {
+        Some(n) => n,
+        None => {
+            if let Ok(Some(inherited)) = store.get_node_with_sources(iid).await
+                && inherited.inherited
+            {
+                return Err(ApiError::conflict(
+                    "inherited intents are read-only and cannot receive messages",
+                ));
+            }
+            return Err(ApiError::not_found("intent not found"));
+        }
+    };
+    if node.kind != apex_db::constants::KIND_INTENT {
+        return Err(ApiError::bad_request("node is not an intent"));
+    }
+    if node.state != "running" {
+        return Err(ApiError::conflict(
+            "only running intents can receive worker messages",
+        ));
+    }
+
+    srv.runtime
+        .steer_work(iid, msg)
+        .map_err(ApiError::conflict)?;
+
+    let request_id = resolve_worker_request_id(&body.request_id);
+    let _ = srv
+        .runtime
+        .emit_activity(
+            &task,
+            apex_db::exploration::Activity {
+                node_id: Some(iid),
+                worker: "operator".into(),
+                kind: "user".into(),
+                summary: msg.to_string(),
+                detail: msg.to_string(),
+                metadata: json!({ "request_id": request_id }),
+                ..Default::default()
+            },
+        )
+        .await;
+
+    ok_json(worker_message_response_payload(id, iid, &request_id))
 }
 
 pub async fn rerun_intent(
-    State(_srv): State<Arc<Server>>,
+    State(srv): State<Arc<Server>>,
     Path((id, iid)): Path<(i64, i64)>,
 ) -> ApiResult<Json<Value>> {
-    ok_json(json!({ "ok": true, "task_id": id, "intent_id": iid }))
+    if iid <= 0 {
+        return Err(ApiError::bad_request("bad intent id"));
+    }
+    let task = srv
+        .db()
+        .get_task(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("task not found"))?;
+    let Some(_op) = srv.engine.begin_task_op_guard(id) else {
+        return Err(ApiError::conflict(
+            "task is being deleted; cannot rerun intent",
+        ));
+    };
+    let store = srv.db().exploration(task.exploration_id);
+    let node = match store.get_node(iid).await? {
+        Some(n) => n,
+        None => {
+            if let Ok(Some(inherited)) = store.get_node_with_sources(iid).await
+                && inherited.inherited
+            {
+                return Err(ApiError::conflict(
+                    "inherited intents are read-only and cannot be reopened",
+                ));
+            }
+            return Err(ApiError::not_found("intent not found"));
+        }
+    };
+    if node.kind != apex_db::constants::KIND_INTENT {
+        return Err(ApiError::bad_request("node is not an intent"));
+    }
+    let reopened = store.reopen_intent(iid).await?;
+    if !reopened {
+        return Err(ApiError::conflict(
+            "only blocked, exhausted, or stopped intents can be reopened",
+        ));
+    }
+    wake_or_revive_task(&srv, &task).await;
+    ok_json(rerun_intent_payload(id, iid, 1))
 }
 
 pub async fn rerun_blocked(
-    State(_srv): State<Arc<Server>>,
+    State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
-    ok_json(json!({ "ok": true, "task_id": id }))
+    let task = srv
+        .db()
+        .get_task(id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("task not found"))?;
+    let Some(_op) = srv.engine.begin_task_op_guard(id) else {
+        return Err(ApiError::conflict(
+            "task is being deleted; cannot rerun blocked intents",
+        ));
+    };
+    let reopened = srv
+        .db()
+        .exploration(task.exploration_id)
+        .reopen_blocked_intents()
+        .await?;
+    if reopened > 0 {
+        wake_or_revive_task(&srv, &task).await;
+    }
+    ok_json(rerun_blocked_payload(id, reopened))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apex_db::exploration::{Activity, AssetRef};
+    use apex_db::task_scope_egress::ScopeEgress;
+    use apex_db::tasks::Task;
+    use apex_sandbox::policy::EgressLogEntry;
     use axum::response::IntoResponse;
     use http_body_util::BodyExt;
 
@@ -1137,5 +1721,262 @@ mod tests {
         let parsed: Value = serde_json::from_slice(&bytes).unwrap();
         let msg = parsed.get("error").and_then(Value::as_str).unwrap_or("");
         assert!(msg.contains("min 80 chars"), "unexpected JSON error: {parsed}");
+    }
+
+    #[test]
+    fn list_tasks_query_filters_company_and_wraps_active() {
+        let q_all: ListTasksQuery = serde_json::from_value(json!({ "company": "all" })).unwrap();
+        assert_eq!(parse_company_filter(&q_all).unwrap(), None);
+
+        let q_num: ListTasksQuery = serde_json::from_value(json!({ "company": "7" })).unwrap();
+        assert_eq!(parse_company_filter(&q_num).unwrap(), Some(7));
+
+        let q_alias: ListTasksQuery = serde_json::from_value(json!({ "company_id": "12" })).unwrap();
+        assert_eq!(parse_company_filter(&q_alias).unwrap(), Some(12));
+
+        let q_bad: ListTasksQuery = serde_json::from_value(json!({ "company": "abc" })).unwrap();
+        assert_eq!(
+            parse_company_filter(&q_bad).unwrap_err().status,
+            StatusCode::BAD_REQUEST
+        );
+
+        let t1 = Task {
+            id: 1,
+            company_ids: vec![7, 9],
+            ..Default::default()
+        };
+        let t2 = Task {
+            id: 2,
+            company_ids: vec![9],
+            ..Default::default()
+        };
+        let filtered = filter_tasks_by_company(vec![t1, t2], Some(7));
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, 1);
+
+        let payload = task_list_payload(&filtered, Some(1));
+        assert_eq!(payload["active"], json!("1"));
+        assert_eq!(payload["tasks"].as_array().unwrap().len(), 1);
+
+        let empty_active = task_list_payload(&[], None);
+        assert_eq!(empty_active["active"], json!(""));
+        assert_eq!(empty_active["tasks"], json!([]));
+    }
+
+    #[test]
+    fn task_archives_query_parses_pagination_search_and_state() {
+        let q: TaskArchivesQuery = serde_json::from_value(json!({
+            "page": 3,
+            "size": 25,
+            "q": "  acme  ",
+            "state": "archived"
+        }))
+        .unwrap();
+        assert_eq!(
+            resolve_task_archives_query(&q),
+            ("acme".to_string(), "archived".to_string(), 3, 25)
+        );
+
+        let fallback: TaskArchivesQuery = serde_json::from_value(json!({
+            "limit": 150,
+            "state": "all"
+        }))
+        .unwrap();
+        assert_eq!(
+            resolve_task_archives_query(&fallback),
+            (String::new(), String::new(), 1, 100)
+        );
+
+        let defaults = TaskArchivesQuery::default();
+        assert_eq!(
+            resolve_task_archives_query(&defaults),
+            (String::new(), String::new(), 1, 20)
+        );
+    }
+
+    #[test]
+    fn task_egress_view_and_audit_tail_reader_handle_truncation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let audit_dir = tmp.path().join("egress-audit").join("42");
+        std::fs::create_dir_all(&audit_dir).unwrap();
+        let audit_file = audit_dir.join("egress.jsonl");
+
+        let mut lines = String::new();
+        for i in 0..105 {
+            let entry = EgressLogEntry {
+                task_id: "42".into(),
+                ts: format!("2026-12-12T00:00:{:02}Z", i % 60),
+                host: format!("h{i}.example.com"),
+                port: 443,
+                resolved_ip: "203.0.113.10".into(),
+                protocol: "https".into(),
+                decision: if i % 2 == 0 { "allow" } else { "deny" }.into(),
+                bytes: i as i64 * 10,
+            };
+            lines.push_str(&serde_json::to_string(&entry).unwrap());
+            lines.push('\n');
+        }
+        lines.push_str("not-valid-json\n");
+        std::fs::write(&audit_file, &lines).unwrap();
+
+        let tail = read_egress_audit_tail(tmp.path(), 42);
+        assert!(tail.audit_written);
+        assert!(tail.audit_size > 0);
+        assert!(!tail.audit_mtime.is_empty());
+        assert!(tail.entries_truncated);
+        assert_eq!(tail.entries.len(), EGRESS_AUDIT_MAX_ENTRIES);
+        assert_eq!(tail.entries.first().unwrap().host, "h5.example.com");
+        assert_eq!(tail.entries.last().unwrap().host, "h104.example.com");
+
+        let grants = vec![ScopeEgress {
+            kind: "domain".into(),
+            value: "example.com".into(),
+        }];
+        let view = build_task_egress_view(
+            42,
+            "required",
+            &["example.com".into()],
+            &["203.0.113.0/24".into()],
+            2,
+            "",
+            &tail,
+            &grants,
+        );
+        assert_eq!(view["task_id"], json!(42));
+        assert_eq!(view["sandbox_mode"], json!("required"));
+        assert_eq!(view["domains"], json!(["example.com"]));
+        assert_eq!(view["cidrs"], json!(["203.0.113.0/24"]));
+        assert_eq!(view["allow_rule_count"], json!(2));
+        assert_eq!(view["audit_written"], json!(true));
+        assert_eq!(view["entries_truncated"], json!(true));
+        assert_eq!(view["entries"].as_array().unwrap().len(), 100);
+        assert_eq!(view["egress"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn partition_asset_refs_groups_intents_facts_and_findings() {
+        let refs = vec![
+            AssetRef {
+                id: 11,
+                kind: "intent".into(),
+                state: "done".into(),
+                summary: "Test login".into(),
+                source_task_id: 3,
+                inherited: true,
+            },
+            AssetRef {
+                id: 12,
+                kind: "fact".into(),
+                state: "active".into(),
+                summary: "Uses JWT".into(),
+                source_task_id: 0,
+                inherited: false,
+            },
+            AssetRef {
+                id: 13,
+                kind: "finding".into(),
+                state: "confirmed".into(),
+                summary: "IDOR on /orders".into(),
+                source_task_id: 0,
+                inherited: false,
+            },
+        ];
+        let grouped = partition_asset_refs(&refs);
+        assert_eq!(grouped["intents"].as_array().unwrap().len(), 1);
+        assert_eq!(grouped["intents"][0]["source_task_id"], json!("3"));
+        assert_eq!(grouped["intents"][0]["inherited"], json!(true));
+        assert_eq!(grouped["facts"].as_array().unwrap().len(), 1);
+        assert_eq!(grouped["findings"].as_array().unwrap().len(), 1);
+        assert!(grouped["facts"][0].get("source_task_id").is_none());
+    }
+
+    #[test]
+    fn attach_assets_body_accepts_scope_asset_ids_or_both() {
+        let scope_only: AttachAssetsBody = serde_json::from_value(json!({
+            "scope": [
+                { "kind": "domain", "value": "app.example.com" },
+                { "kind": "cidr", "value": "10.0.0.0/24" }
+            ]
+        }))
+        .unwrap();
+        assert!(scope_only.asset_ids.is_empty());
+        assert_eq!(scope_only.scope.len(), 2);
+        assert!(validate_attach_assets_body(&scope_only).is_ok());
+
+        let ids_only: AttachAssetsBody = serde_json::from_value(json!({
+            "asset_ids": [1, 2],
+            "source_summary": "manual attach"
+        }))
+        .unwrap();
+        assert_eq!(ids_only.asset_ids, vec![1, 2]);
+        assert!(validate_attach_assets_body(&ids_only).is_ok());
+
+        let empty: AttachAssetsBody = serde_json::from_value(json!({})).unwrap();
+        let err = validate_attach_assets_body(&empty).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn update_task_llm_profiles_body_and_payload_include_transition_fields() {
+        let body: UpdateTaskLLMProfilesBody = serde_json::from_value(json!({
+            "llm_profile_ids": [5, 6],
+            "active_llm_profile_id": 6,
+            "llm_rotate": true
+        }))
+        .unwrap();
+        assert_eq!(body.llm_profile_ids, vec![5, 6]);
+        assert_eq!(body.active_llm_profile_id, Some(6));
+        assert_eq!(body.llm_rotate, Some(true));
+
+        let task = Task {
+            id: 9,
+            llm_profile_ids: vec![5, 6],
+            active_llm_profile_id: Some(6),
+            llm_rotate: true,
+            llm_failover_state: "ready".into(),
+            ..Default::default()
+        };
+        let ev = Activity {
+            id: 77,
+            worker: "system".into(),
+            kind: "llm_switch".into(),
+            summary: "user manually switched the task LLM".into(),
+            ..Default::default()
+        };
+        let payload = task_llm_update_payload(&task, 2, Some(&ev));
+        assert_eq!(payload["id"], json!(9));
+        assert_eq!(payload["active_llm_profile_id"], json!(6));
+        assert_eq!(payload["llm_rotate"], json!(true));
+        assert_eq!(payload["reopened_intents"], json!(2));
+        assert_eq!(payload["switch_event"]["seq"], json!(77));
+        assert_eq!(payload["switch_event"]["kind"], json!("llm_switch"));
+    }
+
+    #[test]
+    fn worker_message_and_rerun_payloads_match_frontend_contracts() {
+        let msg: WorkerMessageBody = serde_json::from_value(json!({
+            "message": "focus on auth headers",
+            "request_id": "req-123"
+        }))
+        .unwrap();
+        assert_eq!(resolve_worker_request_id(&msg.request_id), "req-123");
+        assert!(!resolve_worker_request_id("  ").is_empty());
+
+        let msg_resp = worker_message_response_payload(10, 44, "req-123");
+        assert_eq!(msg_resp["ok"], json!(true));
+        assert_eq!(msg_resp["accepted"], json!(true));
+        assert_eq!(msg_resp["state"], json!("running"));
+        assert_eq!(msg_resp["id"], json!(44));
+        assert_eq!(msg_resp["request_id"], json!("req-123"));
+
+        let rerun_one = rerun_intent_payload(10, 44, 1);
+        assert_eq!(rerun_one["ok"], json!(true));
+        assert_eq!(rerun_one["id"], json!("10"));
+        assert_eq!(rerun_one["reopened"], json!(1));
+
+        let rerun_all = rerun_blocked_payload(10, 3);
+        assert_eq!(rerun_all["ok"], json!(true));
+        assert_eq!(rerun_all["id"], json!("10"));
+        assert_eq!(rerun_all["reopened"], json!(3));
     }
 }
