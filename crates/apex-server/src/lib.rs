@@ -20,6 +20,7 @@ pub mod sharedbrowser_cdp_proxy;
 pub mod sharedbrowser_guard;
 pub mod sync_scopesentry;
 pub mod target_fingerprint;
+pub mod agent_builtin_tools;
 pub mod agent_mcp_tools;
 pub mod agent_session;
 pub mod agent_skills;

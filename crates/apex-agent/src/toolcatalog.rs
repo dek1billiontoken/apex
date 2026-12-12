@@ -4,7 +4,9 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 
 use crate::core::{ApexCoreTool, ApexToolContext, ApexToolResult};
+use crate::filetools::builtin_file_tool_descriptor;
 use crate::tools::ApexToolSet;
+use crate::webfetch::builtin_web_tool_descriptor;
 
 #[derive(Debug, Clone)]
 pub struct ApexToolSeed {
@@ -12,6 +14,33 @@ pub struct ApexToolSeed {
     pub desc: String,
     pub schema: Value,
     pub agents: Vec<String>,
+}
+
+/// Canonical built-in host file & web tool names exposed to live agent runs.
+/// Like `Bash`, these are host tools (not DB-seeded `ApexToolSet` domain rows),
+/// and `ToolRegistry::resolve` passes them through unless an operator creates
+/// an explicit DB override row for the same key.
+pub const BUILTIN_FILE_WEB_TOOL_NAMES: &[&str] = &[
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "web_search",
+];
+
+/// Look up the canonical descriptor for a built-in host file or web tool.
+pub fn builtin_file_web_descriptor(name: &str) -> Option<(String, String, Value)> {
+    builtin_file_tool_descriptor(name).or_else(|| builtin_web_tool_descriptor(name))
+}
+
+/// Return all canonical built-in host file and web tool descriptors in stable order.
+pub fn builtin_file_web_descriptors() -> Vec<(String, String, Value)> {
+    BUILTIN_FILE_WEB_TOOL_NAMES
+        .iter()
+        .filter_map(|n| builtin_file_web_descriptor(n))
+        .collect()
 }
 
 pub type ToolResolveFunc =
