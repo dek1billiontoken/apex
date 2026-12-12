@@ -88,59 +88,118 @@ mod policy_tests {
 }
 
 pub async fn list_profiles(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
-    let rows: Vec<(i64, String, String, String, bool)> = sqlx::query_as(
-        "SELECT id, name, provider, model, COALESCE(active, false) FROM llm_profiles ORDER BY id",
-    )
-    .fetch_all(&srv.db().pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    let out: Vec<Value> = rows
-        .into_iter()
-        .map(|(id, name, provider, model, active)| {
-            json!({ "id": id, "name": name, "provider": provider, "model": model, "active": active })
+    let profiles = srv
+        .db()
+        .list_profiles()
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    // Go masks the proxy and never serializes the key (api_key has serde skip);
+    // LLMProfile serializes with base_url/proxy/api_key_hint and the flattened
+    // Options, which is the DTO the web UI reads.
+    let dtos: Vec<Value> = profiles
+        .iter()
+        .map(|p| {
+            let mut v = serde_json::to_value(p).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("id".into(), json!(p.id.to_string()));
+                obj.insert("proxy_set".into(), json!(!p.proxy.is_empty()));
+                obj.insert("custom_headers_set".into(), json!(!p.custom_headers.is_empty()));
+                if !p.proxy.is_empty() {
+                    obj.insert("proxy".into(), json!("••••••"));
+                }
+            }
+            v
         })
         .collect();
-    ok_json(out)
+    ok_json(json!({ "profiles": dtos }))
+}
+
+/// Builds an [`LLMProfile`] from the request JSON, starting from defaults so a
+/// partial body does not fail on missing fields. `streaming` defaults to true
+/// when absent (Go shadows the embedded bool with a `*bool` for this reason).
+fn profile_from_body(body: &Value) -> Result<apex_db::config::LLMProfile, ApiError> {
+    let name = body
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad_request("name is required"))?;
+    let format = body
+        .get("format")
+        .or_else(|| body.get("provider"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("openai")
+        .to_string();
+    let s = |k: &str| {
+        body.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let i = |k: &str| body.get(k).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+    let f = |k: &str| body.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let b = |k: &str| body.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+
+    let mut p = apex_db::config::LLMProfile {
+        id: body.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+        name: name.to_string(),
+        format,
+        base_url: s("base_url"),
+        proxy: s("proxy"),
+        model: s("model"),
+        api_key: s("api_key"),
+        custom_headers: s("custom_headers"),
+        clear_custom_headers: b("clear_custom_headers"),
+        rate_per_second: f("rate_per_second"),
+        rate_per_minute: f("rate_per_minute"),
+        context_window_k: i("context_window_k"),
+        thinking_type: s("thinking_type"),
+        reasoning_effort: s("reasoning_effort"),
+        priority: i("priority"),
+        pool_exclude: b("pool_exclude"),
+        // Absent streaming => true, like Go's *bool default.
+        streaming: body.get("streaming").and_then(|v| v.as_bool()).unwrap_or(true),
+        max_tokens: i("max_tokens").max(0),
+        max_tokens_field: s("max_tokens_field"),
+        session_header_key: s("session_header_key"),
+        user_agent: s("user_agent"),
+        ..Default::default()
+    };
+    // Masked proxy placeholder with no id to restore against: reject, as Go does.
+    if p.proxy.chars().all(|c| c == '•' || c == '*') && !p.proxy.is_empty() {
+        p.proxy.clear();
+    }
+    Ok(p)
 }
 
 pub async fn save_profile(
     State(srv): State<Arc<Server>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let name = body
-        .get("name")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ApiError::bad_request("name is required"))?;
-    let provider = body
-        .get("provider")
-        .and_then(|v| v.as_str())
-        .unwrap_or("openai");
-    let model = body
-        .get("model")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO llm_profiles (name, provider, model) VALUES ($1, $2, $3) RETURNING id",
-    )
-    .bind(name)
-    .bind(provider)
-    .bind(model)
-    .fetch_one(&srv.db().pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    ok_json(json!({ "id": id, "name": name, "provider": provider, "model": model }))
+    let mut p = profile_from_body(&body)?;
+    let id = srv
+        .db()
+        .save_profile(&mut p)
+        .await
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    // Hot-apply: a new or edited profile reshapes the active chain.
+    srv.engine.set_ready(true);
+    ok_json(json!({ "id": id }))
 }
 
 pub async fn delete_profile(
     State(srv): State<Arc<Server>>,
     Path(id): Path<i64>,
-) -> ApiResult<StatusCode> {
-    sqlx::query("DELETE FROM llm_profiles WHERE id = $1")
-        .bind(id)
-        .execute(&srv.db().pool)
+) -> ApiResult<Json<Value>> {
+    srv.db()
+        .delete_profile(id)
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(StatusCode::NO_CONTENT)
+        .map_err(|e| match e {
+            apex_db::DbError::Conflict(m) => ApiError::new(StatusCode::CONFLICT, m),
+            apex_db::DbError::NotFound(m) => ApiError::new(StatusCode::NOT_FOUND, m),
+            other => ApiError::internal(other.to_string()),
+        })?;
+    ok_json(json!({ "deleted": id }))
 }
 
 #[derive(Deserialize)]
@@ -152,13 +211,12 @@ pub async fn activate_profile(
     State(srv): State<Arc<Server>>,
     Json(body): Json<ActivateProfileBody>,
 ) -> ApiResult<Json<Value>> {
-    sqlx::query("UPDATE llm_profiles SET active = (id = $1)")
-        .bind(body.id)
-        .execute(&srv.db().pool)
+    srv.db()
+        .set_active_profile(body.id)
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     srv.engine.set_ready(true);
-    ok_json(json!({ "ok": true, "active_id": body.id }))
+    ok_json(json!({ "ok": true }))
 }
 
 pub async fn get_llm_retry_policy(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
