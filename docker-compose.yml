@@ -11,26 +11,26 @@ services:
   postgres:
     image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-artex}
+      POSTGRES_USER: ${POSTGRES_USER:-apex}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:-artex}
+      POSTGRES_DB: ${POSTGRES_DB:-apex}
       POSTGRES_HOST_AUTH_METHOD: scram-sha-256
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-artex} -d ${POSTGRES_DB:-artex}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-apex} -d ${POSTGRES_DB:-apex}"]
       interval: 5s
       timeout: 3s
       retries: 10
     logging: *default-logging
     restart: unless-stopped
 
-  artex:
+  apex:
     build:
       context: .
       args:
-        APEX_VERSION: ${APEX_VERSION:-${ARTEX_VERSION:-dev}}
-        APEX_REVISION: ${APEX_REVISION:-${ARTEX_REVISION:-}}
+        APEX_VERSION: ${APEX_VERSION:-dev}
+        APEX_REVISION: ${APEX_REVISION:-}
     # Rust apex-cli binds SocketAddr directly and requires an explicit host IP
     # (unlike Go's ":8787" shorthand in Dockerfile CMD).
     command: ["-addr", "0.0.0.0:8787", "-proxy", "0.0.0.0:8788"]
@@ -42,48 +42,44 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      artex-runner:
+      apex-runner:
         condition: service_healthy
     networks:
       - default
       - runner-net
     environment:
-      ARTEX_PG_HOST: postgres
-      ARTEX_PG_PORT: "5432"
-      ARTEX_PG_USER: ${POSTGRES_USER:-artex}
-      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
-      ARTEX_PG_DBNAME: ${POSTGRES_DB:-artex}
-      ARTEX_PG_SSLMODE: disable
+      APEX_PG_HOST: postgres
+      APEX_PG_PORT: "5432"
+      APEX_PG_USER: ${POSTGRES_USER:-apex}
+      APEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
+      APEX_PG_DBNAME: ${POSTGRES_DB:-apex}
+      APEX_PG_SSLMODE: disable
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ARTEX_LLM_PROVIDER: ${ARTEX_LLM_PROVIDER:-}
-      ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
-      ARTEX_LLM_BASE_URL: ${ARTEX_LLM_BASE_URL:-}
-      ARTEX_LLM_PROXY: ${ARTEX_LLM_PROXY:-}
-      ARTEX_LLM_PRIVATE_ENDPOINTS: ${ARTEX_LLM_PRIVATE_ENDPOINTS:-}
-      ARTEX_JWT_KEY_DIR: /app/keys
-      ARTEX_SECRET_KEY: ${ARTEX_SECRET_KEY:-}
-      ARTEX_TRUSTED_PROXIES: ${ARTEX_TRUSTED_PROXIES:-}
-      ARTEX_UNTRUSTED_BOUNDARY: ${ARTEX_UNTRUSTED_BOUNDARY:-}
-      ARTEX_UPDATE_CHECK: ${ARTEX_UPDATE_CHECK:-}
-      ARTEX_NOISE_PROFILE: ${ARTEX_NOISE_PROFILE:-}
-      ARTEX_TARGET_USER_AGENT: ${ARTEX_TARGET_USER_AGENT:-}
-      ARTEX_TASK_BUDGET_TOKENS: ${ARTEX_TASK_BUDGET_TOKENS:-}
-      ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
-      ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
-      ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
-      ARTEX_TAMPER_HOOKS_ENABLED: ${APEX_TAMPER_HOOKS_ENABLED:-${ARTEX_TAMPER_HOOKS_ENABLED:-}}
-      APEX_TAMPER_HOOKS_ENABLED: ${APEX_TAMPER_HOOKS_ENABLED:-${ARTEX_TAMPER_HOOKS_ENABLED:-}}
-      ARTEX_WEBUI_DIR: /app/webui
-      # Sandbox execution (both APEX_* and ARTEX_* env vars for compatibility).
-      ARTEX_SANDBOX: ${APEX_SANDBOX:-${ARTEX_SANDBOX:-required}}
-      APEX_SANDBOX: ${APEX_SANDBOX:-${ARTEX_SANDBOX:-required}}
-      ARTEX_RUNNER_URL: ${APEX_RUNNER_URL:-${ARTEX_RUNNER_URL:-http://artex-runner:8789}}
-      APEX_RUNNER_URL: ${APEX_RUNNER_URL:-${ARTEX_RUNNER_URL:-http://artex-runner:8789}}
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      APEX_RUNNER_TOKEN: ${APEX_RUNNER_TOKEN:-${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}}
+      APEX_LLM_PROVIDER: ${APEX_LLM_PROVIDER:-}
+      APEX_LLM_MODEL: ${APEX_LLM_MODEL:-}
+      APEX_LLM_BASE_URL: ${APEX_LLM_BASE_URL:-}
+      APEX_LLM_PROXY: ${APEX_LLM_PROXY:-}
+      APEX_LLM_PRIVATE_ENDPOINTS: ${APEX_LLM_PRIVATE_ENDPOINTS:-}
+      APEX_JWT_KEY_DIR: /app/keys
+      APEX_SECRET_KEY: ${APEX_SECRET_KEY:-}
+      APEX_TRUSTED_PROXIES: ${APEX_TRUSTED_PROXIES:-}
+      APEX_UNTRUSTED_BOUNDARY: ${APEX_UNTRUSTED_BOUNDARY:-}
+      APEX_UPDATE_CHECK: ${APEX_UPDATE_CHECK:-}
+      APEX_NOISE_PROFILE: ${APEX_NOISE_PROFILE:-}
+      APEX_TARGET_USER_AGENT: ${APEX_TARGET_USER_AGENT:-}
+      APEX_TASK_BUDGET_TOKENS: ${APEX_TASK_BUDGET_TOKENS:-}
+      APEX_TASK_BUDGET_TURNS: ${APEX_TASK_BUDGET_TURNS:-}
+      APEX_INTENT_BUDGET_TOKENS: ${APEX_INTENT_BUDGET_TOKENS:-}
+      APEX_INTENT_BUDGET_TURNS: ${APEX_INTENT_BUDGET_TURNS:-}
+      APEX_TAMPER_HOOKS_ENABLED: ${APEX_TAMPER_HOOKS_ENABLED:-}
+      APEX_WEBUI_DIR: /app/webui
+      # Sandbox execution
+      APEX_SANDBOX: ${APEX_SANDBOX:-required}
+      APEX_RUNNER_URL: ${APEX_RUNNER_URL:-http://apex-runner:8789}
+      APEX_RUNNER_TOKEN: ${APEX_RUNNER_TOKEN:?Please set APEX_RUNNER_TOKEN in .env}
     ports:
-      - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
+      - "${APEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
       - ./data:/app/data
@@ -98,57 +94,47 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
-  artex-runner:
+  apex-runner:
     build:
       context: .
       dockerfile: Dockerfile.runner
       args:
-        APEX_VERSION: ${APEX_VERSION:-${ARTEX_VERSION:-dev}}
+        APEX_VERSION: ${APEX_VERSION:-dev}
     image: apex-runner:local
     networks:
       - runner-net
     volumes:
-      - ${ARTEX_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
+      - ${APEX_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock
       - ./data/tasks:/app/data/tasks
       - ./data/egress-audit:/app/data/egress-audit
     environment:
       DOCKER_SOCK: /var/run/docker.sock
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      APEX_RUNNER_TOKEN: ${APEX_RUNNER_TOKEN:-${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}}
-      ARTEX_WORKER_IMAGE: ${APEX_WORKER_IMAGE:-${ARTEX_WORKER_IMAGE:-apex-worker:local}}
-      APEX_WORKER_IMAGE: ${APEX_WORKER_IMAGE:-${ARTEX_WORKER_IMAGE:-apex-worker:local}}
-      ARTEX_EGRESS_PROXY_IMAGE: ${APEX_EGRESS_PROXY_IMAGE:-${ARTEX_EGRESS_PROXY_IMAGE:-apex-egress-proxy:local}}
-      APEX_EGRESS_PROXY_IMAGE: ${APEX_EGRESS_PROXY_IMAGE:-${ARTEX_EGRESS_PROXY_IMAGE:-apex-egress-proxy:local}}
-      ARTEX_WORKSPACE_ROOT: /app/data/tasks
+      APEX_RUNNER_TOKEN: ${APEX_RUNNER_TOKEN:?Please set APEX_RUNNER_TOKEN in .env}
+      APEX_WORKER_IMAGE: ${APEX_WORKER_IMAGE:-apex-worker:local}
+      APEX_EGRESS_PROXY_IMAGE: ${APEX_EGRESS_PROXY_IMAGE:-apex-egress-proxy:local}
       APEX_WORKSPACE_ROOT: /app/data/tasks
-      ARTEX_HOST_WORKSPACE_ROOT: ${APEX_HOST_WORKSPACE_ROOT:-${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}}
-      APEX_HOST_WORKSPACE_ROOT: ${APEX_HOST_WORKSPACE_ROOT:-${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}}
-      ARTEX_AUDIT_ROOT: /app/data/egress-audit
+      APEX_HOST_WORKSPACE_ROOT: ${APEX_HOST_WORKSPACE_ROOT:-./data/tasks}
       APEX_AUDIT_ROOT: /app/data/egress-audit
-      ARTEX_HOST_AUDIT_ROOT: ${APEX_HOST_AUDIT_ROOT:-${ARTEX_HOST_AUDIT_ROOT:-./data/egress-audit}}
-      APEX_HOST_AUDIT_ROOT: ${APEX_HOST_AUDIT_ROOT:-${ARTEX_HOST_AUDIT_ROOT:-./data/egress-audit}}
-      ARTEX_TASK_NET_PREFIX: ${APEX_TASK_NET_PREFIX:-${ARTEX_TASK_NET_PREFIX:-apex-task-}}
-      APEX_TASK_NET_PREFIX: ${APEX_TASK_NET_PREFIX:-${ARTEX_TASK_NET_PREFIX:-apex-task-}}
-      ARTEX_EGRESS_NET: ${APEX_EGRESS_NET:-${ARTEX_EGRESS_NET:-egress-net}}
-      APEX_EGRESS_NET: ${APEX_EGRESS_NET:-${ARTEX_EGRESS_NET:-egress-net}}
-      ARTEX_TASK_DNS: ${APEX_TASK_DNS:-${ARTEX_TASK_DNS:-}}
-      APEX_TASK_DNS: ${APEX_TASK_DNS:-${ARTEX_TASK_DNS:-}}
+      APEX_HOST_AUDIT_ROOT: ${APEX_HOST_AUDIT_ROOT:-./data/egress-audit}
+      APEX_TASK_NET_PREFIX: ${APEX_TASK_NET_PREFIX:-apex-task-}
+      APEX_EGRESS_NET: ${APEX_EGRESS_NET:-egress-net}
+      APEX_TASK_DNS: ${APEX_TASK_DNS:-}
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $${APEX_RUNNER_TOKEN:-$$ARTEX_RUNNER_TOKEN}\" http://127.0.0.1:8789/v1/health"]
+      test: ["CMD-SHELL", "curl -fsS -H \"Authorization: Bearer $$APEX_RUNNER_TOKEN\" http://127.0.0.1:8789/v1/health"]
       interval: 5s
       timeout: 3s
       retries: 10
     logging: *default-logging
     restart: unless-stopped
 
-  artex-worker:
+  apex-worker:
     build:
       context: .
       dockerfile: Dockerfile.worker
     image: apex-worker:local
     profiles: ["build-only"]
 
-  artex-egress-proxy:
+  apex-egress-proxy:
     build:
       context: .
       dockerfile: Dockerfile.egress-proxy
@@ -159,7 +145,7 @@ networks:
   runner-net:
     internal: true
   egress-net:
-    name: ${APEX_EGRESS_NET:-${ARTEX_EGRESS_NET:-egress-net}}
+    name: ${APEX_EGRESS_NET:-egress-net}
     driver: bridge
 
 volumes:

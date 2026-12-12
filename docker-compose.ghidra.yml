@@ -4,12 +4,12 @@
 # Without this overlay the main compose file is unchanged and the ghidra_* tools
 # report that the service is not configured.
 services:
-  artex:
+  apex:
     environment:
       # Empty in .env falls back to the bundled sidecar. Point it at an external
       # sidecar to keep this one unused (the container still starts, harmlessly).
-      ARTEX_GHIDRA_URL: ${ARTEX_GHIDRA_URL:-http://ghidra:9090}
-      ARTEX_GHIDRA_API_KEY: ${ARTEX_GHIDRA_API_KEY:-}
+      APEX_GHIDRA_URL: ${APEX_GHIDRA_URL:-http://ghidra:9090}
+      APEX_GHIDRA_API_KEY: ${APEX_GHIDRA_API_KEY:-}
     networks:
       - default
       - ghidra-internal

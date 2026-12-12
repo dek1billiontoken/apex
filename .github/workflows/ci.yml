@@ -113,5 +113,5 @@ jobs:
       - name: Validate docker-compose.yml configuration
         env:
           POSTGRES_PASSWORD: ci-placeholder-password
-          ARTEX_RUNNER_TOKEN: ci-placeholder-runner-token
+          APEX_RUNNER_TOKEN: ci-placeholder-runner-token
         run: docker compose -f docker-compose.yml config -q

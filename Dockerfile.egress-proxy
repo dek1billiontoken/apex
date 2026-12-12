@@ -13,8 +13,7 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 10001 exec && useradd -u 10001 -g 10001 -d /nonexistent -s /usr/sbin/nologin exec
 COPY --from=build /out/apex-egress-proxy /usr/local/bin/apex-egress-proxy
-RUN chmod 0755 /usr/local/bin/apex-egress-proxy \
-    && ln -sf /usr/local/bin/apex-egress-proxy /usr/local/bin/artex-egress-proxy
+RUN chmod 0755 /usr/local/bin/apex-egress-proxy
 USER 10001:10001
 EXPOSE 3128 1080
 ENTRYPOINT ["/usr/local/bin/apex-egress-proxy"]

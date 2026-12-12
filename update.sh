@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# ARTEX update script: (1) Docker update (rebuild the image from this checkout)  (2) local build update (rebuild the binary)
+# APEX update script: (1) Docker update (rebuild the image from this checkout)  (2) local build update (rebuild the binary)
 # Counterpart of install.sh: install handles the first-time setup, update upgrades to a new version.
-# No manual DB migration needed — artex idempotently re-runs schema.sql on every start (with ADD COLUMN/CREATE
+# No manual DB migration needed — apex idempotently re-runs schema.sql on every start (with ADD COLUMN/CREATE
 # INDEX IF NOT EXISTS), so "restart equals migrate". Data (pgdata volume, ./data, ./skills) is not affected.
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
@@ -31,18 +31,18 @@ set_env(){
 }
 
 # stamp_version records the commit the image is about to be built from. Without
-# it docker-compose.yml passes ARTEX_VERSION=dev and every local install reports
+# it docker-compose.yml passes APEX_VERSION=dev and every local install reports
 # the same meaningless version in the UI and the startup banner.
 stamp_version(){
   if ! command -v git >/dev/null 2>&1 || ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    warn "not a git working copy: leaving ARTEX_VERSION in .env unchanged"
+    warn "not a git working copy: leaving APEX_VERSION in .env unchanged"
     return 0
   fi
   BUILD_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
   BUILD_REVISION="$(git rev-parse HEAD 2>/dev/null || true)"
   if [ -f .env ]; then
-    set_env ARTEX_VERSION "$BUILD_VERSION"
-    [ -n "$BUILD_REVISION" ] && set_env ARTEX_REVISION "$BUILD_REVISION"
+    set_env APEX_VERSION "$BUILD_VERSION"
+    [ -n "$BUILD_REVISION" ] && set_env APEX_REVISION "$BUILD_REVISION"
   fi
   ok "Build identity: ${BUILD_VERSION}${BUILD_REVISION:+ (${BUILD_REVISION:0:12})}"
 }
@@ -58,14 +58,14 @@ normalize_env(){
   ok ".env converted from CRLF to LF"
 }
 
-# ensure_runner_token fills ARTEX_RUNNER_TOKEN in .env once. The panel and the
+# ensure_runner_token fills APEX_RUNNER_TOKEN in .env once. The panel and the
 # runner authenticate the internal execution API with it; an empty value makes
 # the panel fail closed, so an existing .env gets one before the upgrade.
 ensure_runner_token(){
   [ -f .env ] || return 0
-  grep -q '^ARTEX_RUNNER_TOKEN=[^[:space:]]' .env && return 0
-  set_env ARTEX_RUNNER_TOKEN "$(rand)"
-  ok "ARTEX_RUNNER_TOKEN generated"
+  grep -q '^APEX_RUNNER_TOKEN=[^[:space:]]' .env && return 0
+  set_env APEX_RUNNER_TOKEN "$(rand)"
+  ok "APEX_RUNNER_TOKEN generated"
 }
 
 # ── Optional: sync the repo to the latest code (compose/scripts/local build sources all update through it) ───────
@@ -150,7 +150,7 @@ persist_docker_sock(){
   if [ "$DOCKER_SOCK_RESOLVED" = "/var/run/docker.sock" ]; then
     return 0
   fi
-  set_env ARTEX_DOCKER_SOCK "$DOCKER_SOCK_RESOLVED"
+  set_env APEX_DOCKER_SOCK "$DOCKER_SOCK_RESOLVED"
   ok "Docker API socket: $DOCKER_SOCK_RESOLVED"
 }
 
@@ -197,17 +197,17 @@ update_docker(){
   normalize_env
   ensure_runner_token
   persist_docker_sock
-  # Touch only artex and artex-runner: postgres is pinned to 16-alpine and does not
+  # Touch only apex and apex-runner: postgres is pinned to 16-alpine and does not
   # need upgrading along (pulling it wastes bandwidth, and a major version bump
   # risks compatibility). The worker and proxy images are built locally because the
   # runner creates one container of each per task.
   info "Building the panel and the sandbox images from this checkout…"
-  "${COMPOSE_CMD[@]}" build artex artex-runner
-  "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
-  info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
-  "${COMPOSE_CMD[@]}" up -d artex artex-runner
+  "${COMPOSE_CMD[@]}" build apex apex-runner
+  "${COMPOSE_CMD[@]}" --profile build-only build apex-worker apex-egress-proxy
+  info "Recreating apex and apex-runner (schema migrates automatically on restart)…"
+  "${COMPOSE_CMD[@]}" up -d apex apex-runner
   ok "Update complete → http://localhost:8787"
-  info "View logs: ${COMPOSE_CMD[*]} logs -f artex"
+  info "View logs: ${COMPOSE_CMD[*]} logs -f apex"
   info "Clean up old images (optional): docker image prune -f"
 }
 
@@ -228,13 +228,12 @@ update_local(){
   APEX_VERSION="${BUILD_VERSION}" APEX_REVISION="${BUILD_REVISION}" cargo build --release --bin apex
   cp target/release/apex ./apex
   chmod +x ./apex
-  ln -sf ./apex ./artex
   ok "Build complete → ./apex"
   warn "Restart the running apex process to take effect (schema migrates automatically on restart)"
 }
 
 echo "=============================="
-echo "  ARTEX Update"
+echo "  APEX Update"
 echo "  1) Docker update (pull new image and rebuild)"
 echo "  2) Local update (rebuild with cargo)"
 echo "=============================="

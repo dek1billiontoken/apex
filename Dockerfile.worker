@@ -33,8 +33,7 @@ RUN python3 -X pycache_prefix=/usr/local/lib/apex-pycache -m compileall -q -j0 \
       "$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')" /usr/lib/python3/dist-packages
 
 COPY --from=wrap-build /out/apex-exec-wrap /usr/local/bin/apex-exec-wrap
-RUN chmod 0755 /usr/local/bin/apex-exec-wrap \
-    && ln -sf /usr/local/bin/apex-exec-wrap /usr/local/bin/artex-exec-wrap
+RUN chmod 0755 /usr/local/bin/apex-exec-wrap
 
 # nmap on the worker PATH is the task-proxy TCP connect scan (apex-nmap):
 # /usr/local/bin comes before /usr/bin, and the stock /usr/bin/nmap has no route.
