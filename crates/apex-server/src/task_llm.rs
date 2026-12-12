@@ -203,6 +203,8 @@ pub struct TaskLlmSelection {
     /// (environment-only configuration) or the provider is already the
     /// failover Pool, which updates the registry itself.
     pub health_profile_id: i64,
+    /// Exploration graph id associated with the task (0 when none/unrelated).
+    pub exploration_id: i64,
     pub revision: i64,
     pub provider: Arc<dyn Provider>,
     /// Retry parameters resolved for the profile selected this time (profile
@@ -215,6 +217,7 @@ impl TaskLlmSelection {
         Self {
             profile_id: 0,
             health_profile_id: 0,
+            exploration_id: 0,
             revision: 0,
             provider,
             retry: RetryConfig::default(),
@@ -447,7 +450,12 @@ pub async fn complete_task_llm(
         let (retries, backoff) = same_provider_retry_policy(&selection.retry);
         let mut attempt = 0u32;
         let outcome = loop {
-            match selection.provider.complete(ctx, req.clone()).await {
+            match apex_llmrec::with_exploration_id_if_unset(
+                selection.exploration_id,
+                selection.provider.complete(ctx, req.clone()),
+            )
+            .await
+            {
                 Ok((msg, sr, usage)) => {
                     total.add(usage);
                     hooks.record_health(ctx, selection.health_profile_id, false, false, None);
@@ -659,8 +667,16 @@ impl StreamState {
                 self.pending.clear();
                 self.stream_err = None;
                 self.attempt_usage = Usage::default();
-                let provider = self.selection.as_ref().expect("selection").provider.clone();
-                self.provider_stream = Some(provider.stream(&self.ctx, self.req.clone()).await);
+                let sel = self.selection.as_ref().expect("selection");
+                let provider = sel.provider.clone();
+                let exp_id = sel.exploration_id;
+                self.provider_stream = Some(
+                    apex_llmrec::with_exploration_id_if_unset(
+                        exp_id,
+                        provider.stream(&self.ctx, self.req.clone()),
+                    )
+                    .await,
+                );
                 self.phase = Phase::Pump;
             }
             Phase::Pump => {
@@ -838,6 +854,16 @@ pub fn stream_task_llm(
     req: CompletionRequest,
     hooks: Arc<dyn TaskLlmHooks>,
 ) -> futures::stream::BoxStream<'static, CallItem> {
+    stream_task_llm_with_worker(ctx, task_id, "", req, hooks)
+}
+
+fn stream_task_llm_with_worker(
+    ctx: Context,
+    task_id: &str,
+    worker: &str,
+    req: CompletionRequest,
+    hooks: Arc<dyn TaskLlmHooks>,
+) -> futures::stream::BoxStream<'static, CallItem> {
     let state = StreamState {
         ctx,
         task_id: task_id.to_string(),
@@ -856,10 +882,16 @@ pub fn stream_task_llm(
         attempt_usage: Usage::default(),
     };
     let tid = task_id.to_string();
+    let worker = worker.to_string();
     futures::stream::unfold(state, move |mut st| {
         let tid = tid.clone();
+        let worker = worker.clone();
         async move {
-            let item = apex_llmrec::with_task_id(&tid, st.next()).await?;
+            let item = apex_llmrec::with_task_id(
+                &tid,
+                apex_llmrec::with_worker_if_unset(&worker, st.next()),
+            )
+            .await?;
             Some((item, st))
         }
     })
@@ -971,6 +1003,7 @@ impl TaskLlmRuntime {
             return Ok(TaskLlmSelection {
                 profile_id: 0,
                 health_profile_id: health_id_for(b.pooled, b.profile_id),
+                exploration_id: pt.exploration_id,
                 revision,
                 provider: b.provider,
                 retry: b.cfg.retry,
@@ -999,6 +1032,7 @@ impl TaskLlmRuntime {
             return Ok(TaskLlmSelection {
                 profile_id,
                 health_profile_id: profile_id, // chain selections never go through the Pool
+                exploration_id: pt.exploration_id,
                 revision,
                 provider,
                 retry: cfg.retry,
@@ -1008,6 +1042,7 @@ impl TaskLlmRuntime {
             Some(g) => Ok(TaskLlmSelection {
                 profile_id: 0,
                 health_profile_id: health_id_for(g.pooled, g.profile_id),
+                exploration_id: pt.exploration_id,
                 revision,
                 provider: g.provider,
                 retry: g.cfg.retry,
@@ -1085,7 +1120,13 @@ impl TaskLlmRuntime {
         ctx: &Context,
         req: CompletionRequest,
     ) -> futures::stream::BoxStream<'static, CallItem> {
-        stream_task_llm(ctx.clone(), &self.task_id, req, Arc::new(self.clone()))
+        stream_task_llm_with_worker(
+            ctx.clone(),
+            &self.task_id,
+            &self.agent_key,
+            req,
+            Arc::new(self.clone()),
+        )
     }
 
     pub async fn complete(
@@ -1095,7 +1136,10 @@ impl TaskLlmRuntime {
     ) -> Result<(Message, String, Usage), TaskLlmCallError> {
         apex_llmrec::with_task_id(
             &self.task_id,
-            complete_task_llm(ctx, &self.task_id, req, self),
+            apex_llmrec::with_worker_if_unset(
+                &self.agent_key,
+                complete_task_llm(ctx, &self.task_id, req, self),
+            ),
         )
         .await
     }
@@ -2855,5 +2899,328 @@ mod tests {
             a.metadata["llm_transition"]["reason"],
             "user manually switched the task LLM"
         );
+    }
+
+    // -- live recording tests (mock Provider + mock RecordStore) ------------
+
+    struct MockRecordStore {
+        bodies_enabled: std::sync::atomic::AtomicBool,
+        usages: StdMutex<Vec<apex_support::db::LLMUsage>>,
+        records: StdMutex<Vec<apex_support::db::LLMRecord>>,
+    }
+
+    impl MockRecordStore {
+        fn new(bodies_enabled: bool) -> Arc<Self> {
+            Arc::new(Self {
+                bodies_enabled: std::sync::atomic::AtomicBool::new(bodies_enabled),
+                usages: StdMutex::new(Vec::new()),
+                records: StdMutex::new(Vec::new()),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl apex_llmrec::RecordStore for MockRecordStore {
+        async fn insert_llm_usage(&self, row: &apex_support::db::LLMUsage) -> Result<(), String> {
+            self.usages.lock().unwrap().push(row.clone());
+            Ok(())
+        }
+        async fn insert_llm_record(&self, row: &apex_support::db::LLMRecord) -> Result<(), String> {
+            self.records.lock().unwrap().push(row.clone());
+            Ok(())
+        }
+        async fn insert_llm_context(
+            &self,
+            _row: &apex_support::db::LLMContext,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        async fn record_bodies_enabled(&self) -> bool {
+            self.bodies_enabled.load(Ordering::SeqCst)
+        }
+    }
+
+    #[tokio::test]
+    async fn recording_complete_tracks_usage_latency_and_attribution() {
+        let store = MockRecordStore::new(true);
+        let raw = Arc::new(UsageAttemptProvider::new(0, ""));
+        let rec: Arc<dyn Provider> = apex_llmrec::Recorder::wrap_with_store(
+            raw,
+            Some(store.clone()),
+            "claude-sonnet-4",
+            "primary-anthropic",
+            "",
+            "",
+            None,
+        );
+        let hooks = TestHooks::new(
+            Box::new(move || TaskLlmSelection {
+                profile_id: 10,
+                exploration_id: 77,
+                ..TaskLlmSelection::new(rec.clone())
+            }),
+            Box::new(|_, _| unreachable!()),
+        );
+
+        let (msg, stop, usage) = apex_llmrec::with_task_id(
+            "42",
+            apex_llmrec::with_worker(
+                "planner",
+                complete_task_llm(
+                    &Context::background(),
+                    "42",
+                    CompletionRequest {
+                        messages: vec![apex_support::llm::user_text("plan next step")],
+                        ..Default::default()
+                    },
+                    hooks.as_ref(),
+                ),
+            ),
+        )
+        .await
+        .expect("complete should succeed");
+
+        assert_eq!(msg.text(), "done");
+        assert_eq!(stop, "end_turn");
+        assert_eq!(usage, OK_ATTEMPT_USAGE);
+
+        let usages = store.usages.lock().unwrap();
+        assert_eq!(usages.len(), 1);
+        assert_eq!(usages[0].task_id, "42");
+        assert_eq!(usages[0].exploration_id, 77);
+        assert_eq!(usages[0].worker, "planner");
+        assert_eq!(usages[0].model, "claude-sonnet-4");
+        assert_eq!(usages[0].profile_name, "primary-anthropic");
+        assert_eq!(usages[0].input_tokens, OK_ATTEMPT_USAGE.input_tokens);
+        assert_eq!(usages[0].output_tokens, OK_ATTEMPT_USAGE.output_tokens);
+        assert_eq!(usages[0].cache_read, OK_ATTEMPT_USAGE.cache_read_input_tokens);
+        assert_eq!(
+            usages[0].cache_write,
+            OK_ATTEMPT_USAGE.cache_creation_input_tokens
+        );
+        assert!(usages[0].latency_ms >= 0);
+        assert_eq!(usages[0].status, "ok");
+
+        let recs = store.records.lock().unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].task_id, "42");
+        assert_eq!(recs[0].worker, "planner");
+        assert_eq!(recs[0].model, "claude-sonnet-4");
+        assert_eq!(recs[0].profile_name, "primary-anthropic");
+        assert_eq!(recs[0].status, "ok");
+        assert!(recs[0].error.is_empty());
+        assert!(recs[0].request_body.contains("plan next step"));
+        assert!(recs[0].response_body.contains("done"));
+    }
+
+    #[tokio::test]
+    async fn recording_complete_retry_and_quota_failover_records_each_attempt() {
+        let _fast = zero_backoff();
+        let store = MockRecordStore::new(true);
+
+        // Profile 1 fails once with transient 503 (retried), then fails with quota exhausted.
+        struct TransientThenQuota {
+            calls: AtomicUsize,
+        }
+        #[async_trait]
+        impl Provider for TransientThenQuota {
+            async fn stream(&self, _ctx: &Context, _req: CompletionRequest) -> StreamResult {
+                unreachable!()
+            }
+            async fn complete(
+                &self,
+                _ctx: &Context,
+                _req: CompletionRequest,
+            ) -> Result<(Message, String, Usage), LlmError> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    Err(LlmError::HttpStatus {
+                        provider: "openai".into(),
+                        status: 503,
+                        body: "overloaded".into(),
+                    })
+                } else {
+                    Err(LlmError::HttpStatus {
+                        provider: "openai".into(),
+                        status: 402,
+                        body: "insufficient_quota".into(),
+                    })
+                }
+            }
+        }
+
+        let p1: Arc<dyn Provider> = apex_llmrec::Recorder::wrap_with_store(
+            Arc::new(TransientThenQuota {
+                calls: AtomicUsize::new(0),
+            }),
+            Some(store.clone()),
+            "gpt-5",
+            "primary-openai",
+            "",
+            "",
+            None,
+        );
+        let p2: Arc<dyn Provider> = apex_llmrec::Recorder::wrap_with_store(
+            Arc::new(UsageAttemptProvider::new(0, "")),
+            Some(store.clone()),
+            "claude-opus-4",
+            "backup-anthropic",
+            "",
+            "",
+            None,
+        );
+
+        let active = Arc::new(AtomicI64::new(1));
+        let active_cur = active.clone();
+        let active_ex = active.clone();
+        let hooks = TestHooks::new(
+            Box::new(move || {
+                let pid = active_cur.load(Ordering::SeqCst);
+                let prov = if pid == 1 { p1.clone() } else { p2.clone() };
+                TaskLlmSelection {
+                    profile_id: pid,
+                    exploration_id: 88,
+                    ..TaskLlmSelection::new(prov)
+                }
+            }),
+            Box::new(move |sel, _| {
+                active_ex.store(2, Ordering::SeqCst);
+                Ok(TaskLLMTransition {
+                    previous_profile_id: sel.profile_id,
+                    next_profile_id: Some(2),
+                    advanced: true,
+                    ..Default::default()
+                })
+            }),
+        );
+
+        let (_msg, _sr, usage) = apex_llmrec::with_task_id(
+            "101",
+            apex_llmrec::with_worker(
+                "worker",
+                complete_task_llm(
+                    &Context::background(),
+                    "101",
+                    CompletionRequest::default(),
+                    hooks.as_ref(),
+                ),
+            ),
+        )
+        .await
+        .expect("failover to profile 2 should succeed");
+
+        assert_eq!(usage, OK_ATTEMPT_USAGE);
+        assert_eq!(hooks.exhausts.load(Ordering::SeqCst), 1);
+
+        let usages = store.usages.lock().unwrap();
+        assert_eq!(usages.len(), 3, "expected 2 failed attempts + 1 ok attempt");
+        assert_eq!(usages[0].profile_name, "primary-openai");
+        assert_eq!(usages[0].model, "gpt-5");
+        assert_eq!(usages[0].status, "error");
+        assert_eq!(usages[0].exploration_id, 88);
+        assert_eq!(usages[0].worker, "worker");
+
+        assert_eq!(usages[1].profile_name, "primary-openai");
+        assert_eq!(usages[1].status, "error");
+
+        assert_eq!(usages[2].profile_name, "backup-anthropic");
+        assert_eq!(usages[2].model, "claude-opus-4");
+        assert_eq!(usages[2].status, "ok");
+        assert_eq!(usages[2].input_tokens, OK_ATTEMPT_USAGE.input_tokens);
+        assert_eq!(usages[2].output_tokens, OK_ATTEMPT_USAGE.output_tokens);
+
+        let recs = store.records.lock().unwrap();
+        assert_eq!(recs.len(), 3);
+        assert!(recs[0].error.contains("overloaded"));
+        assert!(recs[1].error.contains("insufficient_quota"));
+        assert_eq!(recs[2].status, "ok");
+    }
+
+    #[tokio::test]
+    async fn recording_stream_failover_and_toggle_off_only_writes_usage() {
+        let _fast = zero_backoff();
+        let store = MockRecordStore::new(false);
+
+        let p1: Arc<dyn Provider> = apex_llmrec::Recorder::wrap_with_store(
+            Arc::new(UsageAttemptProvider::new(-1, "status 402: insufficient_quota")),
+            Some(store.clone()),
+            "model-a",
+            "prof-a",
+            "",
+            "",
+            None,
+        );
+        let p2: Arc<dyn Provider> = apex_llmrec::Recorder::wrap_with_store(
+            Arc::new(UsageAttemptProvider::new(0, "")),
+            Some(store.clone()),
+            "model-b",
+            "prof-b",
+            "",
+            "",
+            None,
+        );
+
+        let active = Arc::new(AtomicI64::new(1));
+        let active_cur = active.clone();
+        let active_ex = active.clone();
+        let hooks = TestHooks::new(
+            Box::new(move || {
+                let pid = active_cur.load(Ordering::SeqCst);
+                let prov = if pid == 1 { p1.clone() } else { p2.clone() };
+                TaskLlmSelection {
+                    profile_id: pid,
+                    exploration_id: 55,
+                    ..TaskLlmSelection::new(prov)
+                }
+            }),
+            Box::new(move |sel, _| {
+                active_ex.store(2, Ordering::SeqCst);
+                Ok(TaskLLMTransition {
+                    previous_profile_id: sel.profile_id,
+                    next_profile_id: Some(2),
+                    advanced: true,
+                    ..Default::default()
+                })
+            }),
+        );
+
+        let mut stream = stream_task_llm_with_worker(
+            Context::background(),
+            "7",
+            "worker",
+            CompletionRequest::default(),
+            hooks,
+        );
+        let mut saw_text = String::new();
+        while let Some(item) = stream.next().await {
+            let ev = item.expect("failover stream should succeed");
+            if ev.event_type == StreamEventType::TextDelta {
+                saw_text.push_str(&ev.text);
+            }
+        }
+        assert_eq!(saw_text, "done");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        let usages = store.usages.lock().unwrap();
+        assert_eq!(usages.len(), 2);
+        assert_eq!(usages[0].task_id, "7");
+        assert_eq!(usages[0].exploration_id, 55);
+        assert_eq!(usages[0].worker, "worker");
+        assert_eq!(usages[0].profile_name, "prof-a");
+        assert_eq!(usages[0].model, "model-a");
+        assert_eq!(usages[0].status, "error");
+        assert_eq!(usages[0].input_tokens, FAILED_USAGE.input_tokens);
+
+        assert_eq!(usages[1].task_id, "7");
+        assert_eq!(usages[1].exploration_id, 55);
+        assert_eq!(usages[1].worker, "worker");
+        assert_eq!(usages[1].profile_name, "prof-b");
+        assert_eq!(usages[1].model, "model-b");
+        assert_eq!(usages[1].status, "ok");
+        assert_eq!(usages[1].input_tokens, OK_ATTEMPT_USAGE.input_tokens);
+        assert_eq!(usages[1].output_tokens, OK_ATTEMPT_USAGE.output_tokens);
+
+        // Recording toggle is off -> llm_records remains empty while llm_usage is populated.
+        assert!(store.records.lock().unwrap().is_empty());
     }
 }

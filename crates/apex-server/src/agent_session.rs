@@ -1203,4 +1203,189 @@ mod tests {
             assert!(kinds.iter().any(|x| x == k), "{kinds:?}");
         }
     }
+
+    #[tokio::test]
+    async fn provider_completer_with_recorder_captures_session_usage_and_deadline_error() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct RecordingStore {
+            usages: Mutex<Vec<apex_support::db::LLMUsage>>,
+            records: Mutex<Vec<apex_support::db::LLMRecord>>,
+        }
+        #[async_trait::async_trait]
+        impl apex_llmrec::RecordStore for RecordingStore {
+            async fn insert_llm_usage(
+                &self,
+                row: &apex_support::db::LLMUsage,
+            ) -> Result<(), String> {
+                self.usages.lock().push(row.clone());
+                Ok(())
+            }
+            async fn insert_llm_record(
+                &self,
+                row: &apex_support::db::LLMRecord,
+            ) -> Result<(), String> {
+                self.records.lock().push(row.clone());
+                Ok(())
+            }
+            async fn insert_llm_context(
+                &self,
+                _row: &apex_support::db::LLMContext,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        struct TurnProvider {
+            calls: AtomicUsize,
+        }
+        #[async_trait::async_trait]
+        impl llm::Provider for TurnProvider {
+            async fn stream(
+                &self,
+                _ctx: &Context,
+                _req: CompletionRequest,
+            ) -> llm::StreamResult {
+                unreachable!()
+            }
+            async fn complete(
+                &self,
+                _ctx: &Context,
+                _req: CompletionRequest,
+            ) -> Result<(Message, String, Usage), llm::LlmError> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+                if n == 1 {
+                    Ok((
+                        call("t1", "echo", json!({"x": 1})),
+                        "tool_use".into(),
+                        Usage {
+                            input_tokens: 120,
+                            output_tokens: 30,
+                            cache_read_input_tokens: 40,
+                            cache_creation_input_tokens: 10,
+                        },
+                    ))
+                } else {
+                    Ok((
+                        llm::assistant_text("all set"),
+                        "end_turn".into(),
+                        Usage {
+                            input_tokens: 180,
+                            output_tokens: 20,
+                            cache_read_input_tokens: 90,
+                            cache_creation_input_tokens: 0,
+                        },
+                    ))
+                }
+            }
+        }
+
+        let store = Arc::new(RecordingStore {
+            usages: Mutex::new(Vec::new()),
+            records: Mutex::new(Vec::new()),
+        });
+        let rec: Arc<dyn llm::Provider> = apex_llmrec::Recorder::wrap_with_store(
+            Arc::new(TurnProvider {
+                calls: AtomicUsize::new(0),
+            }),
+            Some(store.clone()),
+            "claude-sonnet-4",
+            "conv-profile",
+            "",
+            "",
+            None,
+        );
+        let completer: Arc<dyn Completer> = Arc::new(ProviderCompleter {
+            provider: rec,
+            model: "claude-sonnet-4".into(),
+        });
+        let mut s = SessionSpec::new(completer, AgentContext::background(), "hello");
+        s.tools = vec![Echo::ok("echo")];
+
+        let res = apex_support::transcript::with_session_id(
+            "conv42".into(),
+            apex_llmrec::with_worker("mainagent", run_captured(s, |_| {})),
+        )
+        .await;
+        assert!(res.fault.is_none());
+        assert_eq!(res.terminal.text, "all set");
+
+        {
+            let usages = store.usages.lock();
+            assert_eq!(usages.len(), 2);
+            assert_eq!(usages[0].worker, "mainagent");
+            assert_eq!(usages[0].model, "claude-sonnet-4");
+            assert_eq!(usages[0].profile_name, "conv-profile");
+            assert_eq!(usages[0].input_tokens, 120);
+            assert_eq!(usages[0].output_tokens, 30);
+            assert_eq!(usages[0].cache_read, 40);
+            assert_eq!(usages[0].cache_write, 10);
+            assert_eq!(usages[0].status, "ok");
+
+            assert_eq!(usages[1].input_tokens, 180);
+            assert_eq!(usages[1].output_tokens, 20);
+            assert_eq!(usages[1].status, "ok");
+
+            let recs = store.records.lock();
+            assert_eq!(recs.len(), 2);
+            assert_eq!(recs[0].session_id, "conv42");
+            assert!(recs[0].response_body.contains("echo"));
+            assert!(recs[1].response_body.contains("all set"));
+        }
+
+        // Also verify a deadline timeout inside SessionSpec still records an error row.
+        struct SlowProvider;
+        #[async_trait::async_trait]
+        impl llm::Provider for SlowProvider {
+            async fn stream(
+                &self,
+                _ctx: &Context,
+                _req: CompletionRequest,
+            ) -> llm::StreamResult {
+                unreachable!()
+            }
+            async fn complete(
+                &self,
+                _ctx: &Context,
+                _req: CompletionRequest,
+            ) -> Result<(Message, String, Usage), llm::LlmError> {
+                futures::future::pending().await
+            }
+        }
+        let slow_rec: Arc<dyn llm::Provider> = apex_llmrec::Recorder::wrap_with_store(
+            Arc::new(SlowProvider),
+            Some(store.clone()),
+            "claude-sonnet-4",
+            "conv-profile",
+            "",
+            "",
+            None,
+        );
+        let mut s2 = SessionSpec::new(
+            Arc::new(ProviderCompleter {
+                provider: slow_rec,
+                model: "claude-sonnet-4".into(),
+            }),
+            AgentContext::background(),
+            "timeout me",
+        );
+        s2.max_duration = Duration::from_millis(25);
+        let res2 = apex_support::transcript::with_session_id(
+            "conv43".into(),
+            apex_llmrec::with_worker("chat", run_captured(s2, |_| {})),
+        )
+        .await;
+        assert_eq!(res2.terminal.reason, TerminalReason::Timeout);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        let usages = store.usages.lock();
+        assert_eq!(usages.len(), 3);
+        assert_eq!(usages[2].worker, "chat");
+        assert_eq!(usages[2].status, "error");
+
+        let recs = store.records.lock();
+        assert_eq!(recs.len(), 3);
+        assert_eq!(recs[2].session_id, "conv43");
+        assert_eq!(recs[2].status, "error");
+        assert!(recs[2].error.contains("context canceled"));
+    }
 }

@@ -84,22 +84,23 @@ fn joined_segment_bytes(segs: &[String]) -> i64 {
 }
 
 impl Recorder {
-    pub fn record_context(
+    pub async fn record_context(
         &self,
         task_id: &str,
         worker: &str,
+        model: &str,
         m: &ContextMetrics,
         usage: Usage,
         status: &str,
     ) {
-        let Some(ref pg) = self.pg else {
+        let Some(ref store) = self.store else {
             return;
         };
         let row = LLMContext {
             id: 0,
             task_id: task_id.to_string(),
             worker: worker.to_string(),
-            model: self.model.clone(),
+            model: model.to_string(),
             profile: self.prof.clone(),
             tool_count: m.tool_count,
             message_count: m.message_count,
@@ -117,7 +118,7 @@ impl Recorder {
             cache_write: usage.cache_creation_input_tokens,
             status: status.to_string(),
         };
-        if let Err(err) = pg.insert_llm_context(&row) {
+        if let Err(err) = store.insert_llm_context(&row).await {
             error!(err = %err, "[llmcontext] insert failed");
         }
     }

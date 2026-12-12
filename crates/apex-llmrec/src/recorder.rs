@@ -1,6 +1,6 @@
 use crate::capture::{with_capture, Capture};
 use crate::context_telemetry::{context_telemetry_enabled, measure_context, ContextMetrics};
-use apex_support::db::{parse_exp_id, LLMRecord, LLMUsage, DB};
+use apex_support::db::{parse_exp_id, LLMContext, LLMRecord, LLMUsage, DB};
 use apex_support::llm::{
     BlockType, CompletionRequest, Context, LlmError, Message, Provider, StreamEventType,
     StreamResult, Usage,
@@ -8,6 +8,7 @@ use apex_support::llm::{
 use apex_support::transcript;
 use async_trait::async_trait;
 use futures::stream::StreamExt;
+use serde::Serialize;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,8 +18,39 @@ pub type UsageSink = Arc<dyn Fn(Usage) + Send + Sync>;
 pub type StopSink = Arc<dyn Fn(&str) + Send + Sync>;
 pub type EnabledFn = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Persistence sink for LLM usage metering (`llm_usage`), full request/response
+/// telemetry (`llm_records`), and context size metrics (`llm_context`).
+#[async_trait]
+pub trait RecordStore: Send + Sync {
+    async fn insert_llm_usage(&self, row: &LLMUsage) -> Result<(), String>;
+    async fn insert_llm_record(&self, row: &LLMRecord) -> Result<(), String>;
+    async fn insert_llm_context(&self, row: &LLMContext) -> Result<(), String>;
+
+    /// Whether full request/response recording (`llm_records`) is enabled.
+    /// Metering (`llm_usage`) is always recorded regardless of this toggle.
+    async fn record_bodies_enabled(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl RecordStore for DB {
+    async fn insert_llm_usage(&self, row: &LLMUsage) -> Result<(), String> {
+        DB::insert_llm_usage(self, row).map_err(|e| e.to_string())
+    }
+
+    async fn insert_llm_record(&self, row: &LLMRecord) -> Result<(), String> {
+        DB::insert_llm_record(self, row).map_err(|e| e.to_string())
+    }
+
+    async fn insert_llm_context(&self, row: &LLMContext) -> Result<(), String> {
+        DB::insert_llm_context(self, row).map_err(|e| e.to_string())
+    }
+}
+
 tokio::task_local! {
     static TASK_ID_LOCAL: String;
+    static EXPLORATION_ID_LOCAL: i64;
     static WORKER_LOCAL: String;
     static USAGE_SINK_LOCAL: UsageSink;
     static STOP_SINK_LOCAL: StopSink;
@@ -42,6 +74,32 @@ pub fn task_id_from() -> String {
         .unwrap_or_default()
 }
 
+pub async fn with_exploration_id<F, R>(exploration_id: i64, fut: F) -> R
+where
+    F: Future<Output = R>,
+{
+    if exploration_id <= 0 {
+        fut.await
+    } else {
+        EXPLORATION_ID_LOCAL.scope(exploration_id, fut).await
+    }
+}
+
+pub async fn with_exploration_id_if_unset<F, R>(exploration_id: i64, fut: F) -> R
+where
+    F: Future<Output = R>,
+{
+    if exploration_id <= 0 || exploration_id_from() > 0 {
+        fut.await
+    } else {
+        EXPLORATION_ID_LOCAL.scope(exploration_id, fut).await
+    }
+}
+
+pub fn exploration_id_from() -> i64 {
+    EXPLORATION_ID_LOCAL.try_with(|id| *id).unwrap_or(0)
+}
+
 pub async fn with_worker<F, R>(worker: &str, fut: F) -> R
 where
     F: Future<Output = R>,
@@ -51,6 +109,17 @@ where
         fut.await
     } else {
         WORKER_LOCAL.scope(w, fut).await
+    }
+}
+
+pub async fn with_worker_if_unset<F, R>(worker: &str, fut: F) -> R
+where
+    F: Future<Output = R>,
+{
+    if !worker_from().is_empty() {
+        fut.await
+    } else {
+        with_worker(worker, fut).await
     }
 }
 
@@ -98,9 +167,61 @@ pub fn parse_session(s: &str) -> (String, String) {
     (task_id, worker)
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct RecordedToolUse {
+    id: String,
+    name: String,
+    input: serde_json::Value,
+}
+
+fn elapsed_ms_i32(start: Instant) -> i32 {
+    start.elapsed().as_millis().min(i32::MAX as u128) as i32
+}
+
+fn should_record_usage_row(model: &str, usage: Usage, status: &str) -> bool {
+    status != "ok"
+        || !model.is_empty()
+        || usage.input_tokens != 0
+        || usage.output_tokens != 0
+        || usage.cache_read_input_tokens != 0
+        || usage.cache_creation_input_tokens != 0
+}
+
+fn build_response_body(
+    text: &str,
+    thinking: &str,
+    tool_uses: &[RecordedToolUse],
+    usage: Usage,
+    stop_reason: &str,
+    stream_err: Option<&str>,
+) -> String {
+    let mut resp = serde_json::json!({
+        "text": text,
+        "stop_reason": stop_reason,
+        "usage": {
+            "input_tokens": usage.input_tokens,
+            "output_tokens": usage.output_tokens,
+            "cache_read_tokens": usage.cache_read_input_tokens,
+            "cache_write_tokens": usage.cache_creation_input_tokens,
+        }
+    });
+    if !thinking.is_empty() {
+        resp["thinking"] = serde_json::Value::String(thinking.to_string());
+    }
+    if !tool_uses.is_empty() {
+        resp["tool_uses"] = serde_json::to_value(tool_uses).unwrap_or(serde_json::Value::Null);
+    }
+    if let Some(err) = stream_err {
+        if !err.is_empty() {
+            resp["error"] = serde_json::Value::String(err.to_string());
+        }
+    }
+    serde_json::to_string(&resp).unwrap_or_default()
+}
+
 pub struct Recorder {
     pub inner: Arc<dyn Provider>,
-    pub pg: Option<Arc<DB>>,
+    pub store: Option<Arc<dyn RecordStore>>,
     pub model: String,
     pub prof: String,
     pub thinking_type: String,
@@ -118,9 +239,29 @@ impl Recorder {
         reasoning_effort: &str,
         enabled: Option<EnabledFn>,
     ) -> Arc<Self> {
+        Self::wrap_with_store(
+            inner,
+            pg.map(|d| d as Arc<dyn RecordStore>),
+            model,
+            prof_name,
+            thinking_type,
+            reasoning_effort,
+            enabled,
+        )
+    }
+
+    pub fn wrap_with_store(
+        inner: Arc<dyn Provider>,
+        store: Option<Arc<dyn RecordStore>>,
+        model: &str,
+        prof_name: &str,
+        thinking_type: &str,
+        reasoning_effort: &str,
+        enabled: Option<EnabledFn>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             inner,
-            pg,
+            store,
             model: model.to_string(),
             prof: prof_name.to_string(),
             thinking_type: thinking_type.to_string(),
@@ -129,27 +270,38 @@ impl Recorder {
         })
     }
 
-    fn record_usage(
+    fn effective_model(&self, req: &CompletionRequest) -> String {
+        if !req.model.is_empty() {
+            req.model.clone()
+        } else {
+            self.model.clone()
+        }
+    }
+
+    async fn should_record_bodies(&self) -> bool {
+        if let Some(ref f) = self.enabled {
+            return f();
+        }
+        if let Some(ref store) = self.store {
+            return store.record_bodies_enabled().await;
+        }
+        true
+    }
+
+    async fn record_usage_to_store(
         &self,
         task_id: &str,
         exp_id: i64,
         worker: &str,
+        model: &str,
         usage: Usage,
         latency_ms: i32,
         status: &str,
     ) {
-        if self.model.is_empty()
-            && usage.input_tokens == 0
-            && usage.output_tokens == 0
-            && usage.cache_read_input_tokens == 0
-            && usage.cache_creation_input_tokens == 0
-        {
+        if !should_record_usage_row(model, usage, status) {
             return;
         }
-        if let Ok(sink) = USAGE_SINK_LOCAL.try_with(|s| s.clone()) {
-            sink(usage);
-        }
-        let Some(ref pg) = self.pg else {
+        let Some(ref store) = self.store else {
             return;
         };
         let row = LLMUsage {
@@ -157,7 +309,7 @@ impl Recorder {
             task_id: task_id.to_string(),
             exploration_id: exp_id,
             worker: worker.to_string(),
-            model: self.model.clone(),
+            model: model.to_string(),
             profile_name: self.prof.clone(),
             latency_ms,
             input_tokens: usage.input_tokens,
@@ -166,58 +318,68 @@ impl Recorder {
             cache_write: usage.cache_creation_input_tokens,
             status: status.to_string(),
         };
-        if let Err(err) = pg.insert_llm_usage(&row) {
+        if let Err(err) = store.insert_llm_usage(&row).await {
             error!(err = %err, "[llmusage] insert failed");
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn record(
+    async fn record_usage(
+        &self,
+        task_id: &str,
+        exp_id: i64,
+        worker: &str,
+        model: &str,
+        usage: Usage,
+        latency_ms: i32,
+        status: &str,
+    ) {
+        if !should_record_usage_row(model, usage, status) {
+            return;
+        }
+        if let Ok(sink) = USAGE_SINK_LOCAL.try_with(|s| s.clone()) {
+            sink(usage);
+        }
+        self.record_usage_to_store(task_id, exp_id, worker, model, usage, latency_ms, status)
+            .await;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn record(
         &self,
         session: &str,
         task_id: &str,
         worker: &str,
+        model: &str,
         req_body: &str,
         capt: Option<&Capture>,
-        start: Instant,
+        latency_ms: i32,
         text: &str,
         thinking: &str,
+        tool_uses: &[RecordedToolUse],
         usage: Usage,
         stop_reason: &str,
         stream_err: Option<&str>,
     ) {
-        let Some(ref pg) = self.pg else {
+        let Some(ref store) = self.store else {
             return;
         };
-        let latency = start.elapsed().as_millis() as i32;
         let (status, err_msg) = match stream_err {
             Some(e) => ("error", e.to_string()),
             None => ("ok", String::new()),
         };
 
-        let mut resp = serde_json::json!({
-            "text": text,
-            "stop_reason": stop_reason,
-            "usage": {
-                "input_tokens": usage.input_tokens,
-                "output_tokens": usage.output_tokens,
-                "cache_read_tokens": usage.cache_read_input_tokens,
-                "cache_write_tokens": usage.cache_creation_input_tokens,
-            }
-        });
-        if !thinking.is_empty() {
-            resp["thinking"] = serde_json::Value::String(thinking.to_string());
-        }
-        let resp_body = serde_json::to_string(&resp).unwrap_or_default();
+        let resp_body =
+            build_response_body(text, thinking, tool_uses, usage, stop_reason, stream_err);
 
         let rec = LLMRecord {
             id: 0,
             session_id: session.to_string(),
             task_id: task_id.to_string(),
             worker: worker.to_string(),
-            model: self.model.clone(),
+            model: model.to_string(),
             profile_name: self.prof.clone(),
-            latency_ms: latency,
+            latency_ms,
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
             cache_read: usage.cache_read_input_tokens,
@@ -229,13 +391,20 @@ impl Recorder {
             raw_request: capt.map(|c| c.raw_request()).unwrap_or_default(),
             raw_response: capt.map(|c| c.raw_response()).unwrap_or_default(),
         };
-        if let Err(err) = pg.insert_llm_record(&rec) {
+        if let Err(err) = store.insert_llm_record(&rec).await {
             error!(err = %err, "[llmrec] insert failed");
         }
     }
 
     pub fn serialize_request(&self, req: &CompletionRequest) -> String {
+        self.serialize_request_with_model(&self.effective_model(req), req)
+    }
+
+    fn serialize_request_with_model(&self, model: &str, req: &CompletionRequest) -> String {
         let mut m = serde_json::Map::new();
+        if !model.is_empty() {
+            m.insert("model".to_string(), serde_json::json!(model));
+        }
         m.insert("system".to_string(), serde_json::json!(req.system));
         m.insert("messages".to_string(), serde_json::json!(req.messages));
         m.insert("max_tokens".to_string(), serde_json::json!(req.max_tokens));
@@ -276,23 +445,138 @@ fn thinking_text(msg: &Message) -> String {
     b
 }
 
+fn message_tool_uses(msg: &Message) -> Vec<RecordedToolUse> {
+    msg.tool_uses()
+        .into_iter()
+        .map(|b| {
+            let input = if b.input.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_slice(&b.input).unwrap_or_else(|_| {
+                    serde_json::Value::String(String::from_utf8_lossy(&b.input).into_owned())
+                })
+            };
+            RecordedToolUse {
+                id: b.id.clone(),
+                name: b.name.clone(),
+                input,
+            }
+        })
+        .collect()
+}
+
+/// Ensures an in-flight `Recorder::complete` call that is dropped mid-request
+/// (for instance by a `tokio::select!` deadline or `tokio::time::timeout`)
+/// still records an error row to `llm_usage` / `llm_records` / `llm_context`.
+struct CompleteDropGuard {
+    armed: bool,
+    store: Option<Arc<dyn RecordStore>>,
+    model: String,
+    prof: String,
+    session: String,
+    task_id: String,
+    exp_id: i64,
+    worker: String,
+    req_body: String,
+    capt: Option<Arc<Capture>>,
+    ctx_metrics: Option<ContextMetrics>,
+    record_bodies: bool,
+    start: Instant,
+}
+
+impl Drop for CompleteDropGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Some(store) = self.store.take() else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let latency_ms = elapsed_ms_i32(self.start);
+        let model = std::mem::take(&mut self.model);
+        let prof = std::mem::take(&mut self.prof);
+        let session = std::mem::take(&mut self.session);
+        let task_id = std::mem::take(&mut self.task_id);
+        let exp_id = self.exp_id;
+        let worker = std::mem::take(&mut self.worker);
+        let req_body = std::mem::take(&mut self.req_body);
+        let capt = self.capt.take();
+        let ctx_metrics = self.ctx_metrics.take();
+        let record_bodies = self.record_bodies;
+
+        handle.spawn(async move {
+            let helper = Recorder {
+                inner: Arc::new(DummyProv),
+                store: Some(store),
+                model: model.clone(),
+                prof,
+                thinking_type: String::new(),
+                reasoning_effort: String::new(),
+                enabled: None,
+            };
+            let usage = Usage::default();
+            helper
+                .record_usage_to_store(&task_id, exp_id, &worker, &model, usage, latency_ms, "error")
+                .await;
+            if let Some(ref m) = ctx_metrics {
+                helper
+                    .record_context(&task_id, &worker, &model, m, usage, "error")
+                    .await;
+            }
+            if record_bodies {
+                helper
+                    .record(
+                        &session,
+                        &task_id,
+                        &worker,
+                        &model,
+                        &req_body,
+                        capt.as_deref(),
+                        latency_ms,
+                        "",
+                        "",
+                        &[],
+                        usage,
+                        "",
+                        Some("context canceled"),
+                    )
+                    .await;
+            }
+        });
+    }
+}
+
+fn resolve_call_context() -> (String, String, i64, String) {
+    let session = transcript::session_id_from();
+    let (parsed_id, mut worker) = parse_session(&session);
+    let ov = worker_from();
+    if !ov.is_empty() {
+        worker = ov;
+    }
+    let exp_ov = exploration_id_from();
+    let exp_id = if exp_ov > 0 {
+        exp_ov
+    } else {
+        parse_exp_id(&parsed_id)
+    };
+    let mut task_id = task_id_from();
+    if task_id.is_empty() {
+        task_id = parsed_id;
+    }
+    (session, task_id, exp_id, worker)
+}
+
 #[async_trait]
 impl Provider for Recorder {
     async fn stream(&self, ctx: &Context, req: CompletionRequest) -> StreamResult {
-        let record_bodies = self.enabled.as_ref().map(|f| f()).unwrap_or(true);
+        let record_bodies = self.should_record_bodies().await;
         let collect_context = context_telemetry_enabled();
         let start = Instant::now();
-        let session = transcript::session_id_from();
-        let (parsed_id, mut worker) = parse_session(&session);
-        let ov = worker_from();
-        if !ov.is_empty() {
-            worker = ov;
-        }
-        let exp_id = parse_exp_id(&parsed_id);
-        let mut task_id = task_id_from();
-        if task_id.is_empty() {
-            task_id = parsed_id;
-        }
+        let (session, task_id, exp_id, worker) = resolve_call_context();
+        let eff_model = self.effective_model(&req);
 
         let ctx_metrics: Option<ContextMetrics> = if collect_context {
             Some(measure_context(&req))
@@ -301,7 +585,7 @@ impl Provider for Recorder {
         };
 
         let req_body = if record_bodies {
-            self.serialize_request(&req)
+            self.serialize_request_with_model(&eff_model, &req)
         } else {
             String::new()
         };
@@ -319,8 +603,8 @@ impl Provider for Recorder {
 
         let usage_sink = USAGE_SINK_LOCAL.try_with(|s| s.clone()).ok();
         let stop_sink = STOP_SINK_LOCAL.try_with(|s| s.clone()).ok();
-        let pg = self.pg.clone();
-        let model = self.model.clone();
+        let store = self.store.clone();
+        let model = eff_model;
         let prof = self.prof.clone();
         let thinking_type = self.thinking_type.clone();
         let reasoning_effort = self.reasoning_effort.clone();
@@ -330,8 +614,8 @@ impl Provider for Recorder {
         tokio::spawn(async move {
             let rec_helper = Recorder {
                 inner: Arc::new(DummyProv),
-                pg,
-                model,
+                store,
+                model: model.clone(),
                 prof,
                 thinking_type,
                 reasoning_effort,
@@ -339,55 +623,113 @@ impl Provider for Recorder {
             };
             let mut text_buf = String::new();
             let mut thinking_buf = String::new();
+            let mut tool_uses: Vec<RecordedToolUse> = Vec::new();
+            let mut cur_tool: Option<(String, String, String)> = None;
             let mut usage = Usage::default();
             let mut stop_reason = String::new();
             let mut complete = false;
             let mut stream_err: Option<String> = None;
 
-            while let Some(item) = inner_stream.next().await {
-                match item {
-                    Err(e) => {
-                        stream_err = Some(e.to_string());
-                        let _ = tx.send(Err(e)).await;
-                        break;
-                    }
-                    Ok(ev) => {
-                        match ev.event_type {
-                            StreamEventType::TextDelta if record_bodies => {
-                                text_buf.push_str(&ev.text);
-                            }
-                            StreamEventType::ThinkingDelta if record_bodies => {
-                                thinking_buf.push_str(&ev.thinking);
-                            }
-                            StreamEventType::MessageStart => {
-                                if let Some(u) = ev.usage {
-                                    usage.add(u);
+            let pump = async {
+                loop {
+                    let item = tokio::select! {
+                        biased;
+                        next = inner_stream.next() => match next {
+                            Some(it) => it,
+                            None => break,
+                        },
+                        _ = tx.closed() => {
+                            if !complete && stream_err.is_none() {
+                                if ctx_c.is_cancelled() {
+                                    stream_err = Some("context canceled".to_string());
+                                } else {
+                                    stream_err = Some(
+                                        "llmrec: consumer stopped reading before message_stop"
+                                            .to_string(),
+                                    );
                                 }
-                            }
-                            StreamEventType::MessageDelta => {
-                                if !ev.stop_reason.is_empty() {
-                                    stop_reason = ev.stop_reason.clone();
-                                }
-                                if let Some(u) = ev.usage {
-                                    usage.merge_echo(u);
-                                }
-                            }
-                            StreamEventType::MessageStop => {
-                                complete = true;
-                            }
-                            _ => {}
-                        }
-                        if tx.send(Ok(ev)).await.is_err() {
-                            if ctx_c.is_cancelled() {
-                                stream_err = Some("context canceled".to_string());
-                            } else if !complete {
-                                stream_err =
-                                    Some("llmrec: consumer stopped reading before message_stop".to_string());
                             }
                             break;
                         }
+                    };
+                    match item {
+                        Err(e) => {
+                            stream_err = Some(e.to_string());
+                            let _ = tx.send(Err(e)).await;
+                            break;
+                        }
+                        Ok(ev) => {
+                            match ev.event_type {
+                                StreamEventType::TextDelta if record_bodies => {
+                                    text_buf.push_str(&ev.text);
+                                }
+                                StreamEventType::ThinkingDelta if record_bodies => {
+                                    thinking_buf.push_str(&ev.thinking);
+                                }
+                                StreamEventType::ToolUseStart if record_bodies => {
+                                    if let Some((id, name, raw)) = cur_tool.take() {
+                                        let input = serde_json::from_str(&raw)
+                                            .unwrap_or_else(|_| serde_json::Value::String(raw));
+                                        tool_uses.push(RecordedToolUse { id, name, input });
+                                    }
+                                    cur_tool = Some((
+                                        ev.tool_use_id.clone(),
+                                        ev.tool_name.clone(),
+                                        String::new(),
+                                    ));
+                                }
+                                StreamEventType::ToolInputJSON if record_bodies => {
+                                    if let Some((_, _, ref mut raw)) = cur_tool {
+                                        raw.push_str(&ev.input_json);
+                                    }
+                                }
+                                StreamEventType::MessageStart => {
+                                    if let Some(u) = ev.usage {
+                                        usage.add(u);
+                                    }
+                                }
+                                StreamEventType::MessageDelta => {
+                                    if !ev.stop_reason.is_empty() {
+                                        stop_reason = ev.stop_reason.clone();
+                                    }
+                                    if let Some(u) = ev.usage {
+                                        usage.merge_echo(u);
+                                    }
+                                }
+                                StreamEventType::MessageStop => {
+                                    complete = true;
+                                }
+                                _ => {}
+                            }
+                            if tx.send(Ok(ev)).await.is_err() {
+                                if ctx_c.is_cancelled() {
+                                    stream_err = Some("context canceled".to_string());
+                                } else if !complete {
+                                    stream_err = Some(
+                                        "llmrec: consumer stopped reading before message_stop"
+                                            .to_string(),
+                                    );
+                                }
+                                break;
+                            }
+                        }
                     }
                 }
+            };
+
+            if let Some(ref c) = capt {
+                with_capture(c.clone(), pump).await;
+            } else {
+                pump.await;
+            }
+
+            if let Some((id, name, raw)) = cur_tool.take() {
+                let input = if raw.is_empty() {
+                    serde_json::json!({})
+                } else {
+                    serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::Value::String(raw))
+                };
+                tool_uses.push(RecordedToolUse { id, name, input });
             }
 
             if stream_err.is_none() {
@@ -396,57 +738,38 @@ impl Provider for Recorder {
                 }
             }
             let status = if stream_err.is_some() { "error" } else { "ok" };
+            let latency_ms = elapsed_ms_i32(start);
             if let Some(ref sink) = usage_sink {
-                if !(rec_helper.model.is_empty()
-                    && usage.input_tokens == 0
-                    && usage.output_tokens == 0
-                    && usage.cache_read_input_tokens == 0
-                    && usage.cache_creation_input_tokens == 0)
-                {
+                if should_record_usage_row(&model, usage, status) {
                     sink(usage);
                 }
             }
-            // Write usage without re-invoking task-local sink
-            if let Some(ref pg) = rec_helper.pg {
-                if !(rec_helper.model.is_empty()
-                    && usage.input_tokens == 0
-                    && usage.output_tokens == 0
-                    && usage.cache_read_input_tokens == 0
-                    && usage.cache_creation_input_tokens == 0)
-                {
-                    let _ = pg.insert_llm_usage(&LLMUsage {
-                        id: 0,
-                        task_id: task_id.clone(),
-                        exploration_id: exp_id,
-                        worker: worker.clone(),
-                        model: rec_helper.model.clone(),
-                        profile_name: rec_helper.prof.clone(),
-                        latency_ms: start.elapsed().as_millis() as i32,
-                        input_tokens: usage.input_tokens,
-                        output_tokens: usage.output_tokens,
-                        cache_read: usage.cache_read_input_tokens,
-                        cache_write: usage.cache_creation_input_tokens,
-                        status: status.to_string(),
-                    });
-                }
-            }
+            rec_helper
+                .record_usage_to_store(&task_id, exp_id, &worker, &model, usage, latency_ms, status)
+                .await;
             if let Some(ref m) = ctx_metrics {
-                rec_helper.record_context(&task_id, &worker, m, usage, status);
+                rec_helper
+                    .record_context(&task_id, &worker, &model, m, usage, status)
+                    .await;
             }
             if record_bodies {
-                rec_helper.record(
-                    &session,
-                    &task_id,
-                    &worker,
-                    &req_body,
-                    capt.as_deref(),
-                    start,
-                    &text_buf,
-                    &thinking_buf,
-                    usage,
-                    &stop_reason,
-                    stream_err.as_deref(),
-                );
+                rec_helper
+                    .record(
+                        &session,
+                        &task_id,
+                        &worker,
+                        &model,
+                        &req_body,
+                        capt.as_deref(),
+                        latency_ms,
+                        &text_buf,
+                        &thinking_buf,
+                        &tool_uses,
+                        usage,
+                        &stop_reason,
+                        stream_err.as_deref(),
+                    )
+                    .await;
             }
         });
 
@@ -458,20 +781,11 @@ impl Provider for Recorder {
         ctx: &Context,
         req: CompletionRequest,
     ) -> Result<(Message, String, Usage), LlmError> {
-        let record_bodies = self.enabled.as_ref().map(|f| f()).unwrap_or(true);
+        let record_bodies = self.should_record_bodies().await;
         let collect_context = context_telemetry_enabled();
         let start = Instant::now();
-        let session = transcript::session_id_from();
-        let (parsed_id, mut worker) = parse_session(&session);
-        let ov = worker_from();
-        if !ov.is_empty() {
-            worker = ov;
-        }
-        let exp_id = parse_exp_id(&parsed_id);
-        let mut task_id = task_id_from();
-        if task_id.is_empty() {
-            task_id = parsed_id;
-        }
+        let (session, task_id, exp_id, worker) = resolve_call_context();
+        let eff_model = self.effective_model(&req);
 
         let ctx_metrics = if collect_context {
             Some(measure_context(&req))
@@ -479,7 +793,7 @@ impl Provider for Recorder {
             None
         };
         let req_body = if record_bodies {
-            self.serialize_request(&req)
+            self.serialize_request_with_model(&eff_model, &req)
         } else {
             String::new()
         };
@@ -489,11 +803,30 @@ impl Provider for Recorder {
             None
         };
 
+        let mut drop_guard = CompleteDropGuard {
+            armed: true,
+            store: self.store.clone(),
+            model: eff_model.clone(),
+            prof: self.prof.clone(),
+            session: session.clone(),
+            task_id: task_id.clone(),
+            exp_id,
+            worker: worker.clone(),
+            req_body: req_body.clone(),
+            capt: capt.clone(),
+            ctx_metrics: ctx_metrics.clone(),
+            record_bodies,
+            start,
+        };
+
         let res = if let Some(ref c) = capt {
             with_capture(c.clone(), self.inner.complete(ctx, req)).await
         } else {
             self.inner.complete(ctx, req).await
         };
+
+        drop_guard.armed = false;
+        let latency_ms = elapsed_ms_i32(start);
 
         match &res {
             Ok((msg, stop_reason, usage)) => {
@@ -502,27 +835,34 @@ impl Provider for Recorder {
                     &task_id,
                     exp_id,
                     &worker,
+                    &eff_model,
                     *usage,
-                    start.elapsed().as_millis() as i32,
+                    latency_ms,
                     "ok",
-                );
+                )
+                .await;
                 if let Some(ref m) = ctx_metrics {
-                    self.record_context(&task_id, &worker, m, *usage, "ok");
+                    self.record_context(&task_id, &worker, &eff_model, m, *usage, "ok")
+                        .await;
                 }
                 if record_bodies {
+                    let tools = message_tool_uses(msg);
                     self.record(
                         &session,
                         &task_id,
                         &worker,
+                        &eff_model,
                         &req_body,
                         capt.as_deref(),
-                        start,
+                        latency_ms,
                         &msg.text(),
                         &thinking_text(msg),
+                        &tools,
                         *usage,
                         stop_reason,
                         None,
-                    );
+                    )
+                    .await;
                 }
             }
             Err(err) => {
@@ -531,12 +871,15 @@ impl Provider for Recorder {
                     &task_id,
                     exp_id,
                     &worker,
+                    &eff_model,
                     usage,
-                    start.elapsed().as_millis() as i32,
+                    latency_ms,
                     "error",
-                );
+                )
+                .await;
                 if let Some(ref m) = ctx_metrics {
-                    self.record_context(&task_id, &worker, m, usage, "error");
+                    self.record_context(&task_id, &worker, &eff_model, m, usage, "error")
+                        .await;
                 }
                 if record_bodies {
                     let err_s = err.to_string();
@@ -544,15 +887,18 @@ impl Provider for Recorder {
                         &session,
                         &task_id,
                         &worker,
+                        &eff_model,
                         &req_body,
                         capt.as_deref(),
-                        start,
+                        latency_ms,
                         "",
                         "",
+                        &[],
                         usage,
                         "",
                         Some(&err_s),
-                    );
+                    )
+                    .await;
                 }
             }
         }
