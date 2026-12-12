@@ -3,19 +3,23 @@
 //!
 //! Three jobs:
 //!
-//! * [`seed_tools`] writes the built-in, orchestration and finding tools into
-//!   the `tools` table at startup (first insert only, so operator edits to a
-//!   description, schema or binding survive a restart) and runs the one-time
+//! * [`seed_tools`] writes the built-in, orchestration, skill, and finding tools
+//!   into the `tools` table at startup (first insert only, so operator edits to
+//!   a description, schema or binding survive a restart) and runs the one-time
 //!   schema upgrades.
-//! * [`ToolRegistry`] holds per-run tool factories for the tools that need the
-//!   server (`bind_finding_traffic`, `get_finding_traffic`, ...).
+//! * [`ToolRegistry`] holds per-run tool factories for server-backed tools
+//!   (`bind_finding_traffic`, `get_finding_traffic`, `Skill`, `list_skills`, ...)
+//!   and an optional live [`McpToolProvider`] for MCP server tools.
 //! * [`ToolRegistry::resolve`] turns the tools a run assembled into the tools the
 //!   model sees: a tool with a row is dropped unless it is enabled and bound to
 //!   the agent, kept tools carry the stored description/schema (with scalar
-//!   defaults injected) and are metered; domain tools bound to the agent in the
-//!   table but absent from the run are injected from the factories.
+//!   defaults injected) and are metered; domain and skill tools bound to the
+//!   agent in the table but absent from the run are injected from the factories;
+//!   enabled MCP tools bound to the agent are appended from the live MCP
+//!   provider.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
 use apex_agent::core::ApexCoreTool;
@@ -33,6 +37,11 @@ use serde_json::{Map, Value, json};
 use tracing::warn;
 
 use crate::Server;
+use crate::agent_mcp_tools::{LiveMcpToolProvider, McpToolProvider};
+use crate::agent_skills::{
+    LIST_SKILLS_TOOL_NAME, ListSkillsTool, SKILL_TOOL_NAME, SkillStore, SkillTool,
+    format_skills_catalog, resolve_allowed_skills_from_db, skill_tool_descriptors,
+};
 
 /// Name, text and JSON schema of one tool, without its implementation.
 #[derive(Debug, Clone)]
@@ -227,6 +236,15 @@ pub async fn seed_tools(srv: &Server) {
             warn!(tool = %seed.key, err = %e, "[tools] seed failed");
         }
     }
+    // Skill tools (`Skill`, `list_skills`).
+    for t in &skill_tool_descriptors() {
+        if let Err(e) = pg
+            .seed_tool(t.name, &t.description, &t.schema, &json!(t.agents))
+            .await
+        {
+            warn!(tool = t.name, err = %e, "[tools] seed skill tool failed");
+        }
+    }
     // Cross-task orchestration tools (default: Auto; bind_finding_traffic: reporter).
     let descriptors = orchestration_descriptors();
     for t in &descriptors {
@@ -344,6 +362,8 @@ pub type ToolFactory = Arc<dyn Fn(&RunScope) -> Option<Arc<dyn CoreTool>> + Send
 pub struct ToolRegistry {
     db: Arc<DB>,
     factories: RwLock<HashMap<String, ToolFactory>>,
+    skill_dir: RwLock<Option<PathBuf>>,
+    mcp_provider: RwLock<Option<Arc<dyn McpToolProvider>>>,
 }
 
 impl ToolRegistry {
@@ -351,12 +371,88 @@ impl ToolRegistry {
         Arc::new(Self {
             db,
             factories: RwLock::new(HashMap::new()),
+            skill_dir: RwLock::new(None),
+            mcp_provider: RwLock::new(None),
         })
     }
 
     /// Registers (or replaces) the factory of the domain tool `name`.
     pub fn register(&self, name: &str, f: ToolFactory) {
         self.factories.write().insert(name.to_string(), f);
+    }
+
+    /// Configures the filesystem directory from which skills are loaded.
+    pub fn set_skill_dir(&self, dir: PathBuf) {
+        *self.skill_dir.write() = Some(dir);
+    }
+
+    /// Returns the configured skills root directory, if set.
+    pub fn skill_dir(&self) -> Option<PathBuf> {
+        self.skill_dir.read().clone()
+    }
+
+    /// Registers the live `Skill` and `list_skills` tool factories backed by
+    /// `skill_dir` and optional Postgres visibility/usage tracking.
+    pub fn register_skill_tools(&self, skill_dir: PathBuf, db: Option<Arc<DB>>) {
+        self.set_skill_dir(skill_dir.clone());
+        {
+            let dir = skill_dir.clone();
+            let db_clone = db.clone();
+            self.register(
+                SKILL_TOOL_NAME,
+                Arc::new(move |scope: &RunScope| {
+                    let mut tool = SkillTool::new(dir.clone(), scope.clone());
+                    if let Some(pg) = &db_clone {
+                        tool = tool.with_db(pg.clone());
+                    }
+                    Some(Arc::new(tool) as Arc<dyn CoreTool>)
+                }),
+            );
+        }
+        {
+            let dir = skill_dir;
+            self.register(
+                LIST_SKILLS_TOOL_NAME,
+                Arc::new(move |scope: &RunScope| {
+                    let mut tool = ListSkillsTool::new(dir.clone(), scope.clone());
+                    if let Some(pg) = &db {
+                        tool = tool.with_db(pg.clone());
+                    }
+                    Some(Arc::new(tool) as Arc<dyn CoreTool>)
+                }),
+            );
+        }
+    }
+
+    /// Installs (or replaces) the live MCP tool provider queried during
+    /// [`ToolRegistry::resolve`].
+    pub fn set_mcp_provider(&self, provider: Arc<dyn McpToolProvider>) {
+        *self.mcp_provider.write() = Some(provider);
+    }
+
+    /// Formats the catalog of skills visible to `agent_key` for prompt injection.
+    /// Returns an empty string when no skills directory is configured or no
+    /// skills are available.
+    pub async fn skills_catalog_for_agent(&self, agent_key: &str) -> String {
+        let Some(dir) = self.skill_dir() else {
+            return String::new();
+        };
+        let allowed = resolve_allowed_skills_from_db(&self.db, agent_key).await;
+        let store = SkillStore::new(dir).with_allowed_skills(allowed);
+        match store.list_skills() {
+            Ok(skills) if !skills.is_empty() => format_skills_catalog(&skills),
+            _ => String::new(),
+        }
+    }
+
+    /// Resolves live MCP tools bound to `scope` via the configured provider.
+    /// Returns an empty vector when no provider or no MCP servers are configured.
+    pub async fn resolve_mcp_tools(&self, scope: &RunScope) -> Vec<Arc<dyn CoreTool>> {
+        let provider = self.mcp_provider.read().clone();
+        let Some(provider) = provider else {
+            return Vec::new();
+        };
+        provider.tools_for_agent(scope).await
     }
 
     pub fn registered(&self) -> Vec<String> {
@@ -376,8 +472,10 @@ impl ToolRegistry {
     /// * a tool with a `tools` row is dropped unless the row is enabled and the
     ///   agent is bound; kept ones carry the stored description and schema;
     /// * tools without a row (MCP, skills, host tools) pass through;
-    /// * registered domain tools bound to the agent but absent from `tools`
-    ///   are injected;
+    /// * registered domain and skill tools bound to the agent but absent from
+    ///   `tools` are injected;
+    /// * enabled MCP tools bound to the agent from the live [`McpToolProvider`]
+    ///   are appended (respecting any explicit `tools` table disable override);
     /// * `kind=shell` rows are environment declarations appended to Bash.
     ///
     /// A failed table read passes `tools` through untouched (Go behaviour).
@@ -393,6 +491,17 @@ impl ToolRegistry {
                 return tools;
             }
         };
+        self.resolve_with_rows(scope, tools, rows).await
+    }
+
+    /// Pure resolution helper taking pre-fetched `tools` table rows. Used by
+    /// [`ToolRegistry::resolve`] and offline tests without Postgres.
+    pub async fn resolve_with_rows(
+        &self,
+        scope: &RunScope,
+        tools: Vec<Arc<dyn CoreTool>>,
+        rows: Vec<DbTool>,
+    ) -> Vec<Arc<dyn CoreTool>> {
         let by_key: HashMap<&str, &DbTool> = rows.iter().map(|r| (r.key.as_str(), r)).collect();
         let bound = |r: &DbTool| r.enabled && r.agents.iter().any(|a| a == &scope.agent_key);
         let decorate = |t: Arc<dyn CoreTool>, row: &DbTool| -> Arc<dyn CoreTool> {
@@ -404,11 +513,18 @@ impl ToolRegistry {
             })
         };
         let incoming: HashSet<String> = tools.iter().map(|t| t.name().to_string()).collect();
+        let mut seen: HashSet<String> = HashSet::with_capacity(tools.len());
         let mut out: Vec<Arc<dyn CoreTool>> = Vec::with_capacity(tools.len());
         for t in tools {
             match by_key.get(t.name()) {
-                None => out.push(t),
-                Some(row) if bound(row) => out.push(decorate(t, row)),
+                None => {
+                    seen.insert(t.name().to_string());
+                    out.push(t);
+                }
+                Some(row) if bound(row) => {
+                    seen.insert(t.name().to_string());
+                    out.push(decorate(t, row));
+                }
                 Some(_) => {}
             }
         }
@@ -417,7 +533,25 @@ impl ToolRegistry {
                 continue;
             }
             if let Some(t) = self.build(&row.key, scope) {
+                seen.insert(t.name().to_string());
                 out.push(decorate(t, row));
+            }
+        }
+        // Append live MCP tools bound to this agent (e.g. `mcp__<server>__<tool>`).
+        for mcp_tool in self.resolve_mcp_tools(scope).await {
+            if seen.contains(mcp_tool.name()) {
+                continue;
+            }
+            match by_key.get(mcp_tool.name()) {
+                None => {
+                    seen.insert(mcp_tool.name().to_string());
+                    out.push(mcp_tool);
+                }
+                Some(row) if bound(row) => {
+                    seen.insert(mcp_tool.name().to_string());
+                    out.push(decorate(mcp_tool, row));
+                }
+                Some(_) => {}
             }
         }
         let hints: Vec<String> = rows
@@ -601,7 +735,8 @@ impl CoreTool for GetFindingTrafficTool {
     }
 }
 
-/// Builds the registry of a server and registers the finding tools.
+/// Builds the registry of a server and registers the finding, skill, and live
+/// MCP tools.
 pub fn build_registry(srv: &Arc<Server>) -> Arc<ToolRegistry> {
     let reg = ToolRegistry::new(srv.mgr.db.clone());
     let weak = Arc::downgrade(srv);
@@ -626,6 +761,8 @@ pub fn build_registry(srv: &Arc<Server>) -> Arc<ToolRegistry> {
             }) as Arc<dyn CoreTool>)
         }),
     );
+    reg.register_skill_tools(srv.skill_dir.clone(), Some(srv.mgr.db.clone()));
+    reg.set_mcp_provider(Arc::new(LiveMcpToolProvider::from_server(srv)));
     reg
 }
 
@@ -657,6 +794,124 @@ impl CoreTool for BlockingTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use crate::agent_mcp_tools::{HttpMcpTransport, StaticMcpToolProvider};
+
+    fn offline_db() -> Arc<DB> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://postgres@127.0.0.1:1/apex_offline_test")
+            .expect("lazy pool");
+        Arc::new(DB { pool })
+    }
+
+    fn repo_skills_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("skills")
+    }
+
+    fn db_tool_row(key: &str, agents: &[&str], enabled: bool) -> DbTool {
+        DbTool {
+            key: key.to_string(),
+            system: true,
+            description: String::new(),
+            schema: json!({}),
+            agents: agents.iter().map(|s| s.to_string()).collect(),
+            enabled,
+            kind: "builtin".to_string(),
+            exec: json!({}),
+            deferred: false,
+            calls: 0,
+        }
+    }
+
+    async fn spawn_tiny_mcp_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 32 * 1024];
+                    let Ok(n) = sock.read(&mut buf).await else {
+                        return;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+                    let v: Value = serde_json::from_str(body).unwrap_or(json!({}));
+                    let id = v.get("id").cloned().unwrap_or(json!(1));
+                    let method = v.get("method").and_then(Value::as_str).unwrap_or("");
+                    let resp_body = match method {
+                        "initialize" => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "protocolVersion": "2025-11-25",
+                                "capabilities": {"tools": {}},
+                                "serverInfo": {"name": "reg-test", "version": "1.0"}
+                            }
+                        })
+                        .to_string(),
+                        "notifications/initialized" => String::new(),
+                        "tools/list" => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "tools": [{
+                                    "name": "ping",
+                                    "description": "Echo a message over MCP",
+                                    "inputSchema": {
+                                        "type": "object",
+                                        "properties": {"msg": {"type": "string"}},
+                                        "required": ["msg"]
+                                    }
+                                }]
+                            }
+                        })
+                        .to_string(),
+                        "tools/call" => {
+                            let msg = v
+                                .pointer("/params/arguments/msg")
+                                .and_then(Value::as_str)
+                                .unwrap_or("empty");
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "content": [{"type": "text", "text": format!("pong:{msg}")}],
+                                    "isError": false
+                                }
+                            })
+                            .to_string()
+                        }
+                        _ => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": {"code": -32601, "message": "not found"}
+                        })
+                        .to_string(),
+                    };
+                    let status = if resp_body.is_empty() {
+                        "202 Accepted"
+                    } else {
+                        "200 OK"
+                    };
+                    let http = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = sock.write_all(http.as_bytes()).await;
+                });
+            }
+        });
+        format!("http://127.0.0.1:{}/mcp", addr.port())
+    }
 
     #[test]
     fn descriptors_match_the_orchestration_names() {
@@ -673,6 +928,113 @@ mod tests {
             d.iter()
                 .filter(|d| d.name != "bind_finding_traffic")
                 .all(|d| d.agents == ["auto"])
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_with_rows_no_mcp_configured_leaves_base_tools_intact() {
+        let reg = ToolRegistry::new(offline_db());
+        let scope = RunScope {
+            agent_key: "worker".into(),
+            ..Default::default()
+        };
+        let resolved = reg.resolve_with_rows(&scope, Vec::new(), Vec::new()).await;
+        assert!(resolved.is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolve_with_rows_wires_skill_and_live_mcp_tools() {
+        let reg = ToolRegistry::new(offline_db());
+        reg.register_skill_tools(repo_skills_dir(), None);
+
+        let url = spawn_tiny_mcp_server().await;
+        let transport = Arc::new(
+            HttpMcpTransport::new("demo", &url, HashMap::new(), Duration::from_secs(5), true)
+                .expect("http transport"),
+        );
+        let provider = Arc::new(
+            StaticMcpToolProvider::new(Duration::from_secs(5), 4096)
+                .bind_agent("worker", transport),
+        );
+        reg.set_mcp_provider(provider);
+
+        let rows = vec![
+            db_tool_row(SKILL_TOOL_NAME, &["worker"], true),
+            db_tool_row(LIST_SKILLS_TOOL_NAME, &["worker"], true),
+        ];
+        let scope = RunScope {
+            agent_key: "worker".into(),
+            task_id: 7,
+            ..Default::default()
+        };
+
+        let resolved = reg.resolve_with_rows(&scope, Vec::new(), rows).await;
+        let names: Vec<&str> = resolved.iter().map(|t| t.name()).collect();
+        assert!(names.contains(&SKILL_TOOL_NAME), "missing Skill: {names:?}");
+        assert!(
+            names.contains(&LIST_SKILLS_TOOL_NAME),
+            "missing list_skills: {names:?}"
+        );
+        assert!(
+            names.contains(&"mcp__demo__ping"),
+            "missing live MCP tool: {names:?}"
+        );
+
+        // Execute live MCP tool through resolved CoreTool handle.
+        let mcp_tool = resolved
+            .iter()
+            .find(|t| t.name() == "mcp__demo__ping")
+            .unwrap();
+        let mcp_out = mcp_tool
+            .execute(&Context::background(), json!({"msg": "hello"}))
+            .await
+            .expect("mcp execute");
+        assert_eq!(mcp_out, "pong:hello");
+
+        // Verify Skill tool factory works offline directly.
+        let skill_tool = reg.build(SKILL_TOOL_NAME, &scope).expect("Skill factory");
+        let skill_out = skill_tool
+            .execute(&Context::background(), json!({"name": "api-recon"}))
+            .await
+            .expect("Skill execute");
+        assert!(skill_out.contains("# Skill: api-recon"));
+
+        // An unbound agent does NOT receive worker's MCP tool.
+        let other_scope = RunScope {
+            agent_key: "planner".into(),
+            ..Default::default()
+        };
+        let other_resolved = reg
+            .resolve_with_rows(&other_scope, Vec::new(), Vec::new())
+            .await;
+        assert!(
+            !other_resolved.iter().any(|t| t.name() == "mcp__demo__ping"),
+            "unbound agent should not receive worker MCP tool"
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_with_rows_respects_disabled_mcp_override_in_tools_table() {
+        let reg = ToolRegistry::new(offline_db());
+        let url = spawn_tiny_mcp_server().await;
+        let transport = Arc::new(
+            HttpMcpTransport::new("demo", &url, HashMap::new(), Duration::from_secs(5), true)
+                .expect("http transport"),
+        );
+        reg.set_mcp_provider(Arc::new(
+            StaticMcpToolProvider::new(Duration::from_secs(5), 4096)
+                .bind_agent("worker", transport),
+        ));
+
+        let rows = vec![db_tool_row("mcp__demo__ping", &["worker"], false)];
+        let scope = RunScope {
+            agent_key: "worker".into(),
+            ..Default::default()
+        };
+        let resolved = reg.resolve_with_rows(&scope, Vec::new(), rows).await;
+        assert!(
+            !resolved.iter().any(|t| t.name() == "mcp__demo__ping"),
+            "disabled tools-table override should hide MCP tool"
         );
     }
 }
