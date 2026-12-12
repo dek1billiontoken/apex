@@ -1,7 +1,7 @@
 @echo off
 rem Switch the console to UTF-8; otherwise the text in this file is garbled in a GBK terminal.
 chcp 65001 >nul 2>&1
-rem APEX / ARTEX supervisor start script (Windows)
+rem APEX supervisor start script (Windows)
 rem
 rem Usage:
 rem   start.bat                  run in the foreground (Ctrl-C to stop)
@@ -15,10 +15,8 @@ cd /d "%~dp0"
 
 if exist "apex.exe" (
 	set "BIN=apex.exe"
-) else if exist "artex.exe" (
-	set "BIN=artex.exe"
 ) else (
-	echo [apex] executable apex.exe or artex.exe not found 1>&2
+	echo [apex] executable apex.exe not found 1>&2
 	exit /b 1
 )
 

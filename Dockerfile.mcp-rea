@@ -20,9 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && mkdir /workspace && chown 10001:10001 /workspace \
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 COPY --from=build /out/ /usr/local/bin/
-RUN chmod 0755 /usr/local/bin/apex-mcp-bridge /usr/local/bin/apex-exec-wrap \
-    && ln -sf /usr/local/bin/apex-mcp-bridge /usr/local/bin/artex-mcp-bridge \
-    && ln -sf /usr/local/bin/apex-exec-wrap /usr/local/bin/artex-exec-wrap
+RUN chmod 0755 /usr/local/bin/apex-mcp-bridge /usr/local/bin/apex-exec-wrap
 USER 10001:10001
 WORKDIR /workspace
 

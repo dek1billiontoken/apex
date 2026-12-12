@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ARTEX install script: 1) all-Docker  2) local build & run
+# APEX install script: 1) all-Docker  2) local build & run
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
 
@@ -28,18 +28,18 @@ set_env(){
 }
 
 # stamp_version records the commit the image or binary is built from. Without it
-# docker-compose.yml passes ARTEX_VERSION=dev and every local install reports the
+# docker-compose.yml passes APEX_VERSION=dev and every local install reports the
 # same meaningless version in the UI and the startup banner.
 stamp_version(){
   if ! command -v git >/dev/null 2>&1 || ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    warn "not a git working copy: leaving ARTEX_VERSION in .env unchanged"
+    warn "not a git working copy: leaving APEX_VERSION in .env unchanged"
     return 0
   fi
   BUILD_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
   BUILD_REVISION="$(git rev-parse HEAD 2>/dev/null || true)"
   if [ -f .env ]; then
-    set_env ARTEX_VERSION "$BUILD_VERSION"
-    [ -n "$BUILD_REVISION" ] && set_env ARTEX_REVISION "$BUILD_REVISION"
+    set_env APEX_VERSION "$BUILD_VERSION"
+    [ -n "$BUILD_REVISION" ] && set_env APEX_REVISION "$BUILD_REVISION"
   fi
   ok "Build identity: ${BUILD_VERSION}${BUILD_REVISION:+ (${BUILD_REVISION:0:12})}"
 }
@@ -54,14 +54,14 @@ normalize_env(){
   ok ".env converted from CRLF to LF"
 }
 
-# ensure_runner_token fills ARTEX_RUNNER_TOKEN in .env once. The panel and the
+# ensure_runner_token fills APEX_RUNNER_TOKEN in .env once. The panel and the
 # runner authenticate the internal execution API with it; an empty value makes
 # the panel fail closed, so the token is generated with the rest of the setup.
 ensure_runner_token(){
   [ -f .env ] || return 0
-  grep -q '^ARTEX_RUNNER_TOKEN=[^[:space:]]' .env && return 0
-  set_env ARTEX_RUNNER_TOKEN "$(rand)"
-  ok "ARTEX_RUNNER_TOKEN generated"
+  grep -q '^APEX_RUNNER_TOKEN=[^[:space:]]' .env && return 0
+  set_env APEX_RUNNER_TOKEN "$(rand)"
+  ok "APEX_RUNNER_TOKEN generated"
 }
 
 # json_str prints $1 as a JSON string literal: backslash, double quote and the
@@ -253,7 +253,7 @@ persist_docker_sock(){
   if [ "$DOCKER_SOCK_RESOLVED" = "/var/run/docker.sock" ]; then
     return 0
   fi
-  set_env ARTEX_DOCKER_SOCK "$DOCKER_SOCK_RESOLVED"
+  set_env APEX_DOCKER_SOCK "$DOCKER_SOCK_RESOLVED"
   ok "Docker API socket: $DOCKER_SOCK_RESOLVED"
 }
 
@@ -292,12 +292,12 @@ install_docker(){
   ensure_runner_token
   persist_docker_sock
   info "building the panel and the sandbox images from this checkout..."
-  "${COMPOSE_CMD[@]}" build artex artex-runner
-  "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
+  "${COMPOSE_CMD[@]}" build apex apex-runner
+  "${COMPOSE_CMD[@]}" --profile build-only build apex-worker apex-egress-proxy
   info "starting..."
   "${COMPOSE_CMD[@]}" up -d
   ok "started → http://localhost:8787"
-  info "view logs: ${COMPOSE_CMD[*]} logs -f artex"
+  info "view logs: ${COMPOSE_CMD[*]} logs -f apex"
 }
 
 # ── 2) Local build & run ──────────────────────────────
@@ -309,16 +309,16 @@ install_local(){
     2)
       ensure_docker 0
       local pw; pw="$(ask 'Postgres password (press Enter for random)' "$(rand)")"
-      docker run -d --name artex-pg -p 127.0.0.1:5432:5432 \
-        -e POSTGRES_USER=artex -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=artex \
-        -v artex-pg:/var/lib/postgresql/data postgres:16-alpine
-      DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=artex DB_PASS="$pw" DB_NAME=artex DB_SSL=disable ;;
+      docker run -d --name apex-pg -p 127.0.0.1:5432:5432 \
+        -e POSTGRES_USER=apex -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=apex \
+        -v apex-pg:/var/lib/postgresql/data postgres:16-alpine
+      DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=apex DB_PASS="$pw" DB_NAME=apex DB_SSL=disable ;;
     *)
       DB_HOST="$(ask 'Database host' 127.0.0.1)"
       DB_PORT="$(ask 'Port' 5432)"
-      DB_USER="$(ask 'User' artex)"
+      DB_USER="$(ask 'User' apex)"
       DB_PASS="$(ask 'Password' '')"
-      DB_NAME="$(ask 'Database name' artex)"
+      DB_NAME="$(ask 'Database name' apex)"
       DB_SSL="$(ask 'sslmode (disable/require)' disable)" ;;
   esac
 
@@ -350,7 +350,7 @@ JSON
     info "building frontend static assets..."
     ( cd web && npm ci --ignore-scripts && npm run build:static )
     rm -rf webui && mkdir -p webui && cp -R web/out/. webui/
-    export ARTEX_WEBUI_DIR="$PWD/webui"
+    export APEX_WEBUI_DIR="$PWD/webui"
   else
     warn "npm not detected: building backend WITHOUT static frontend (run npm run dev separately for the frontend)"
   fi
@@ -358,7 +358,6 @@ JSON
   APEX_VERSION="${BUILD_VERSION}" APEX_REVISION="${BUILD_REVISION}" cargo build --release --bin apex
   cp target/release/apex ./apex
   chmod +x ./apex
-  ln -sf ./apex ./artex
   ok "build complete → ./apex"
 
   info "starting... (Ctrl-C to exit)"
@@ -366,7 +365,7 @@ JSON
 }
 
 echo "=============================="
-echo "  ARTEX Install"
+echo "  APEX Install"
 echo "  1) All-Docker install"
 echo "  2) Run locally (cargo build --release)"
 echo "=============================="

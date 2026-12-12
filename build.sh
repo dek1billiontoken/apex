@@ -6,19 +6,19 @@
 # `./build.sh --release` builds and packages release archives.
 #
 # Environment variables:
-#   ARTEX_TARGET_OS=linux             One target OS in single-target mode.
-#   ARTEX_TARGET_ARCH=amd64           One target arch in single-target mode.
-#   ARTEX_TARGETS=linux/amd64,...     Comma-separated targets for multi-target mode.
-#   ARTEX_BUILD_VERSION=vX.Y.Z        Version embedded in the archive name.
-#   ARTEX_OUTPUT=/path/to/apex        Explicit binary path in single-target mode.
-#   ARTEX_OUTPUT_DIR=dist             Directory for default binary paths.
-#   ARTEX_PACKAGE=1                   Create a zip archive for each target.
-#   ARTEX_PACKAGE_DIR=dist            Directory for release archives.
-#   ARTEX_COMPRESS=off                UPX mode: off, auto, or required.
-#   ARTEX_UPX_ARGS="--best --lzma"    Arguments passed to UPX.
-#   ARTEX_SKIP_FRONTEND=1             Skip rebuilding the frontend static export.
-#   ARTEX_SKIP_NPM_CI=1               Skip npm ci while rebuilding the frontend.
-#   APEX_CARGO_BINS="apex"            Space-separated Cargo binaries to compile.
+#   APEX_TARGET_OS=linux             One target OS in single-target mode.
+#   APEX_TARGET_ARCH=amd64           One target arch in single-target mode.
+#   APEX_TARGETS=linux/amd64,...     Comma-separated targets for multi-target mode.
+#   APEX_BUILD_VERSION=vX.Y.Z        Version embedded in the archive name.
+#   APEX_OUTPUT=/path/to/apex        Explicit binary path in single-target mode.
+#   APEX_OUTPUT_DIR=dist             Directory for default binary paths.
+#   APEX_PACKAGE=1                   Create a zip archive for each target.
+#   APEX_PACKAGE_DIR=dist            Directory for release archives.
+#   APEX_COMPRESS=off                UPX mode: off, auto, or required.
+#   APEX_UPX_ARGS="--best --lzma"    Arguments passed to UPX.
+#   APEX_SKIP_FRONTEND=1             Skip rebuilding the frontend static export.
+#   APEX_SKIP_NPM_CI=1               Skip npm ci while rebuilding the frontend.
+#   APEX_CARGO_BINS="apex"           Space-separated Cargo binaries to compile.
 set -euo pipefail
 
 cd "$(cd "$(dirname "$0")" && pwd)"
@@ -50,15 +50,15 @@ EOF
 
 ALL_WORKSPACE_BINS="apex apex-runner apex-egress-proxy apex-exec-wrap apex-mcp-bridge apex-nmap apex-archive-check apex-evidence-verify"
 APEX_CARGO_BINS="${APEX_CARGO_BINS:-apex}"
-ARTEX_RELEASE="${ARTEX_RELEASE:-0}"
-ARTEX_COMPRESS="${ARTEX_COMPRESS:-off}"
-ARTEX_PACKAGE="${ARTEX_PACKAGE:-0}"
+APEX_RELEASE="${APEX_RELEASE:-0}"
+APEX_COMPRESS="${APEX_COMPRESS:-off}"
+APEX_PACKAGE="${APEX_PACKAGE:-0}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --release)
-      ARTEX_RELEASE=1
-      ARTEX_PACKAGE=1
+      APEX_RELEASE=1
+      APEX_PACKAGE=1
       shift
       ;;
     --all-bins)
@@ -70,20 +70,20 @@ while [ "$#" -gt 0 ]; do
       target_arg="$2"
       case "$target_arg" in
         */*)
-          ARTEX_TARGET_OS="${target_arg%%/*}"
-          ARTEX_TARGET_ARCH="${target_arg##*/}"
-          ARTEX_TARGETS="$target_arg"
+          APEX_TARGET_OS="${target_arg%%/*}"
+          APEX_TARGET_ARCH="${target_arg##*/}"
+          APEX_TARGETS="$target_arg"
           ;;
         *) die "target must be OS/ARCH, e.g. linux/amd64" ;;
       esac
       shift 2
       ;;
     --no-compress)
-      ARTEX_COMPRESS=0
+      APEX_COMPRESS=0
       shift
       ;;
     --upx)
-      ARTEX_COMPRESS=required
+      APEX_COMPRESS=required
       shift
       ;;
     --help|-h)
@@ -124,40 +124,40 @@ rust_triple() {
   esac
 }
 
-if [ -z "${ARTEX_BUILD_VERSION:-}" ]; then
+if [ -z "${APEX_BUILD_VERSION:-}" ]; then
   if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    ARTEX_BUILD_VERSION="$(git describe --tags --always --dirty)"
+    APEX_BUILD_VERSION="$(git describe --tags --always --dirty)"
   else
-    ARTEX_BUILD_VERSION="dev"
+    APEX_BUILD_VERSION="dev"
   fi
 fi
-ARTEX_BUILD_VERSION="${ARTEX_BUILD_VERSION#v}"
-ARTEX_REVISION="${ARTEX_REVISION:-}"
-if [ -z "$ARTEX_REVISION" ] && command -v git >/dev/null 2>&1 \
+APEX_BUILD_VERSION="${APEX_BUILD_VERSION#v}"
+APEX_REVISION="${APEX_REVISION:-}"
+if [ -z "$APEX_REVISION" ] && command -v git >/dev/null 2>&1 \
    && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  ARTEX_REVISION="$(git rev-parse HEAD 2>/dev/null || true)"
+  APEX_REVISION="$(git rev-parse HEAD 2>/dev/null || true)"
 fi
-ARTEX_OUTPUT_DIR="${ARTEX_OUTPUT_DIR:-dist}"
-ARTEX_PACKAGE_DIR="${ARTEX_PACKAGE_DIR:-$ARTEX_OUTPUT_DIR}"
-ARTEX_UPX_ARGS="${ARTEX_UPX_ARGS:---best --lzma}"
+APEX_OUTPUT_DIR="${APEX_OUTPUT_DIR:-dist}"
+APEX_PACKAGE_DIR="${APEX_PACKAGE_DIR:-$APEX_OUTPUT_DIR}"
+APEX_UPX_ARGS="${APEX_UPX_ARGS:---best --lzma}"
 
 HOST_OS="$(host_os)"
 HOST_ARCH="$(host_arch)"
-ARTEX_TARGET_OS="${ARTEX_TARGET_OS:-$HOST_OS}"
-ARTEX_TARGET_ARCH="${ARTEX_TARGET_ARCH:-$HOST_ARCH}"
-ARTEX_TARGETS="${ARTEX_TARGETS:-${ARTEX_TARGET_OS}/${ARTEX_TARGET_ARCH}}"
+APEX_TARGET_OS="${APEX_TARGET_OS:-$HOST_OS}"
+APEX_TARGET_ARCH="${APEX_TARGET_ARCH:-$HOST_ARCH}"
+APEX_TARGETS="${APEX_TARGETS:-${APEX_TARGET_OS}/${APEX_TARGET_ARCH}}"
 
-if [ "${ARTEX_SKIP_FRONTEND:-0}" = "1" ]; then
-  info "Skipping frontend build (ARTEX_SKIP_FRONTEND=1)"
+if [ "${APEX_SKIP_FRONTEND:-0}" = "1" ]; then
+  info "Skipping frontend build (APEX_SKIP_FRONTEND=1)"
 else
   command -v npm >/dev/null 2>&1 || die "npm not detected (building frontend static assets requires Node.js/npm)"
   node_ver="$(node --version 2>/dev/null | sed 's/^v//')"
   node_major="${node_ver%%.*}"; node_rest="${node_ver#*.}"; node_minor="${node_rest%%.*}"
   if [ -z "$node_major" ] || [ "$node_major" -lt 20 ] || { [ "$node_major" -eq 20 ] && [ "${node_minor:-0}" -lt 9 ]; }; then
-    die "Node.js >= 20.9 is required to build the frontend (found ${node_ver:-none}); set ARTEX_SKIP_FRONTEND=1 to skip."
+    die "Node.js >= 20.9 is required to build the frontend (found ${node_ver:-none}); set APEX_SKIP_FRONTEND=1 to skip."
   fi
   info "Building frontend static assets"
-  if [ "${ARTEX_SKIP_NPM_CI:-0}" != "1" ]; then
+  if [ "${APEX_SKIP_NPM_CI:-0}" != "1" ]; then
     (cd web && npm ci --ignore-scripts)
   fi
   (cd web && npm run build:static)
@@ -168,27 +168,27 @@ fi
 compress_binary() {
   binary="$1"
   os="$2"
-  case "$ARTEX_COMPRESS" in
+  case "$APEX_COMPRESS" in
     0|off|false|none)
       info "Skipping UPX: $binary"
       return 0
       ;;
     auto|required|true|1) ;;
-    *) die "ARTEX_COMPRESS must be off, auto, or required" ;;
+    *) die "APEX_COMPRESS must be off, auto, or required" ;;
   esac
 
   if ! command -v upx >/dev/null 2>&1; then
-    [ "$ARTEX_COMPRESS" = "required" ] && die "ARTEX_COMPRESS=required but upx was not detected"
+    [ "$APEX_COMPRESS" = "required" ] && die "APEX_COMPRESS=required but upx was not detected"
     warn "upx not detected; keeping uncompressed binary: $binary"
     return 0
   fi
 
   before=$(wc -c < "$binary" | tr -d ' ')
-  upx_args="$ARTEX_UPX_ARGS"
+  upx_args="$APEX_UPX_ARGS"
   [ "$os" = "darwin" ] && upx_args="$upx_args --force-macos"
   # shellcheck disable=SC2086
   if ! upx $upx_args -- "$binary"; then
-    [ "$ARTEX_COMPRESS" = "required" ] && die "UPX compression failed: $binary"
+    [ "$APEX_COMPRESS" = "required" ] && die "UPX compression failed: $binary"
     warn "UPX does not support this target format; keeping uncompressed binary: $binary"
     return 0
   fi
@@ -200,9 +200,9 @@ package_binary() {
   binary="$1"
   os="$2"
   arch="$3"
-  package_name="apex-${ARTEX_BUILD_VERSION}-${os}-${arch}"
-  package_root="${ARTEX_PACKAGE_DIR}/${package_name}"
-  archive="${ARTEX_PACKAGE_DIR}/${package_name}.zip"
+  package_name="apex-${APEX_BUILD_VERSION}-${os}-${arch}"
+  package_root="${APEX_PACKAGE_DIR}/${package_name}"
+  archive="${APEX_PACKAGE_DIR}/${package_name}.zip"
 
   command -v zip >/dev/null 2>&1 || die "packaging requires zip"
   rm -rf "$package_root" "$archive"
@@ -220,7 +220,7 @@ package_binary() {
   rm -rf "$package_root/wordlists/seclists" "$package_root/wordlists/upstream" "$package_root/wordlists/.cache"
   cp config.example.json "$package_root/"
   if [ -f README.md ]; then cp README.md "$package_root/"; fi
-  (cd "$ARTEX_PACKAGE_DIR" && zip -q -r -9 "$(basename "$archive")" "$(basename "$package_root")")
+  (cd "$APEX_PACKAGE_DIR" && zip -q -r -9 "$(basename "$archive")" "$(basename "$package_root")")
   rm -rf "$package_root"
   ok "Release archive: $archive"
 }
@@ -254,25 +254,25 @@ build_target() {
     release_dir="target/${triple}/release"
   fi
 
-  info "Compiling ${os}/${arch} (${APEX_CARGO_BINS}), version ${ARTEX_BUILD_VERSION}${ARTEX_REVISION:+ (${ARTEX_REVISION:0:12})}"
-  APEX_VERSION="${ARTEX_BUILD_VERSION}" \
-  APEX_REVISION="${ARTEX_REVISION}" \
+  info "Compiling ${os}/${arch} (${APEX_CARGO_BINS}), version ${APEX_BUILD_VERSION}${APEX_REVISION:+ (${APEX_REVISION:0:12})}"
+  APEX_VERSION="${APEX_BUILD_VERSION}" \
+  APEX_REVISION="${APEX_REVISION}" \
   cargo "${cargo_args[@]}"
 
   for bin in $APEX_CARGO_BINS; do
     src_bin="${release_dir}/${bin}${ext}"
     [ -f "$src_bin" ] || die "expected built binary not found: $src_bin"
-    if [ "$bin" = "apex" ] && [ -n "${ARTEX_OUTPUT:-}" ] && [ "$ARTEX_RELEASE" != "1" ]; then
-      output="$ARTEX_OUTPUT"
+    if [ "$bin" = "apex" ] && [ -n "${APEX_OUTPUT:-}" ] && [ "$APEX_RELEASE" != "1" ]; then
+      output="$APEX_OUTPUT"
     else
-      output="${ARTEX_OUTPUT_DIR}/apex-${os}-${arch}/${bin}${ext}"
+      output="${APEX_OUTPUT_DIR}/apex-${os}-${arch}/${bin}${ext}"
     fi
     mkdir -p "$(dirname "$output")"
     cp "$src_bin" "$output"
     chmod +x "$output" || true
     compress_binary "$output" "$os"
     if command -v file >/dev/null 2>&1; then file "$output"; fi
-    if [ "$bin" = "apex" ] && [ "$ARTEX_PACKAGE" = "1" ]; then
+    if [ "$bin" = "apex" ] && [ "$APEX_PACKAGE" = "1" ]; then
       package_binary "$output" "$os" "$arch"
     fi
     ok "Build complete: $output"
@@ -280,12 +280,12 @@ build_target() {
 }
 
 write_checksums() {
-  [ "$ARTEX_PACKAGE" = "1" ] || return 0
-  checksum_file="$ARTEX_PACKAGE_DIR/SHA256SUMS"
+  [ "$APEX_PACKAGE" = "1" ] || return 0
+  checksum_file="$APEX_PACKAGE_DIR/SHA256SUMS"
   if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$ARTEX_PACKAGE_DIR" && for archive in *.zip; do sha256sum "$archive"; done > "$(basename "$checksum_file")")
+    (cd "$APEX_PACKAGE_DIR" && for archive in *.zip; do sha256sum "$archive"; done > "$(basename "$checksum_file")")
   elif command -v shasum >/dev/null 2>&1; then
-    (cd "$ARTEX_PACKAGE_DIR" && for archive in *.zip; do shasum -a 256 "$archive"; done > "$(basename "$checksum_file")")
+    (cd "$APEX_PACKAGE_DIR" && for archive in *.zip; do shasum -a 256 "$archive"; done > "$(basename "$checksum_file")")
   else
     warn "Neither sha256sum nor shasum detected; skipping SHA256SUMS"
     return 0
@@ -293,21 +293,21 @@ write_checksums() {
   ok "Checksum file: $checksum_file"
 }
 
-mkdir -p "$ARTEX_OUTPUT_DIR"
-if [ "$ARTEX_PACKAGE" = "1" ]; then mkdir -p "$ARTEX_PACKAGE_DIR"; fi
+mkdir -p "$APEX_OUTPUT_DIR"
+if [ "$APEX_PACKAGE" = "1" ]; then mkdir -p "$APEX_PACKAGE_DIR"; fi
 
 old_ifs="$IFS"
 IFS=','
-read -r -a targets <<< "$ARTEX_TARGETS"
+read -r -a targets <<< "$APEX_TARGETS"
 IFS="$old_ifs"
-[ "${#targets[@]}" -gt 0 ] || die "ARTEX_TARGETS must not be empty"
+[ "${#targets[@]}" -gt 0 ] || die "APEX_TARGETS must not be empty"
 for target in "${targets[@]}"; do
   target="${target//[[:space:]]/}"
   [ -n "$target" ] || continue
   build_target "$target"
 done
 
-if [ "$ARTEX_PACKAGE" = "1" ]; then
+if [ "$APEX_PACKAGE" = "1" ]; then
   write_checksums
-  info "Release packages generated in: $ARTEX_PACKAGE_DIR"
+  info "Release packages generated in: $APEX_PACKAGE_DIR"
 fi

@@ -168,7 +168,7 @@ ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
     DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true \
     WORDLISTS_DIR=/opt/wordlists \
     FFUF_WORDLISTS_DIR=/opt/wordlists \
-    ARTEX_WEBUI_DIR=/app/webui
+    APEX_WEBUI_DIR=/app/webui
 RUN set -eux; \
     ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
@@ -229,7 +229,6 @@ COPY --from=web /src/web/out /app/webui
 COPY start.sh /app/start.sh
 RUN chmod 0711 /app \
     && chmod +x /app/apex /app/start.sh \
-    && ln -sf /app/apex /app/artex \
     && mkdir -p -m 0700 /app/keys \
     && chmod 0711 /root
 # No setuid or setgid programs.
