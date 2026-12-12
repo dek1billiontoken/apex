@@ -158,7 +158,7 @@ pub fn descriptor(name: &str) -> Option<(String, String, Value)> {
         "goal_met" => ts.goal_met(),
         "report_finding" => ts.add_finding(),
         "record_fact" => ts.record_fact(),
-        _ => return None,
+        _ => return crate::agent_builtin_tools::builtin_descriptor(name),
     };
     Some(spec_of(t))
 }
@@ -1160,6 +1160,8 @@ pub fn trusted_tool_names() -> HashSet<String> {
 pub fn worker_wrapup_disabled() -> Vec<String> {
     [
         "Bash",
+        "Write",
+        "Edit",
         "WebFetch",
         "web_search",
         "shell_open",
@@ -1177,10 +1179,16 @@ pub fn worker_wrapup_disabled() -> Vec<String> {
 pub fn role_tools(role: &str, c: &ToolCtx) -> Vec<Arc<dyn CoreTool>> {
     let mut tools = graph_tools(c);
     match role {
-        "planner" => tools.extend(planner_write_tools(c)),
+        "planner" => {
+            tools.extend(planner_write_tools(c));
+            tools.extend(crate::agent_builtin_tools::readonly_file_tools(c));
+            tools.extend(crate::agent_builtin_tools::web_tools(c));
+        }
         "worker" => {
             tools.extend(worker_write_tools(c));
             tools.push(Arc::new(BashTool { c: c.clone() }));
+            tools.extend(crate::agent_builtin_tools::workspace_file_tools(c));
+            tools.extend(crate::agent_builtin_tools::web_tools(c));
         }
         _ => {} // mainagent: read-only views (plus the registry's tools)
     }
@@ -1382,6 +1390,13 @@ mod tests {
             "record_fact",
             "report_finding",
             "graph_overview",
+            "Read",
+            "Write",
+            "Edit",
+            "Glob",
+            "Grep",
+            "WebFetch",
+            "web_search",
         ] {
             let (name, desc, schema) = descriptor(n).expect(n);
             assert_eq!(name, n);
@@ -1394,8 +1409,29 @@ mod tests {
     #[test]
     fn untrusted_set_excludes_command_and_web_tools() {
         let t = trusted_tool_names();
-        assert!(t.contains("add_intent") && !t.contains("Bash") && !t.contains("WebFetch"));
-        assert!(worker_wrapup_disabled().contains(&"Bash".to_string()));
+        assert!(t.contains("add_intent"));
+        for untrusted in [
+            "Bash",
+            "Read",
+            "Write",
+            "Edit",
+            "Glob",
+            "Grep",
+            "WebFetch",
+            "web_search",
+        ] {
+            assert!(
+                !t.contains(untrusted),
+                "{untrusted} must not be in trusted_tool_names()"
+            );
+        }
+        let wrapup = worker_wrapup_disabled();
+        for blocked in ["Bash", "Write", "Edit", "WebFetch", "web_search"] {
+            assert!(
+                wrapup.contains(&blocked.to_string()),
+                "{blocked} should be disabled during worker wrap-up"
+            );
+        }
     }
 
     #[test]

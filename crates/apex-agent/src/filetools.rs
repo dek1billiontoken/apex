@@ -3,7 +3,8 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use serde_json::Value;
+use regex::RegexBuilder;
+use serde_json::{Value, json};
 
 use crate::core::{default_sdk_tools, ApexCoreTool, ApexToolContext, ApexToolResult};
 use crate::filetools_identity::run_as_file_tool_identity;
@@ -11,6 +12,168 @@ use crate::sandbox::ApexSandboxBashTool;
 
 pub const CONFINED_MAX_LINE_LEN: usize = 2000;
 pub const CONFINED_READ_OUTPUT_BONUS: usize = 1000;
+pub const CONFINED_GLOB_MAX_RESULTS: usize = 500;
+pub const CONFINED_GREP_REGEX_SIZE_LIMIT: usize = 1 << 20;
+
+/// Canonical descriptor for the workspace-confined `Read` tool.
+pub fn read_tool_spec() -> (&'static str, &'static str, Value) {
+    (
+        "Read",
+        "Read a text file inside the task working directory with 1-indexed line numbers. Supports optional 1-indexed `offset` and `limit` (default 2000 lines) for paging large files.",
+        json!({
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "Path to the file to read (relative to the working directory or an absolute path inside it)."
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Optional 1-indexed line number to start reading from."
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Optional maximum number of lines to read (default 2000)."
+                }
+            },
+            "required": ["file_path"]
+        }),
+    )
+}
+
+/// Canonical descriptor for the workspace-confined `Write` tool.
+pub fn write_tool_spec() -> (&'static str, &'static str, Value) {
+    (
+        "Write",
+        "Create or overwrite a file inside the task working directory. Creates missing parent directories inside the workspace and refuses path traversal or symlinks escaping it.",
+        json!({
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "Path to the file to write (relative to the working directory or an absolute path inside it)."
+                },
+                "content": {
+                    "type": "string",
+                    "description": "Full text content to write to the file."
+                }
+            },
+            "required": ["file_path", "content"]
+        }),
+    )
+}
+
+/// Canonical descriptor for the workspace-confined `Edit` tool.
+pub fn edit_tool_spec() -> (&'static str, &'static str, Value) {
+    (
+        "Edit",
+        "Perform an exact string replacement inside an existing file in the task working directory. Fails if `old_string` is not found or matches more than once unless `replace_all` is true.",
+        json!({
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "Path to the file to edit (relative to the working directory or an absolute path inside it)."
+                },
+                "old_string": {
+                    "type": "string",
+                    "description": "Exact literal text to replace (must be non-empty)."
+                },
+                "new_string": {
+                    "type": "string",
+                    "description": "Replacement text (must differ from old_string)."
+                },
+                "replace_all": {
+                    "type": "boolean",
+                    "description": "Replace every occurrence of old_string instead of requiring a unique match (default false)."
+                }
+            },
+            "required": ["file_path", "old_string", "new_string"]
+        }),
+    )
+}
+
+/// Canonical descriptor for the workspace-confined `Glob` tool.
+pub fn glob_tool_spec() -> (&'static str, &'static str, Value) {
+    (
+        "Glob",
+        "Find files inside the task working directory matching a glob pattern (e.g. `**/*.json`, `src/*.py`), ordered newest-modified first with bounded output.",
+        json!({
+            "type": "object",
+            "properties": {
+                "pattern": {
+                    "type": "string",
+                    "description": "Glob pattern to match against workspace-relative file paths (supports `*`, `?`, `**`)."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Optional subdirectory inside the working directory to search."
+                }
+            },
+            "required": ["pattern"]
+        }),
+    )
+}
+
+/// Canonical descriptor for the workspace-confined `Grep` tool.
+pub fn grep_tool_spec() -> (&'static str, &'static str, Value) {
+    (
+        "Grep",
+        "Search text files inside the task working directory using a regular expression pattern, with optional glob filtering, case-insensitive matching, and bounded output.",
+        json!({
+            "type": "object",
+            "properties": {
+                "pattern": {
+                    "type": "string",
+                    "description": "Regular expression pattern to search for."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Optional file or directory inside the working directory to search (defaults to workspace root)."
+                },
+                "glob": {
+                    "type": "string",
+                    "description": "Optional filename glob filter (e.g. `*.rs`, `*.txt`)."
+                },
+                "output_mode": {
+                    "type": "string",
+                    "enum": ["files_with_matches", "content", "count"],
+                    "description": "Output mode: matching file paths (`files_with_matches`, default), matching lines (`content`), or match counts (`count`)."
+                },
+                "-i": {
+                    "type": "boolean",
+                    "description": "Case-insensitive search (default false)."
+                },
+                "-n": {
+                    "type": "boolean",
+                    "description": "Show 1-indexed line numbers in `content` mode (default true)."
+                },
+                "head_limit": {
+                    "type": "integer",
+                    "description": "Maximum number of output lines to return (default 250; 0 for all)."
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Number of output entries to skip before applying head_limit (default 0)."
+                }
+            },
+            "required": ["pattern"]
+        }),
+    )
+}
+
+/// Look up a canonical built-in file tool descriptor by exact tool name.
+pub fn builtin_file_tool_descriptor(name: &str) -> Option<(String, String, Value)> {
+    let (n, d, s) = match name {
+        "Read" => read_tool_spec(),
+        "Write" => write_tool_spec(),
+        "Edit" => edit_tool_spec(),
+        "Glob" => glob_tool_spec(),
+        "Grep" => grep_tool_spec(),
+        _ => return None,
+    };
+    Some((n.to_string(), d.to_string(), s))
+}
 
 #[derive(Debug, Clone)]
 pub struct WorkRoot {
@@ -30,6 +193,7 @@ impl WorkRoot {
         let rel_path = if path_obj.is_absolute() {
             path_obj
                 .strip_prefix(&self.dir)
+                .or_else(|_| path_obj.strip_prefix(&self.root))
                 .map_err(|_| anyhow::anyhow!("outside the working directory"))?
         } else {
             path_obj
@@ -74,6 +238,9 @@ impl WorkRoot {
                     anyhow::bail!("symlinks are not allowed");
                 }
             }
+        }
+        if !cur.starts_with(&self.root) {
+            anyhow::bail!("outside the working directory");
         }
         Ok(cur)
     }
@@ -179,9 +346,85 @@ pub fn open_work_root(base: &str, dir: &str) -> anyhow::Result<WorkRoot> {
     })
 }
 
+/// Like [`open_work_root`], but creates `dir` (and any missing parents inside
+/// `base`) if the task run directory has not been materialized on disk yet.
+/// Refuses symlinks and paths that escape `base`.
+pub fn open_or_create_work_root(base: &str, dir: &str) -> anyhow::Result<WorkRoot> {
+    if dir.trim().is_empty() {
+        anyhow::bail!("no working directory for this run");
+    }
+    if base.trim().is_empty() {
+        anyhow::bail!("data directory is empty");
+    }
+    if !Path::new(base).exists() {
+        fs::create_dir_all(base).map_err(|e| anyhow::anyhow!("create data directory: {}", e))?;
+    }
+    let abs_base = fs::canonicalize(Path::new(base))
+        .map_err(|e| anyhow::anyhow!("data directory: {}", e))?;
+    let raw_base = {
+        let p = Path::new(base);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir()?.join(p)
+        }
+    };
+    let abs_dir = {
+        let p = Path::new(dir);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir()?.join(p)
+        }
+    };
+    if !abs_dir.exists() {
+        let rel = abs_dir
+            .strip_prefix(&abs_base)
+            .or_else(|_| abs_dir.strip_prefix(&raw_base))
+            .map_err(|_| anyhow::anyhow!("the working directory is not inside the data directory"))?;
+        let mut cur = abs_base.clone();
+        let mut depth = 0usize;
+        for comp in rel.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::Normal(part) => {
+                    cur.push(part);
+                    depth += 1;
+                    if let Ok(meta) = fs::symlink_metadata(&cur) {
+                        if meta.file_type().is_symlink() {
+                            anyhow::bail!("symlinks are not allowed in working directory path");
+                        }
+                    }
+                }
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    anyhow::bail!("the working directory is not inside the data directory");
+                }
+            }
+        }
+        if depth == 0 {
+            anyhow::bail!("the working directory is not inside the data directory");
+        }
+        fs::create_dir_all(&cur)
+            .map_err(|e| anyhow::anyhow!("create working directory: {}", e))?;
+    }
+    open_work_root(base, dir)
+}
+
 pub fn is_binary_data(data: &[u8]) -> bool {
     let limit = data.len().min(8000);
     data[..limit].contains(&0)
+}
+
+fn clip_line(line: &str) -> String {
+    if line.len() > CONFINED_MAX_LINE_LEN {
+        let mut cut = CONFINED_MAX_LINE_LEN;
+        while cut > 0 && !line.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        format!("{}… [line truncated]", &line[..cut])
+    } else {
+        line.to_string()
+    }
 }
 
 pub fn default_tools(base: &str) -> Vec<Arc<dyn ApexCoreTool>> {
@@ -279,8 +522,19 @@ pub fn run_confined_read(
         .get("file_path")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let offset = input.get("offset").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
-    let limit_in = input.get("limit").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
+    if file_path.trim().is_empty() {
+        return Ok(ApexToolResult::errorf("Error: file_path is required"));
+    }
+    let offset = input
+        .get("offset")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0) as usize;
+    let limit_in = input
+        .get("limit")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0) as usize;
 
     let Ok(rel) = w.rel(file_path) else {
         return Ok(w.refuse(file_path));
@@ -329,18 +583,10 @@ pub fn run_confined_read(
     let lines: Vec<&str> = text.split('\n').collect();
     let start = offset.saturating_sub(1).min(lines.len());
     let limit = if limit_in == 0 { 2000 } else { limit_in };
-    let end = (start + limit).min(lines.len());
+    let end = start.saturating_add(limit).min(lines.len());
     let mut b = String::new();
     for (i, line) in lines[start..end].iter().enumerate() {
-        let shown = if line.len() > CONFINED_MAX_LINE_LEN {
-            let mut cut = CONFINED_MAX_LINE_LEN;
-            while cut > 0 && !line.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            format!("{}… [line truncated]", &line[..cut])
-        } else {
-            (*line).to_string()
-        };
+        let shown = clip_line(line);
         b.push_str(&format!("{:6}\t{}\n", start + i + 1, shown));
     }
     if b.is_empty() {
@@ -373,10 +619,19 @@ pub fn run_confined_write(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexToo
         .get("file_path")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    if file_path.trim().is_empty() {
+        return Ok(ApexToolResult::errorf("Error: file_path is required"));
+    }
     let content = input.get("content").and_then(|v| v.as_str()).unwrap_or("");
     let Ok(rel) = w.rel(file_path) else {
         return Ok(w.refuse(file_path));
     };
+    if rel == "." {
+        return Ok(ApexToolResult::errorf(format!(
+            "Error: {} is a directory, not a file.",
+            file_path
+        )));
+    }
     let full = match w.resolve_no_symlink(&rel) {
         Ok(p) => p,
         Err(e) => {
@@ -386,7 +641,10 @@ pub fn run_confined_write(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexToo
             )));
         }
     };
-    let existed = if let Ok(meta) = fs::metadata(&full) {
+    let existed = if let Ok(meta) = fs::symlink_metadata(&full) {
+        if meta.file_type().is_symlink() {
+            return Ok(w.refuse(file_path));
+        }
         if meta.is_dir() {
             return Ok(ApexToolResult::errorf(format!(
                 "Error: {} is an existing directory, not a file.",
@@ -398,12 +656,21 @@ pub fn run_confined_write(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexToo
         false
     };
     if let Some(parent) = full.parent() {
+        if !parent.starts_with(&w.root) {
+            return Ok(w.refuse(file_path));
+        }
         if let Err(e) = fs::create_dir_all(parent) {
             return Ok(ApexToolResult::errorf(format!(
                 "Error creating directory: {}",
                 e
             )));
         }
+    }
+    if let Err(e) = w.resolve_no_symlink(&rel) {
+        return Ok(ApexToolResult::errorf(format!(
+            "Error writing {}: {}",
+            file_path, e
+        )));
     }
     if let Err(e) = w.write_file(&rel, content.as_bytes()) {
         return Ok(ApexToolResult::errorf(format!(
@@ -425,6 +692,9 @@ pub fn run_confined_edit(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexTool
         .get("file_path")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    if file_path.trim().is_empty() {
+        return Ok(ApexToolResult::errorf("Error: file_path is required"));
+    }
     let old_str = input
         .get("old_string")
         .and_then(|v| v.as_str())
@@ -437,6 +707,11 @@ pub fn run_confined_edit(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexTool
         .get("replace_all")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    if old_str.is_empty() {
+        return Ok(ApexToolResult::errorf(
+            "Error: old_string must not be empty",
+        ));
+    }
     if old_str == new_str {
         return Ok(ApexToolResult::errorf(
             "Error: old_string and new_string are identical",
@@ -490,6 +765,9 @@ pub fn run_confined_multi_edit(w: &WorkRoot, input: &Value) -> anyhow::Result<Ap
         .get("file_path")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    if file_path.trim().is_empty() {
+        return Ok(ApexToolResult::errorf("Error: file_path is required"));
+    }
     let Some(edits) = input.get("edits").and_then(|v| v.as_array()) else {
         return Ok(ApexToolResult::errorf("Error: no edits provided"));
     };
@@ -517,6 +795,12 @@ pub fn run_confined_multi_edit(w: &WorkRoot, input: &Value) -> anyhow::Result<Ap
             .get("replace_all")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        if old_str.is_empty() {
+            return Ok(ApexToolResult::errorf(format!(
+                "Error in edit {}: old_string must not be empty",
+                i + 1
+            )));
+        }
         if old_str == new_str {
             return Ok(ApexToolResult::errorf(format!(
                 "Error in edit {}: old_string and new_string are identical",
@@ -658,11 +942,23 @@ pub fn wildcard_match(pat: &str, text: &str) -> bool {
 
 pub fn run_confined_glob(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexToolResult> {
     let pattern = input.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
+    if pattern.trim().is_empty() {
+        return Ok(ApexToolResult::errorf("Error: pattern is required"));
+    }
     let p = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
     let Ok(rel) = w.rel(p) else {
         return Ok(w.refuse(p));
     };
-    let start = w.resolve_no_symlink(&rel)?;
+    let start = match w.resolve_no_symlink(&rel) {
+        Ok(s) => s,
+        Err(e) => return Ok(ApexToolResult::errorf(format!("Error globbing {}: {}", p, e))),
+    };
+    if !start.exists() {
+        return Ok(ApexToolResult::errorf(format!(
+            "Error: path {} does not exist",
+            p
+        )));
+    }
     let mut matches: Vec<(String, u128)> = Vec::new();
     walk_dir_files(&start, &start, &mut |full, rel_p| {
         if glob_match(pattern, &rel_p) {
@@ -672,17 +968,35 @@ pub fn run_confined_glob(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexTool
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
-            matches.push((w.dir.join(&rel_p).to_string_lossy().to_string(), mod_ns));
+            let display_rel = if rel == "." {
+                rel_p
+            } else {
+                format!("{}/{}", rel, rel_p)
+            };
+            matches.push((w.dir.join(&display_rel).to_string_lossy().to_string(), mod_ns));
         }
     });
     if matches.is_empty() {
         return Ok(ApexToolResult::text("No files found"));
     }
-    matches.sort_by(|a, b| b.1.cmp(&a.1));
+    matches.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let total = matches.len();
+    let capped = total > CONFINED_GLOB_MAX_RESULTS;
+    let shown = if capped {
+        &matches[..CONFINED_GLOB_MAX_RESULTS]
+    } else {
+        &matches[..]
+    };
     let mut out = String::new();
-    for (m, _) in matches {
-        out.push_str(&m);
+    for (m, _) in shown {
+        out.push_str(m);
         out.push('\n');
+    }
+    if capped {
+        out.push_str(&format!(
+            "... [showing {} of {} matches; narrow pattern or path] ...\n",
+            CONFINED_GLOB_MAX_RESULTS, total
+        ));
     }
     Ok(ApexToolResult::text(out))
 }
@@ -718,6 +1032,9 @@ fn walk_dir_files<F: FnMut(&Path, String)>(root: &Path, cur: &Path, cb: &mut F) 
 
 pub fn run_confined_grep(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexToolResult> {
     let pattern = input.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
+    if pattern.is_empty() {
+        return Ok(ApexToolResult::errorf("Error: pattern is required"));
+    }
     let p = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
     let glob_pat = input.get("glob").and_then(|v| v.as_str()).unwrap_or("");
     let mode = input
@@ -729,39 +1046,65 @@ pub fn run_confined_grep(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexTool
     let head_limit = input
         .get("head_limit")
         .and_then(|v| v.as_i64())
-        .unwrap_or(250) as usize;
-    let offset = input.get("offset").and_then(|v| v.as_i64()).unwrap_or(0) as usize;
+        .unwrap_or(250)
+        .max(0) as usize;
+    let offset = input
+        .get("offset")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0) as usize;
 
     let Ok(rel) = w.rel(p) else {
         return Ok(w.refuse(p));
     };
-    let start = w.resolve_no_symlink(&rel)?;
+    let start = match w.resolve_no_symlink(&rel) {
+        Ok(s) => s,
+        Err(e) => return Ok(ApexToolResult::errorf(format!("Error: {}", e))),
+    };
     let meta = match fs::metadata(&start) {
         Ok(m) => m,
         Err(e) => return Ok(ApexToolResult::errorf(format!("Error: {}", e))),
     };
 
-    let pat_cmp = if ignore_case {
-        pattern.to_ascii_lowercase()
-    } else {
-        pattern.to_string()
+    let re = match RegexBuilder::new(pattern)
+        .case_insensitive(ignore_case)
+        .size_limit(CONFINED_GREP_REGEX_SIZE_LIMIT)
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(ApexToolResult::errorf(format!(
+                "Error: invalid regex pattern {:?}: {}",
+                pattern, e
+            )));
+        }
     };
 
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     if meta.is_dir() {
         walk_dir_files(&start, &start, &mut |full, rel_p| {
             let name = rel_p.rsplit('/').next().unwrap_or(&rel_p);
-            if !glob_pat.is_empty() && !wildcard_match(glob_pat, name) {
+            if !glob_pat.is_empty() && !glob_match(glob_pat, &rel_p) && !wildcard_match(glob_pat, name)
+            {
                 return;
             }
-            files.push((full.to_path_buf(), rel_p));
+            let shown = if rel == "." {
+                rel_p
+            } else {
+                format!("{}/{}", rel, rel_p)
+            };
+            files.push((full.to_path_buf(), shown));
         });
     } else {
-        let base = start
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        files.push((start, base));
+        let shown = if rel == "." {
+            start
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        } else {
+            rel.clone()
+        };
+        files.push((start, shown));
     }
     files.sort_by(|a, b| a.1.cmp(&b.1));
 
@@ -776,18 +1119,14 @@ pub fn run_confined_grep(w: &WorkRoot, input: &Value) -> anyhow::Result<ApexTool
         let text = String::from_utf8_lossy(&data);
         let mut count = 0usize;
         for (idx, line) in text.lines().enumerate() {
-            let matched = if ignore_case {
-                line.to_ascii_lowercase().contains(&pat_cmp)
-            } else {
-                line.contains(&pat_cmp)
-            };
-            if matched {
+            if re.is_match(line) {
                 count += 1;
                 if mode == "content" {
+                    let clipped = clip_line(line);
                     if show_lines {
-                        lines_out.push(format!("{}:{}:{}", shown, idx + 1, line));
+                        lines_out.push(format!("{}:{}:{}", shown, idx + 1, clipped));
                     } else {
-                        lines_out.push(format!("{}:{}", shown, line));
+                        lines_out.push(format!("{}:{}", shown, clipped));
                     }
                 }
             }
