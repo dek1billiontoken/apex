@@ -1,4 +1,4 @@
-//! Ambiguity gate for task goals (port of artex server/goal_gate.go).
+//! Ambiguity gate for task goals.
 //!
 //! A task goal must name a concrete target and be long enough to carry a
 //! testable objective before any token is spent. A goal that is deliberately

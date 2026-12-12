@@ -1,5 +1,4 @@
-//! record_fact contract refresh (port of the pure part of artex
-//! server/fact_input_schema.go).
+//! record_fact contract refresh.
 //!
 //! `SeedTool` only inserts new rows, so an already-seeded `record_fact` row keeps
 //! describing an earlier contract. The refresh replaces only text that equals a

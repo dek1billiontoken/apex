@@ -21,21 +21,16 @@ use crate::error::{ok_json, ApiError, ApiResult};
 use crate::manager::Manager;
 use crate::Server;
 
-pub const TAMPER_HOOKS_ENABLED_ENV: &str = "ARTEX_TAMPER_HOOKS_ENABLED";
-pub const APEX_TAMPER_HOOKS_ENABLED_ENV: &str = "APEX_TAMPER_HOOKS_ENABLED";
+pub const TAMPER_HOOKS_ENABLED_ENV: &str = "APEX_TAMPER_HOOKS_ENABLED";
+pub const APEX_TAMPER_HOOKS_ENABLED_ENV: &str = TAMPER_HOOKS_ENABLED_ENV;
 
-fn tamper_hooks_enabled_from_values(apex: Option<&str>, artex: Option<&str>) -> bool {
-    let raw = apex
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .or_else(|| artex.map(str::trim).filter(|v| !v.is_empty()));
-    raw == Some("1")
+fn tamper_hooks_enabled_from_value(apex: Option<&str>) -> bool {
+    apex.map(str::trim).filter(|v| !v.is_empty()) == Some("1")
 }
 
 pub fn tamper_hooks_enabled_from_env() -> bool {
-    let apex = std::env::var(APEX_TAMPER_HOOKS_ENABLED_ENV).ok();
-    let artex = std::env::var(TAMPER_HOOKS_ENABLED_ENV).ok();
-    tamper_hooks_enabled_from_values(apex.as_deref(), artex.as_deref())
+    let apex = std::env::var(TAMPER_HOOKS_ENABLED_ENV).ok();
+    tamper_hooks_enabled_from_value(apex.as_deref())
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -325,7 +320,7 @@ pub fn dry_run_hook(
 }
 
 /// Compiles enabled hooks into an immutable snapshot and swaps it onto the
-/// capture proxy. When `ARTEX_TAMPER_HOOKS_ENABLED` is off (default), zero
+/// capture proxy. When `APEX_TAMPER_HOOKS_ENABLED` is off (default), zero
 /// hooks are loaded and the proxy receives `None`.
 pub async fn reload_tamper_hooks(mgr: &Manager) {
     if !tamper_hooks_enabled_from_env() {
@@ -613,12 +608,12 @@ func OnRequest(req *Request) error {
     }
 
     #[test]
-    fn tamper_hooks_env_prefers_apex_and_falls_back_to_artex() {
-        assert!(!tamper_hooks_enabled_from_values(None, None));
-        assert!(tamper_hooks_enabled_from_values(None, Some("1")));
-        assert!(tamper_hooks_enabled_from_values(Some(""), Some(" 1 ")));
-        assert!(tamper_hooks_enabled_from_values(Some("1"), None));
-        assert!(!tamper_hooks_enabled_from_values(Some("0"), Some("1")));
-        assert!(!tamper_hooks_enabled_from_values(Some("true"), Some("1")));
+    fn tamper_hooks_env_uses_apex_only() {
+        assert!(!tamper_hooks_enabled_from_value(None));
+        assert!(!tamper_hooks_enabled_from_value(Some("")));
+        assert!(tamper_hooks_enabled_from_value(Some("1")));
+        assert!(tamper_hooks_enabled_from_value(Some(" 1 ")));
+        assert!(!tamper_hooks_enabled_from_value(Some("0")));
+        assert!(!tamper_hooks_enabled_from_value(Some("true")));
     }
 }

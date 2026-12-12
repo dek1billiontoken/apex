@@ -152,9 +152,9 @@ fn parse_bool_flag(raw: &str) -> Option<bool> {
 
 /// Resolves whether full prompt/response recording (`llm_records`) is enabled.
 /// Precedence:
-/// 1. Explicit env override (`APEX_LLM_RECORD` / `ARTEX_LLM_RECORD`)
+/// 1. Explicit env override (`APEX_LLM_RECORD`)
 /// 2. `"llm_record"` field inside `"app.settings"` JSON (frontend settings API)
-/// 3. Standalone `"llm_record"` DB setting (ARTEX legacy key)
+/// 3. Standalone `"llm_record"` DB setting
 /// 4. Default `false` (`llm_usage` is always recorded regardless of this toggle).
 pub fn parse_llm_record_setting(
     env_val: Option<&str>,
@@ -368,12 +368,7 @@ impl RecordStore for PostgresRecordStore {
     async fn record_bodies_enabled(&self) -> bool {
         let env_val = std::env::var("APEX_LLM_RECORD")
             .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| {
-                std::env::var("ARTEX_LLM_RECORD")
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-            });
+            .filter(|v| !v.trim().is_empty());
         if let Some(ref v) = env_val
             && let Some(b) = parse_bool_flag(v)
         {
@@ -917,7 +912,7 @@ impl AgentBackend for LlmAgentBackend {
             let catalog = reg.skills_catalog_for_agent("planner").await;
             append_skills_catalog(&mut system, &catalog);
         }
-        // Code-owned tail (not stored, not editable): ARTEX's planner appends
+        // Code-owned tail (not stored, not editable): APEX's planner appends
         // untrustedDataRules after the rendered body (agent/planner.go
         // plannerSystem) so a custom DB prompt can never drop it.
         system.push_str(apex_agent::untrusted_prompt::UNTRUSTED_DATA_RULES);
@@ -1059,7 +1054,7 @@ impl AgentBackend for LlmAgentBackend {
             let catalog = reg.skills_catalog_for_agent("worker").await;
             append_skills_catalog(&mut system, &catalog);
         }
-        // Code-owned tail (not stored, not editable): ARTEX's worker appends
+        // Code-owned tail (not stored, not editable): APEX's worker appends
         // untrustedContentTail after the rendered body (agent/worker.go
         // workerSystemParts) so a custom DB prompt can never drop it.
         let tail = apex_agent::untrusted_prompt::untrusted_content_tail(&system);
@@ -1201,7 +1196,7 @@ impl AgentBackend for LlmAgentBackend {
             let catalog = reg.skills_catalog_for_agent("mainagent").await;
             append_skills_catalog(&mut system, &catalog);
         }
-        // Code-owned tail (not stored, not editable): ARTEX's main agent
+        // Code-owned tail (not stored, not editable): APEX's main agent
         // appends untrustedContentTail after the rendered body (agent/mainagent.go
         // mainAgentSystem) so a custom DB prompt can never drop it.
         let tail = apex_agent::untrusted_prompt::untrusted_content_tail(&system);

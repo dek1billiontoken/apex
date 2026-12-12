@@ -117,9 +117,9 @@ impl TurnEnd {
 pub fn bridge_turn_end_reason(end: TurnEnd) -> &'static str {
     match end {
         TurnEnd::PausedWithTask => "the task was paused",
-        TurnEnd::StoppedByUser => "the turn was stopped in ARTEX",
+        TurnEnd::StoppedByUser => "the turn was stopped in APEX",
         TurnEnd::Cancelled => "the turn was cancelled",
-        TurnEnd::Other => "it hit an error, see the task in ARTEX",
+        TurnEnd::Other => "it hit an error, see the task in APEX",
     }
 }
 
@@ -327,7 +327,7 @@ impl BridgeCommands {
     pub fn tasks(&self, req: &Request) -> String {
         let list = self.backend.list_tasks();
         if list.is_empty() {
-            return "There are no tasks yet. Create one in ARTEX.".to_string();
+            return "There are no tasks yet. Create one in APEX.".to_string();
         }
         let metrics = self.backend.task_metrics_all().unwrap_or_else(|e| {
             warn!("{} task list metrics: {e}", chat_bridge_log_tag(&req.kind));
@@ -595,7 +595,7 @@ impl BridgeCommands {
         } else if !self.backend.share_text(&req.kind) {
             // Excerpts are off: say that there is an answer, not what it says.
             b.push_str(&format!(
-                "The main agent of task #{task_id} answered. Read it in ARTEX."
+                "The main agent of task #{task_id} answered. Read it in APEX."
             ));
         } else {
             b.push_str(&format!(
@@ -1122,13 +1122,13 @@ mod tests {
             "{got}"
         );
         // Links appear once a public address is configured.
-        *fake.base_url.lock() = "https://artex.example/".into();
+        *fake.base_url.lock() = "https://apex.example/".into();
         assert!(
             run(&cmds, "findings", "")
-                .contains("https://artex.example/function/findings/detail?id=1")
+                .contains("https://apex.example/function/findings/detail?id=1")
         );
         assert!(
-            run(&cmds, "task", "").contains("https://artex.example/function/tasks/detail?id=12")
+            run(&cmds, "task", "").contains("https://apex.example/function/tasks/detail?id=12")
         );
 
         // Plain text goes to the task's main agent: here the rule handler, so the
@@ -1183,7 +1183,7 @@ mod tests {
             let sent = fake.sent.lock();
             assert_eq!(sent.len(), 1);
             assert!(
-                sent[0].1.contains("answered. Read it in ARTEX") && !sent[0].1.contains("admin"),
+                sent[0].1.contains("answered. Read it in APEX") && !sent[0].1.contains("admin"),
                 "{}",
                 sent[0].1
             );
@@ -1218,12 +1218,12 @@ mod tests {
         );
 
         // The link follows once a public address is configured.
-        *fake.base_url.lock() = "https://artex.example//".into();
+        *fake.base_url.lock() = "https://apex.example//".into();
         fake.sent.lock().clear();
         cmds.relay_answer(&r, "12", "", Some(TurnEnd::Other));
         let m = fake.sent.lock()[0].1.clone();
         assert!(
-            m.ends_with("\n\nFull conversation: https://artex.example/function/tasks/detail?id=12"),
+            m.ends_with("\n\nFull conversation: https://apex.example/function/tasks/detail?id=12"),
             "{m}"
         );
     }
@@ -1236,7 +1236,7 @@ mod tests {
         );
         assert_eq!(
             bridge_turn_end_reason(TurnEnd::StoppedByUser),
-            "the turn was stopped in ARTEX"
+            "the turn was stopped in APEX"
         );
         assert_eq!(
             bridge_turn_end_reason(TurnEnd::Cancelled),
@@ -1244,7 +1244,7 @@ mod tests {
         );
         assert_eq!(
             bridge_turn_end_reason(TurnEnd::Other),
-            "it hit an error, see the task in ARTEX"
+            "it hit an error, see the task in APEX"
         );
         assert_eq!(
             TurnEnd::from_cause_code("chat_paused_with_task"),

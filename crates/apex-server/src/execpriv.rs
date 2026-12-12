@@ -131,7 +131,7 @@ pub fn lock_down_private_data_dirs(data_dir: &Path) -> Result<(), String> {
 
 pub fn allow_unisolated_from_env() -> bool {
     matches!(
-        std::env::var("ARTEX_ALLOW_UNISOLATED")
+        std::env::var("APEX_ALLOW_UNISOLATED")
             .unwrap_or_default()
             .trim(),
         "1" | "true" | "TRUE" | "yes"
@@ -176,7 +176,7 @@ pub fn enforce_isolation(
                 })
             } else {
                 Err(format!(
-                    "isolation self-test failed ({reason}); set ARTEX_ALLOW_UNISOLATED=1 to override in development"
+                    "isolation self-test failed ({reason}); set APEX_ALLOW_UNISOLATED=1 to override in development"
                 ))
             }
         }
@@ -199,5 +199,5 @@ pub fn log_security_startup_warnings(chk: &SecurityPostureCheck) {
 }
 
 pub fn log_sandbox_off_banner() {
-    info!("[sandbox] ARTEX_SANDBOX is not set to required; tools execute on local host");
+    info!("[sandbox] APEX_SANDBOX is not set to required; tools execute on local host");
 }

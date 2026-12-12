@@ -32,7 +32,7 @@ pub struct CoverageFrontierQuery {
     pub limit: Option<String>,
 }
 
-/// Parses the optional `limit` query parameter matching ARTEX (`1..=200`, default `50`).
+/// Parses the optional `limit` query parameter (`1..=200`, default `50`).
 pub fn parse_frontier_limit(raw: Option<&str>) -> usize {
     match raw.and_then(|s| s.trim().parse::<usize>().ok()) {
         Some(n) if n > 0 && n <= MAX_FRONTIER_LIMIT => n,
@@ -118,7 +118,7 @@ pub async fn waive_task_coverage_frontier(
 
     let assets = srv.db().assets();
     let updated = assets
-        .waive_frontier_cells(id, &req.cells, &req.reason, crate::auth::ARTEX_USERNAME)
+        .waive_frontier_cells(id, &req.cells, &req.reason, crate::auth::APEX_USERNAME)
         .await
         .map_err(|err| match err {
             DbError::WaiverReasonRequired | DbError::FrontierInvalidInput(_) => {

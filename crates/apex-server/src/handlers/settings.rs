@@ -29,7 +29,7 @@ pub async fn health(
     let ver = build_version();
     let mut out = json!({
         "ok": true,
-        "service": "artex",
+        "service": "apex",
         "version": ver,
         "build": current_build_info(),
     });

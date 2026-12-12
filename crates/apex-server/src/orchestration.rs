@@ -12,8 +12,7 @@ use crate::engine::Engine;
 use crate::error::ApiError;
 use crate::manager::Manager;
 
-/// Cross-task orchestration tool names exposed to orchestration agents
-/// (1-to-1 with `ARTEX/server/orchestration.go`).
+/// Cross-task orchestration tool names exposed to orchestration agents.
 pub const ORCHESTRATION_TOOLS: &[&str] = &[
     "list_tasks",
     "list_llm_profiles",
@@ -217,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn orchestration_tool_list_matches_artex_parity() {
+    fn orchestration_tool_list_matches_apex_parity() {
         assert_eq!(ORCHESTRATION_TOOLS.len(), 14);
         assert!(ORCHESTRATION_TOOLS.contains(&"spawn_task"));
         assert!(ORCHESTRATION_TOOLS.contains(&"bind_finding_traffic"));

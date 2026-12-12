@@ -1,6 +1,5 @@
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::header::HeaderName;
 use axum::http::{header, StatusCode};
 use axum::response::sse::{KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -746,39 +745,11 @@ pub async fn import_traffic_har(
     crate::traffic_har::import_traffic_har(State(srv), body).await
 }
 
-fn mirror_apex_har_headers(resp: &mut Response) {
-    const PAIRS: [(&str, HeaderName); 4] = [
-        (
-            "x-artex-har-truncated",
-            HeaderName::from_static("x-apex-har-truncated"),
-        ),
-        (
-            "x-artex-har-exported",
-            HeaderName::from_static("x-apex-har-exported"),
-        ),
-        (
-            "x-artex-har-matched",
-            HeaderName::from_static("x-apex-har-matched"),
-        ),
-        (
-            "x-artex-har-truncated-reason",
-            HeaderName::from_static("x-apex-har-truncated-reason"),
-        ),
-    ];
-    for (legacy, apex) in PAIRS {
-        if let Some(val) = resp.headers().get(legacy).cloned() {
-            resp.headers_mut().insert(apex, val);
-        }
-    }
-}
-
 pub async fn export_traffic_har(
     State(srv): State<Arc<Server>>,
     Query(q): Query<crate::traffic_har::TrafficHarQuery>,
 ) -> ApiResult<Response> {
-    let mut resp = crate::traffic_har::export_traffic_har(State(srv), Query(q)).await?;
-    mirror_apex_har_headers(&mut resp);
-    Ok(resp)
+    crate::traffic_har::export_traffic_har(State(srv), Query(q)).await
 }
 
 pub async fn rewrite_list_rules(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
@@ -1365,7 +1336,7 @@ mod tests {
     }
 
     #[test]
-    fn hosts_response_is_wrapped_and_har_headers_are_mirrored() {
+    fn hosts_response_is_wrapped() {
         assert_eq!(build_hosts_response(None).unwrap(), json!({ "hosts": [] }));
 
         let dir = TempDir::new().unwrap();
@@ -1385,22 +1356,5 @@ mod tests {
         let resp = build_hosts_response(Some(&tr)).unwrap();
         assert_eq!(resp["hosts"][0]["host"], "one.test");
         assert_eq!(resp["hosts"][0]["count"], 1);
-
-        let mut http_resp = Response::builder()
-            .status(StatusCode::OK)
-            .header("X-ARTEX-HAR-Truncated", "true")
-            .header("X-ARTEX-HAR-Exported", "10")
-            .header("X-ARTEX-HAR-Matched", "12")
-            .header("X-ARTEX-HAR-Truncated-Reason", "max_entries")
-            .body(axum::body::Body::empty())
-            .unwrap();
-        mirror_apex_har_headers(&mut http_resp);
-        assert_eq!(http_resp.headers().get("X-APEX-HAR-Truncated").unwrap(), "true");
-        assert_eq!(http_resp.headers().get("X-APEX-HAR-Exported").unwrap(), "10");
-        assert_eq!(http_resp.headers().get("X-APEX-HAR-Matched").unwrap(), "12");
-        assert_eq!(
-            http_resp.headers().get("X-APEX-HAR-Truncated-Reason").unwrap(),
-            "max_entries"
-        );
     }
 }

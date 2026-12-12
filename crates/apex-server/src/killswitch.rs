@@ -1,7 +1,7 @@
 use crate::execpriv::ExecPrivilege;
 use std::path::Path;
 
-pub const EXEC_TASK_ENV: &str = "ARTEX_EXEC_TASK";
+pub const EXEC_TASK_ENV: &str = "APEX_EXEC_TASK";
 
 /// Marks the server process as a Linux child subreaper (`PR_SET_CHILD_SUBREAPER`)
 /// so orphaned descendants created via `setsid`, `nohup`, or double-fork are

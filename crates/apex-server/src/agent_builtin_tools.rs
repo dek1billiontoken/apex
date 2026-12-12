@@ -297,9 +297,7 @@ fn normalize_proxy_url(raw: &str) -> Option<String> {
 }
 
 fn effective_user_agent() -> String {
-    let env_ua = std::env::var("APEX_TARGET_USER_AGENT")
-        .or_else(|_| std::env::var("ARTEX_TARGET_USER_AGENT"))
-        .unwrap_or_default();
+    let env_ua = std::env::var("APEX_TARGET_USER_AGENT").unwrap_or_default();
     let trimmed = env_ua.trim();
     if !trimmed.is_empty() && !trimmed.chars().any(|c| c.is_control()) {
         trimmed.to_string()
@@ -1217,7 +1215,7 @@ impl WebSearchTool {
         let mut cfg = WebSearchConfig::default();
 
         // Environment fallbacks first; DB settings override when non-empty.
-        cfg.backend = env_first(&["APEX_WEB_SEARCH_BACKEND", "ARTEX_WEB_SEARCH_BACKEND"])
+        cfg.backend = env_first(&["APEX_WEB_SEARCH_BACKEND"])
             .unwrap_or_else(|| "auto".to_string());
         cfg.tavily_api_key = env_first(&["TAVILY_SEARCH_API_KEY", "TAVILY_API_KEY"])
             .unwrap_or_default();
@@ -1225,9 +1223,9 @@ impl WebSearchTool {
             .unwrap_or_default();
         cfg.keenable_api_key = env_first(&["KEENABLE_SEARCH_API_KEY", "KEENABLE_API_KEY"])
             .unwrap_or_default();
-        cfg.proxy_addr = env_first(&["APEX_WEB_SEARCH_PROXY", "ARTEX_WEB_SEARCH_PROXY"])
+        cfg.proxy_addr = env_first(&["APEX_WEB_SEARCH_PROXY"])
             .unwrap_or_default();
-        if let Some(ts) = env_first(&["APEX_WEB_SEARCH_TIMEOUT_SECS", "ARTEX_WEB_SEARCH_TIMEOUT_SECS"])
+        if let Some(ts) = env_first(&["APEX_WEB_SEARCH_TIMEOUT_SECS"])
             .and_then(|s| s.parse::<u64>().ok())
         {
             cfg.timeout_secs = ts.clamp(3, 60);

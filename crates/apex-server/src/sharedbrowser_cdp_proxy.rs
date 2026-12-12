@@ -196,7 +196,7 @@ async fn proxy_handler(
             (
                 StatusCode::OK,
                 Json(json!({
-                    "Browser": "ARTEX-Shared-Browser",
+                    "Browser": "APEX-Shared-Browser",
                     "Protocol-Version": "1.3",
                     "webSocketDebuggerUrl": ws_url,
                 })),

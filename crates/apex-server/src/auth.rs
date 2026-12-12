@@ -27,9 +27,9 @@ type HmacSha256 = Hmac<Sha256>;
 pub const JWT_KEY_FILENAME: &str = "jwt.key";
 pub const AUTH_PASS_KEY: &str = "auth.password_hash";
 pub const AUTH_PWD_VERSION_KEY: &str = "auth.password_version";
-pub const ARTEX_USERNAME: &str = "ARTEX";
-pub const JWT_ISSUER: &str = "artex";
-pub const JWT_AUDIENCE: &str = "artex-api";
+pub const APEX_USERNAME: &str = "APEX";
+pub const JWT_ISSUER: &str = "apex";
+pub const JWT_AUDIENCE: &str = "apex-api";
 pub const JWT_TTL_SECS: i64 = 7 * 24 * 3600;
 pub const MIN_PASSWORD_RUNES: usize = 12;
 pub const MAX_PASSWORD_BYTES: usize = 72;
@@ -212,7 +212,7 @@ pub fn sign_session_jwt(
         pwd: version,
         iss: JWT_ISSUER.to_string(),
         aud: vec![JWT_AUDIENCE.to_string()],
-        sub: ARTEX_USERNAME.to_string(),
+        sub: APEX_USERNAME.to_string(),
         jti: jti.to_string(),
         exp: exp.timestamp(),
         iat: Utc::now().timestamp(),
@@ -334,9 +334,9 @@ impl AuthState {
         trusted: &[IpNet],
     ) -> Result<String, ApiError> {
         let user = db
-            .get_user_by_username(ARTEX_USERNAME)
+            .get_user_by_username(APEX_USERNAME)
             .await?
-            .ok_or_else(|| ApiError::internal("user ARTEX is missing"))?;
+            .ok_or_else(|| ApiError::internal("user APEX is missing"))?;
         if user.disabled_at.is_some() {
             return Err(ApiError::forbidden("Account is disabled"));
         }
@@ -395,7 +395,7 @@ pub async fn auth_init(
     let hash = hash_password(&body.password);
     let (ver, inserted) = srv
         .db()
-        .insert_password(AUTH_PASS_KEY, &hash, AUTH_PWD_VERSION_KEY, ARTEX_USERNAME)
+        .insert_password(AUTH_PASS_KEY, &hash, AUTH_PWD_VERSION_KEY, APEX_USERNAME)
         .await
         .map_err(|_| ApiError::service_unavailable("Data source temporarily unavailable, please retry later"))?;
     if !inserted {
@@ -498,7 +498,7 @@ pub async fn auth_change_password(
     let new_hash = hash_password(&body.new_password);
     let ver = srv
         .db()
-        .rotate_password(AUTH_PASS_KEY, &new_hash, AUTH_PWD_VERSION_KEY, ARTEX_USERNAME)
+        .rotate_password(AUTH_PASS_KEY, &new_hash, AUTH_PWD_VERSION_KEY, APEX_USERNAME)
         .await?;
     srv.auth.pwd_version.store(ver, Ordering::SeqCst);
     srv.auth.pwd_state.store(PWD_READY, Ordering::SeqCst);
@@ -605,7 +605,7 @@ mod tests {
         let claims = parse_session_jwt(&tok, key).expect("verify jwt");
         assert_eq!(claims.pwd, 3);
         assert_eq!(claims.jti, "sess-123");
-        assert_eq!(claims.sub, ARTEX_USERNAME);
+        assert_eq!(claims.sub, APEX_USERNAME);
         assert_eq!(claims.iss, JWT_ISSUER);
 
         // Wrong key fails

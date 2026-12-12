@@ -286,7 +286,7 @@ impl Notifier {
         let msg = Message {
             items: vec![Item {
                 finding_id: 0,
-                name: "ARTEX Notification Test".to_string(),
+                name: "APEX Notification Test".to_string(),
                 vulnclass: "test".to_string(),
                 severity: "low".to_string(),
                 summary: "Test notification from APEX notification engine.".to_string(),

@@ -85,7 +85,7 @@ pub fn browser_mcp_proxy(args: &[String], env: &HashMap<String, String>) -> (Str
 /// Rewrites the browser MCP's arguments to drive the shared browser: launch
 /// options that no longer apply (headless, isolated profile, proxy, a browser
 /// binary or profile of its own) are dropped, and `--cdp-endpoint` is set to
-/// ARTEX's per-run authenticated CDP proxy endpoint.
+/// APEX's per-run authenticated CDP proxy endpoint.
 pub fn shared_browser_mcp_args(args: &[String], endpoint: &str) -> Vec<String> {
     let with_value = [
         "--proxy-server",

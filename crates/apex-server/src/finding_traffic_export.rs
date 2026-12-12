@@ -526,7 +526,7 @@ pub fn export_findings_traffic_har(
                     body_size: snap.resp_len as i32,
                     ..Default::default()
                 },
-                artex_exchange_id: snap.source_traffic_id.clone(),
+                apex_exchange_id: snap.source_traffic_id.clone(),
                 ..Default::default()
             });
         }

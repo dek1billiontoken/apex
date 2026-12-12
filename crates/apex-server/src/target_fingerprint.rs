@@ -46,9 +46,9 @@ pub struct TargetFingerprint {
 }
 
 /// Checks whether extra path probing (`/login`, `/signup`, `/app`, `/docs`)
-/// should run, honouring `ARTEX_FINGERPRINT_PROBES` when set.
+/// should run, honouring `APEX_FINGERPRINT_PROBES` when set.
 pub fn allow_fingerprint_extra_probes(goal: &str, desc: &str) -> bool {
-    if let Ok(raw) = std::env::var("ARTEX_FINGERPRINT_PROBES") {
+    if let Ok(raw) = std::env::var("APEX_FINGERPRINT_PROBES") {
         match raw.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "on" | "yes" => return true,
             "0" | "false" | "off" | "no" => return false,
