@@ -77,14 +77,121 @@ pub async fn stats(
     ok_json(out)
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Debug, Clone)]
 pub struct LogsQuery {
     #[serde(default)]
     pub since: Option<i64>,
+    #[serde(default, alias = "before_id")]
+    pub before: Option<i64>,
     #[serde(default)]
     pub level: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
+}
+
+pub fn resolve_logs_limit(limit: Option<usize>) -> usize {
+    match limit {
+        Some(n) if n > 0 => n.min(1000),
+        _ => 200,
+    }
+}
+
+fn log_entry_to_json(entry: &crate::logsink::LogEntry) -> Value {
+    let mut obj = json!({
+        "seq": entry.seq,
+        "db_id": entry.seq,
+        "ts": entry.ts,
+        "level": entry.level.to_ascii_lowercase(),
+        "tag": "",
+        "text": entry.msg,
+        "msg": entry.msg,
+    });
+    if !entry.raw.is_empty() {
+        if let Some(map) = obj.as_object_mut() {
+            map.insert("raw".into(), json!(entry.raw));
+        }
+    }
+    obj
+}
+
+fn db_log_to_json(row: &apex_db::logs::DBLog) -> Value {
+    json!({
+        "seq": row.id,
+        "db_id": row.id,
+        "ts": row.created_at,
+        "level": row.level.to_ascii_lowercase(),
+        "tag": row.tag,
+        "text": row.text,
+        "msg": row.text,
+    })
+}
+
+/// Paginates in-memory `LogEntry` items using reverse-cursor (`before`) and/or
+/// forward-cursor (`since`) semantics, returning `{ items, has_more }` in
+/// chronological (ascending `seq`) order.
+pub fn paginate_log_entries(
+    entries: &[crate::logsink::LogEntry],
+    before: Option<i64>,
+    since: Option<i64>,
+    level: Option<&str>,
+    limit: usize,
+) -> Value {
+    let limit = if limit == 0 { 200 } else { limit.min(1000) };
+    let before_cursor = before.filter(|&b| b > 0);
+    let since_cursor = since.filter(|&s| s > 0);
+    let level_filter = level.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut filtered: Vec<&crate::logsink::LogEntry> = entries
+        .iter()
+        .filter(|e| before_cursor.is_none_or(|b| e.seq < b))
+        .filter(|e| since_cursor.is_none_or(|s| e.seq > s))
+        .filter(|e| level_filter.is_none_or(|lvl| e.level.eq_ignore_ascii_case(lvl)))
+        .collect();
+
+    let has_more = filtered.len() > limit;
+    if has_more {
+        let start = filtered.len() - limit;
+        filtered = filtered.split_off(start);
+    }
+    let items: Vec<Value> = filtered.into_iter().map(log_entry_to_json).collect();
+    json!({
+        "items": items,
+        "has_more": has_more,
+    })
+}
+
+/// Paginates DB-backed `DBLog` rows (expected in ascending `id` order) using
+/// reverse-cursor (`before`) and/or forward-cursor (`since`) semantics,
+/// returning `{ items, has_more }`.
+pub fn paginate_db_logs(
+    rows: &[apex_db::logs::DBLog],
+    before: Option<i64>,
+    since: Option<i64>,
+    level: Option<&str>,
+    limit: usize,
+) -> Value {
+    let limit = if limit == 0 { 200 } else { limit.min(1000) };
+    let before_cursor = before.filter(|&b| b > 0);
+    let since_cursor = since.filter(|&s| s > 0);
+    let level_filter = level.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut filtered: Vec<&apex_db::logs::DBLog> = rows
+        .iter()
+        .filter(|r| before_cursor.is_none_or(|b| r.id < b))
+        .filter(|r| since_cursor.is_none_or(|s| r.id > s))
+        .filter(|r| level_filter.is_none_or(|lvl| r.level.eq_ignore_ascii_case(lvl)))
+        .collect();
+
+    let has_more = filtered.len() > limit;
+    if has_more {
+        let start = filtered.len() - limit;
+        filtered = filtered.split_off(start);
+    }
+    let items: Vec<Value> = filtered.into_iter().map(db_log_to_json).collect();
+    json!({
+        "items": items,
+        "has_more": has_more,
+    })
 }
 
 pub async fn get_logs(
@@ -94,7 +201,7 @@ pub async fn get_logs(
     let entries = global_log_sink().list(
         q.since.unwrap_or(0),
         q.level.as_deref(),
-        q.limit.unwrap_or(200),
+        resolve_logs_limit(q.limit),
     );
     ok_json(entries)
 }
@@ -103,7 +210,53 @@ pub async fn get_logs_history(
     State(srv): State<Arc<Server>>,
     Query(q): Query<LogsQuery>,
 ) -> ApiResult<Json<Value>> {
-    get_logs(State(srv), Query(q)).await
+    let limit = resolve_logs_limit(q.limit);
+    let has_extra_filter = q.since.is_some_and(|s| s > 0)
+        || q.level.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let fetch_limit = if has_extra_filter {
+        ((limit as i64) * 4).clamp((limit as i64) + 1, 2000)
+    } else {
+        (limit as i64) + 1
+    };
+
+    let db_rows = if let Some(before) = q.before.filter(|&b| b > 0) {
+        srv.db().list_logs_before(before, fetch_limit).await.ok()
+    } else {
+        srv.db().recent_logs(fetch_limit).await.ok()
+    };
+
+    if let Some(rows) = db_rows {
+        let use_db = if !rows.is_empty() {
+            true
+        } else if q.before.is_some_and(|b| b > 0) {
+            // Only fall back to the in-memory sink when `server_logs` has no rows at all.
+            srv.db()
+                .recent_logs(1)
+                .await
+                .ok()
+                .is_some_and(|r| !r.is_empty())
+        } else {
+            false
+        };
+        if use_db {
+            return ok_json(paginate_db_logs(
+                &rows,
+                q.before,
+                q.since,
+                q.level.as_deref(),
+                limit,
+            ));
+        }
+    }
+
+    let entries = global_log_sink().list(0, q.level.as_deref(), 0);
+    ok_json(paginate_log_entries(
+        &entries,
+        q.before,
+        q.since,
+        q.level.as_deref(),
+        limit,
+    ))
 }
 
 pub async fn stream_logs(
@@ -179,9 +332,15 @@ pub async fn notify_meta(State(_srv): State<Arc<Server>>) -> ApiResult<Json<Valu
     }))
 }
 
+pub fn format_notify_channels_response(
+    channels: Vec<apex_db::notification::NotificationChannel>,
+) -> Value {
+    json!({ "channels": channels })
+}
+
 pub async fn notify_list_channels(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
     let channels = srv.db().list_notification_channels().await?;
-    ok_json(channels)
+    ok_json(format_notify_channels_response(channels))
 }
 
 pub async fn notify_create_channel(
@@ -218,9 +377,67 @@ pub async fn notify_test_channel(
     ok_json(json!({ "ok": true, "channel_id": ch.id, "kind": ch.kind }))
 }
 
-pub async fn notify_list_deliveries(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>> {
-    let (items, total) = srv.db().list_notification_deliveries(&Default::default(), 1, 100).await?;
-    ok_json(json!({ "items": items, "total": total }))
+#[derive(Deserialize, Default, Debug, Clone)]
+pub struct NotifyDeliveriesQuery {
+    #[serde(default)]
+    pub channel_id: Option<i64>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub event_kind: Option<String>,
+    #[serde(default)]
+    pub page: Option<i64>,
+    #[serde(default, alias = "size", alias = "limit")]
+    pub page_size: Option<i64>,
+}
+
+pub fn resolve_notify_deliveries_query(
+    q: &NotifyDeliveriesQuery,
+) -> (
+    apex_db::notification_delivery::NotificationDeliveryFilter,
+    i64,
+    i64,
+) {
+    let filter = apex_db::notification_delivery::NotificationDeliveryFilter {
+        channel_id: q.channel_id.unwrap_or(0).max(0),
+        state: q.state.as_deref().unwrap_or("").trim().to_string(),
+        event_kind: q.event_kind.as_deref().unwrap_or("").trim().to_string(),
+    };
+    let page = q.page.unwrap_or(1).max(1);
+    let page_size = match q.page_size {
+        Some(n) if n > 0 => n.min(200),
+        _ => 50,
+    };
+    (filter, page, page_size)
+}
+
+pub fn format_notify_deliveries_response(
+    items: Vec<apex_db::notification_delivery::NotificationDelivery>,
+    total: i64,
+    page: i64,
+    page_size: i64,
+) -> Value {
+    json!({
+        "deliveries": &items,
+        "items": &items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    })
+}
+
+pub async fn notify_list_deliveries(
+    State(srv): State<Arc<Server>>,
+    Query(q): Query<NotifyDeliveriesQuery>,
+) -> ApiResult<Json<Value>> {
+    let (filter, page, page_size) = resolve_notify_deliveries_query(&q);
+    let (items, total) = srv
+        .db()
+        .list_notification_deliveries(&filter, page, page_size)
+        .await?;
+    ok_json(format_notify_deliveries_response(
+        items, total, page, page_size,
+    ))
 }
 
 pub async fn notify_retry_delivery(
@@ -302,4 +519,134 @@ pub async fn browser_input(
     }
     srv.broadcaster.publish_browser("input", body);
     ok_json(json!({ "ok": true }))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apex_db::logs::DBLog;
+    use apex_db::notification::NotificationChannel;
+    use apex_db::notification_delivery::NotificationDelivery;
+    use chrono::Utc;
+
+    #[test]
+    fn logs_history_reverse_cursor_and_since_pagination() {
+        let now = Utc::now();
+        let entries: Vec<crate::logsink::LogEntry> = (1..=6)
+            .map(|seq| crate::logsink::LogEntry {
+                seq,
+                ts: now,
+                level: if seq % 2 == 0 { "WARN" } else { "INFO" }.into(),
+                msg: format!("line-{seq}"),
+                raw: String::new(),
+            })
+            .collect();
+
+        // Latest page (no `before`): returns last 2 entries (5, 6) with has_more=true.
+        let p1 = paginate_log_entries(&entries, None, None, None, 2);
+        assert_eq!(p1["has_more"], json!(true));
+        let items1 = p1["items"].as_array().unwrap();
+        assert_eq!(items1.len(), 2);
+        assert_eq!(items1[0]["seq"], json!(5));
+        assert_eq!(items1[0]["db_id"], json!(5));
+        assert_eq!(items1[0]["text"], json!("line-5"));
+        assert_eq!(items1[1]["seq"], json!(6));
+
+        // Reverse cursor `before=5`: returns (3, 4) with has_more=true.
+        let p2 = paginate_log_entries(&entries, Some(5), None, None, 2);
+        assert_eq!(p2["has_more"], json!(true));
+        let items2 = p2["items"].as_array().unwrap();
+        assert_eq!(items2[0]["seq"], json!(3));
+        assert_eq!(items2[1]["seq"], json!(4));
+
+        // Reverse cursor `before=3`: returns (1, 2) with has_more=false.
+        let p3 = paginate_log_entries(&entries, Some(3), None, None, 2);
+        assert_eq!(p3["has_more"], json!(false));
+        let items3 = p3["items"].as_array().unwrap();
+        assert_eq!(items3[0]["seq"], json!(1));
+        assert_eq!(items3[1]["seq"], json!(2));
+
+        // Combined `since=2`, `before=6`, and `level=warn`: only seq 4 matches.
+        let filtered = paginate_log_entries(&entries, Some(6), Some(2), Some("warn"), 10);
+        assert_eq!(filtered["has_more"], json!(false));
+        let f_items = filtered["items"].as_array().unwrap();
+        assert_eq!(f_items.len(), 1);
+        assert_eq!(f_items[0]["seq"], json!(4));
+        assert_eq!(f_items[0]["level"], json!("warn"));
+
+        // DBLog pagination mirrors the exact same contract.
+        let db_rows: Vec<DBLog> = (10..=14)
+            .map(|id| DBLog {
+                id,
+                created_at: now,
+                level: "info".into(),
+                tag: "planner".into(),
+                text: format!("db-{id}"),
+            })
+            .collect();
+        let db_page = paginate_db_logs(&db_rows, Some(14), None, None, 2);
+        assert_eq!(db_page["has_more"], json!(true));
+        let db_items = db_page["items"].as_array().unwrap();
+        assert_eq!(db_items.len(), 2);
+        assert_eq!(db_items[0]["db_id"], json!(12));
+        assert_eq!(db_items[0]["tag"], json!("planner"));
+        assert_eq!(db_items[1]["db_id"], json!(13));
+    }
+
+    #[test]
+    fn notify_channels_and_deliveries_filters_and_shapes() {
+        let ch = NotificationChannel {
+            id: 3,
+            name: "Ops Webhook".into(),
+            kind: "webhook".into(),
+            enabled: Some(true),
+            ..Default::default()
+        };
+        let ch_resp = format_notify_channels_response(vec![ch]);
+        assert_eq!(ch_resp["channels"].as_array().unwrap().len(), 1);
+        assert_eq!(ch_resp["channels"][0]["id"], json!(3));
+
+        let q: NotifyDeliveriesQuery = serde_json::from_value(json!({
+            "channel_id": 7,
+            "state": " failed ",
+            "page": 2,
+            "page_size": 25
+        }))
+        .unwrap();
+        let (filter, page, page_size) = resolve_notify_deliveries_query(&q);
+        assert_eq!(filter.channel_id, 7);
+        assert_eq!(filter.state, "failed");
+        assert_eq!(page, 2);
+        assert_eq!(page_size, 25);
+
+        // Defaults and bounds.
+        let (def_filter, def_page, def_size) = resolve_notify_deliveries_query(
+            &NotifyDeliveriesQuery {
+                channel_id: Some(-2),
+                page: Some(0),
+                page_size: Some(999),
+                ..Default::default()
+            },
+        );
+        assert_eq!(def_filter.channel_id, 0);
+        assert_eq!(def_page, 1);
+        assert_eq!(def_size, 200);
+
+        let delivery = NotificationDelivery {
+            id: 99,
+            channel_id: 7,
+            state: "failed".into(),
+            channel_name: "Ops Webhook".into(),
+            channel_kind: "webhook".into(),
+            ..Default::default()
+        };
+        let del_resp = format_notify_deliveries_response(vec![delivery], 42, 2, 25);
+        assert_eq!(del_resp["deliveries"].as_array().unwrap().len(), 1);
+        assert_eq!(del_resp["items"].as_array().unwrap().len(), 1);
+        assert_eq!(del_resp["deliveries"][0]["id"], json!(99));
+        assert_eq!(del_resp["total"], json!(42));
+        assert_eq!(del_resp["page"], json!(2));
+        assert_eq!(del_resp["page_size"], json!(25));
+    }
 }

@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::{ok_json, ApiError, ApiResult};
 use crate::Server;
@@ -104,11 +104,604 @@ pub async fn set_llm(
     ok_json(body)
 }
 
+const LLM_PROBE_DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+const LLM_PROBE_MIN_TIMEOUT: Duration = Duration::from_millis(200);
+const LLM_PROBE_MAX_TIMEOUT: Duration = Duration::from_secs(30);
+const LLM_PROBE_MAX_REPLY_CHARS: usize = 256;
+const LLM_PROBE_MAX_ERROR_CHARS: usize = 512;
+
+fn is_masked_secret(secret: &str) -> bool {
+    !secret.is_empty() && secret.chars().all(|c| c == '•' || c == '*')
+}
+
+fn clip_probe_text(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    let mut out = String::new();
+    for (idx, ch) in trimmed.chars().enumerate() {
+        if idx >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn parse_probe_custom_headers(raw: &str) -> HashMap<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return HashMap::new();
+    }
+    if let Ok(map) = serde_json::from_str::<HashMap<String, String>>(raw) {
+        return map
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let k = k.trim().to_string();
+                let v = v.trim().to_string();
+                if k.is_empty() { None } else { Some((k, v)) }
+            })
+            .collect();
+    }
+    raw.lines()
+        .filter_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            let k = k.trim();
+            let v = v.trim();
+            if k.is_empty() {
+                None
+            } else {
+                Some((k.to_string(), v.to_string()))
+            }
+        })
+        .collect()
+}
+
+#[derive(Deserialize, Default, Debug, Clone)]
+pub struct TestLLMBody {
+    #[serde(default)]
+    pub id: Option<Value>,
+    #[serde(default)]
+    pub profile_id: Option<Value>,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub proxy: Option<String>,
+    #[serde(default)]
+    pub thinking_type: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub streaming: Option<bool>,
+    #[serde(default)]
+    pub session_header_key: Option<String>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub custom_headers: Option<String>,
+    #[serde(default)]
+    pub max_tokens_field: Option<String>,
+    #[serde(default)]
+    pub session_header_mode: Option<String>,
+    #[serde(default)]
+    pub session_recovery_mode: Option<String>,
+    #[serde(default)]
+    pub prompt_cache_key_mode: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedProbeParams {
+    provider_format: apex_agent::provider::ProviderFormat,
+    wire_format: apex_support::llm::Format,
+    base_url: String,
+    explicit_base_url: bool,
+    model: String,
+    api_key: String,
+    proxy: String,
+    thinking_type: String,
+    reasoning_effort: String,
+    user_agent: String,
+    custom_headers: String,
+    max_tokens_field: String,
+    policy: Option<Value>,
+    timeout: Duration,
+}
+
+fn resolve_probe_profile_id(body: &TestLLMBody) -> Option<i64> {
+    parse_positive_id(body.id.as_ref()).or_else(|| parse_positive_id(body.profile_id.as_ref()))
+}
+
+fn resolve_probe_params(
+    body: &TestLLMBody,
+    saved: Option<&apex_db::config::LLMProfile>,
+) -> ResolvedProbeParams {
+    let pick_str = |inline: Option<&str>, fallback: Option<&str>| -> String {
+        if let Some(s) = inline.map(str::trim).filter(|s| !s.is_empty()) {
+            return s.to_string();
+        }
+        fallback.map(str::trim).unwrap_or("").to_string()
+    };
+
+    let format_raw = body
+        .format
+        .as_deref()
+        .or(body.provider.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+            saved
+                .map(|p| p.format.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "openai".to_string());
+
+    let raw_base_url = pick_str(body.base_url.as_deref(), saved.map(|p| p.base_url.as_str()));
+    let explicit_base_url = !raw_base_url.is_empty();
+    let raw_model = pick_str(body.model.as_deref(), saved.map(|p| p.model.as_str()));
+
+    let inline_key = body.api_key.as_deref().unwrap_or("").trim();
+    let api_key = if !inline_key.is_empty() && !is_masked_secret(inline_key) {
+        inline_key.to_string()
+    } else {
+        saved.map(|p| p.api_key.trim().to_string()).unwrap_or_default()
+    };
+
+    let inline_proxy = body.proxy.as_deref().unwrap_or("").trim();
+    let proxy = if !inline_proxy.is_empty() && !is_masked_proxy(inline_proxy) {
+        inline_proxy.to_string()
+    } else {
+        saved.map(|p| p.proxy.trim().to_string()).unwrap_or_default()
+    };
+
+    let inline_headers = body.custom_headers.as_deref().unwrap_or("").trim();
+    let custom_headers = if !inline_headers.is_empty() && !is_masked_secret(inline_headers) {
+        inline_headers.to_string()
+    } else {
+        saved
+            .map(|p| p.custom_headers.trim().to_string())
+            .unwrap_or_default()
+    };
+
+    let thinking_type = pick_str(
+        body.thinking_type.as_deref(),
+        saved.map(|p| p.thinking_type.as_str()),
+    );
+    let reasoning_effort = pick_str(
+        body.reasoning_effort.as_deref(),
+        saved.map(|p| p.reasoning_effort.as_str()),
+    );
+    let user_agent = pick_str(
+        body.user_agent.as_deref(),
+        saved.map(|p| p.user_agent.as_str()),
+    );
+    let max_tokens_field = pick_str(
+        body.max_tokens_field.as_deref(),
+        saved.map(|p| p.max_tokens_field.as_str()),
+    );
+    let session_header_key = match body.session_header_key.as_deref() {
+        Some(v) => v.trim().to_string(),
+        None => saved
+            .map(|p| p.session_header_key.trim().to_string())
+            .unwrap_or_default(),
+    };
+
+    let mut cfg = apex_agent::provider::ProviderConfig::config_from(
+        &format_raw,
+        &raw_model,
+        &raw_base_url,
+        &api_key,
+        &proxy,
+    );
+    if cfg.base_url.is_empty() {
+        cfg.base_url = match cfg.format {
+            apex_agent::provider::ProviderFormat::Anthropic
+            | apex_agent::provider::ProviderFormat::BedrockGateway => {
+                "https://api.anthropic.com".to_string()
+            }
+            apex_agent::provider::ProviderFormat::OpenAI
+            | apex_agent::provider::ProviderFormat::OpenAIResponses => {
+                "https://api.openai.com/v1".to_string()
+            }
+            apex_agent::provider::ProviderFormat::Ollama => {
+                apex_agent::provider::DEFAULT_OLLAMA_BASE_URL.to_string()
+            }
+        };
+    }
+
+    let policy_req = crate::llm_policy_preview::PolicyPreviewRequest {
+        options: apex_support::llmpolicy::Options {
+            session_header_mode: pick_str(
+                body.session_header_mode.as_deref(),
+                saved.map(|p| p.options.session_header_mode.as_str()),
+            ),
+            session_recovery_mode: pick_str(
+                body.session_recovery_mode.as_deref(),
+                saved.map(|p| p.options.session_recovery_mode.as_str()),
+            ),
+            prompt_cache_key_mode: pick_str(
+                body.prompt_cache_key_mode.as_deref(),
+                saved.map(|p| p.options.prompt_cache_key_mode.as_str()),
+            ),
+        },
+        provider: cfg.format.as_str().to_string(),
+        base_url: cfg.base_url.clone(),
+        session_header_key,
+    };
+    let policy = crate::llm_policy_preview::preview_llm_policy(&policy_req)
+        .ok()
+        .and_then(|p| serde_json::to_value(p).ok());
+
+    let timeout = body
+        .timeout_ms
+        .map(Duration::from_millis)
+        .map(|d| d.clamp(LLM_PROBE_MIN_TIMEOUT, LLM_PROBE_MAX_TIMEOUT))
+        .unwrap_or(LLM_PROBE_DEFAULT_TIMEOUT);
+
+    ResolvedProbeParams {
+        provider_format: cfg.format,
+        wire_format: cfg.format.wire_format(),
+        base_url: cfg.base_url,
+        explicit_base_url,
+        model: cfg.model,
+        api_key: cfg.api_key,
+        proxy: cfg.proxy,
+        thinking_type,
+        reasoning_effort,
+        user_agent,
+        custom_headers,
+        max_tokens_field,
+        policy,
+        timeout,
+    }
+}
+
+fn build_probe_wire_request(params: &ResolvedProbeParams) -> Result<(String, Value), String> {
+    if params.wire_format == apex_support::llm::Format::OpenAIResponses {
+        let url = apex_support::llm_wire::endpoint(
+            apex_support::llm::Format::OpenAI,
+            &params.base_url,
+            "/responses",
+        );
+        let body = json!({
+            "model": params.model,
+            "input": "Reply with OK.",
+            "max_output_tokens": 16,
+        });
+        return Ok((url, body));
+    }
+
+    let wire_cfg = apex_support::llm::Config {
+        format: params.wire_format,
+        base_url: params.base_url.clone(),
+        api_key: params.api_key.clone(),
+        model: params.model.clone(),
+        custom_headers: parse_probe_custom_headers(&params.custom_headers),
+        extra_body: HashMap::new(),
+    };
+    let req = apex_support::llm::CompletionRequest {
+        model: params.model.clone(),
+        messages: vec![apex_support::llm::user_text("Reply with OK.")],
+        max_tokens: 16,
+        thinking: params.thinking_type.clone(),
+        reasoning_effort: params.reasoning_effort.clone(),
+        ..Default::default()
+    };
+    let mut wire = apex_support::llm_wire::build_request(&wire_cfg, &params.model, &req)
+        .map_err(|e| e.to_string())?;
+    if params.wire_format == apex_support::llm::Format::OpenAI
+        && params.max_tokens_field == "max_completion_tokens"
+    {
+        if let Some(obj) = wire.body.as_object_mut() {
+            if let Some(max_val) = obj.remove("max_tokens") {
+                obj.insert("max_completion_tokens".to_string(), max_val);
+            }
+        }
+    }
+    let url = apex_support::llm_wire::endpoint(params.wire_format, &params.base_url, &wire.path);
+    Ok((url, wire.body))
+}
+
+fn probe_response_json(
+    ok: bool,
+    latency_ms: u64,
+    model: &str,
+    status: Option<u16>,
+    error: Option<String>,
+    reply: Option<String>,
+    policy: Option<&Value>,
+) -> Value {
+    let mut obj = json!({
+        "ok": ok,
+        "latency_ms": latency_ms,
+        "model": model,
+        "status": status,
+        "error": error,
+    });
+    if let Some(map) = obj.as_object_mut() {
+        if let Some(r) = reply.filter(|s| !s.is_empty()) {
+            map.insert("reply".into(), json!(r));
+        }
+        if let Some(p) = policy {
+            map.insert("policy".into(), p.clone());
+        }
+    }
+    obj
+}
+
+fn extract_probe_error_message(status: u16, body_text: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<Value>(body_text) {
+        if let Some(msg) = v
+            .pointer("/error/message")
+            .or_else(|| v.get("error"))
+            .or_else(|| v.get("message"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return clip_probe_text(msg, LLM_PROBE_MAX_ERROR_CHARS);
+        }
+    }
+    let clipped = clip_probe_text(body_text, LLM_PROBE_MAX_ERROR_CHARS);
+    if clipped.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        format!("HTTP {status}: {clipped}")
+    }
+}
+
+fn parse_probe_reply(
+    wire_format: apex_support::llm::Format,
+    payload: &Value,
+) -> Result<(String, Option<String>), String> {
+    let resp_model = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    if wire_format == apex_support::llm::Format::OpenAIResponses {
+        if let Some(err) = payload.get("error").filter(|e| !e.is_null()) {
+            let msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("provider error");
+            return Err(msg.to_string());
+        }
+        let text = payload
+            .get("output_text")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                payload
+                    .pointer("/output/0/content/0/text")
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("");
+        return Ok((clip_probe_text(text, LLM_PROBE_MAX_REPLY_CHARS), resp_model));
+    }
+
+    let (msg, _, _) =
+        apex_support::llm_wire::parse_response(wire_format, payload).map_err(|e| e.to_string())?;
+    let mut text = msg.text();
+    if text.trim().is_empty() {
+        for block in &msg.content {
+            if !block.thinking.trim().is_empty() {
+                text = block.thinking.clone();
+                break;
+            }
+        }
+    }
+    Ok((clip_probe_text(&text, LLM_PROBE_MAX_REPLY_CHARS), resp_model))
+}
+
+async fn execute_llm_probe(params: &ResolvedProbeParams) -> Value {
+    let policy = params.policy.as_ref();
+
+    if params.provider_format != apex_agent::provider::ProviderFormat::Ollama
+        && params.api_key.is_empty()
+        && !params.explicit_base_url
+    {
+        return probe_response_json(
+            false,
+            0,
+            &params.model,
+            None,
+            Some("api_key is required".to_string()),
+            None,
+            policy,
+        );
+    }
+
+    let (url, wire_body) = match build_probe_wire_request(params) {
+        Ok(pair) => pair,
+        Err(err) => {
+            return probe_response_json(false, 0, &params.model, None, Some(err), None, policy);
+        }
+    };
+
+    let mut builder = reqwest::Client::builder().timeout(params.timeout);
+    if !params.proxy.is_empty() {
+        match reqwest::Proxy::all(&params.proxy) {
+            Ok(p) => builder = builder.proxy(p),
+            Err(e) => {
+                return probe_response_json(
+                    false,
+                    0,
+                    &params.model,
+                    None,
+                    Some(format!("invalid proxy: {e}")),
+                    None,
+                    policy,
+                );
+            }
+        }
+    }
+    let client = match builder.build() {
+        Ok(c) => c,
+        Err(e) => {
+            return probe_response_json(
+                false,
+                0,
+                &params.model,
+                None,
+                Some(e.to_string()),
+                None,
+                policy,
+            );
+        }
+    };
+
+    let mut req = client.post(&url).json(&wire_body);
+    match params.wire_format {
+        apex_support::llm::Format::Anthropic => {
+            if !params.api_key.is_empty() {
+                req = req.header("x-api-key", &params.api_key);
+            }
+            req = req.header("anthropic-version", "2023-06-01");
+        }
+        apex_support::llm::Format::OpenAI | apex_support::llm::Format::OpenAIResponses => {
+            if !params.api_key.is_empty() {
+                req = req.bearer_auth(&params.api_key);
+            }
+        }
+    }
+    if !params.user_agent.is_empty() {
+        req = req.header(reqwest::header::USER_AGENT, &params.user_agent);
+    }
+    for (k, v) in parse_probe_custom_headers(&params.custom_headers) {
+        req = req.header(k, v);
+    }
+
+    let started = Instant::now();
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            return probe_response_json(
+                false,
+                latency_ms,
+                &params.model,
+                None,
+                Some(clip_probe_text(&e.to_string(), LLM_PROBE_MAX_ERROR_CHARS)),
+                None,
+                policy,
+            );
+        }
+    };
+
+    let status = resp.status();
+    let status_code = status.as_u16();
+    let body_text = match resp.text().await {
+        Ok(t) => t,
+        Err(e) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            return probe_response_json(
+                false,
+                latency_ms,
+                &params.model,
+                Some(status_code),
+                Some(clip_probe_text(&e.to_string(), LLM_PROBE_MAX_ERROR_CHARS)),
+                None,
+                policy,
+            );
+        }
+    };
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    if !status.is_success() {
+        let msg = extract_probe_error_message(status_code, &body_text);
+        return probe_response_json(
+            false,
+            latency_ms,
+            &params.model,
+            Some(status_code),
+            Some(msg),
+            None,
+            policy,
+        );
+    }
+
+    let payload: Value = match serde_json::from_str(&body_text) {
+        Ok(v) => v,
+        Err(e) => {
+            return probe_response_json(
+                false,
+                latency_ms,
+                &params.model,
+                Some(status_code),
+                Some(format!("failed to decode provider response: {e}")),
+                None,
+                policy,
+            );
+        }
+    };
+
+    match parse_probe_reply(params.wire_format, &payload) {
+        Ok((reply, resp_model)) => {
+            let model_out = resp_model.as_deref().unwrap_or(&params.model);
+            probe_response_json(
+                true,
+                latency_ms,
+                model_out,
+                Some(status_code),
+                None,
+                Some(reply),
+                policy,
+            )
+        }
+        Err(err) => probe_response_json(
+            false,
+            latency_ms,
+            &params.model,
+            Some(status_code),
+            Some(clip_probe_text(&err, LLM_PROBE_MAX_ERROR_CHARS)),
+            None,
+            policy,
+        ),
+    }
+}
+
 pub async fn test_llm(
-    State(_srv): State<Arc<Server>>,
-    Json(_body): Json<Value>,
+    State(srv): State<Arc<Server>>,
+    Json(body): Json<TestLLMBody>,
 ) -> ApiResult<Json<Value>> {
-    ok_json(json!({ "ok": true }))
+    let saved = if let Some(pid) = resolve_probe_profile_id(&body) {
+        match srv
+            .db()
+            .profile_by_id(pid)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+        {
+            Some(profile) => Some(profile),
+            None => {
+                let model = body.model.as_deref().unwrap_or("").trim();
+                return ok_json(probe_response_json(
+                    false,
+                    0,
+                    model,
+                    Some(StatusCode::NOT_FOUND.as_u16()),
+                    Some("LLM profile not found".to_string()),
+                    None,
+                    None,
+                ));
+            }
+        }
+    } else {
+        None
+    };
+
+    let params = resolve_probe_params(&body, saved.as_ref());
+    ok_json(execute_llm_probe(&params).await)
 }
 
 /// Largest accepted policy preview body (Go `http.MaxBytesReader(64<<10)`).
@@ -954,5 +1547,222 @@ mod tests {
         assert_eq!(err["ok"], json!(false));
         assert_eq!(err["error"], json!("unauthorized"));
         assert_eq!(err["models"], json!([]));
+    }
+
+    #[test]
+    fn probe_params_unmask_stored_profile_secrets_and_honor_inline_overrides() {
+        let saved = LLMProfile {
+            id: 42,
+            name: "Saved Anthropic".into(),
+            format: "anthropic".into(),
+            base_url: "https://api.anthropic.com".into(),
+            proxy: "http://127.0.0.1:8080".into(),
+            model: "claude-sonnet-4-5".into(),
+            api_key: "sk-ant-real-secret".into(),
+            custom_headers: "X-Org: apex".into(),
+            ..Default::default()
+        };
+
+        // Empty/masked inline fields keep the stored decrypted secrets.
+        let body: TestLLMBody = serde_json::from_value(json!({
+            "id": "42",
+            "api_key": "••••••",
+            "proxy": "••••••",
+            "custom_headers": ""
+        }))
+        .unwrap();
+        assert_eq!(resolve_probe_profile_id(&body), Some(42));
+        let resolved = resolve_probe_params(&body, Some(&saved));
+        assert_eq!(resolved.api_key, "sk-ant-real-secret");
+        assert_eq!(resolved.proxy, "http://127.0.0.1:8080");
+        assert_eq!(resolved.custom_headers, "X-Org: apex");
+        assert_eq!(resolved.model, "claude-sonnet-4-5");
+        assert_eq!(resolved.wire_format, apex_support::llm::Format::Anthropic);
+
+        // Explicit inline overrides take precedence over saved values.
+        let override_body: TestLLMBody = serde_json::from_value(json!({
+            "profile_id": 42,
+            "format": "openai",
+            "base_url": "http://127.0.0.1:9999/v1",
+            "model": "gpt-5-mini",
+            "api_key": "sk-inline-override",
+            "max_tokens_field": "max_completion_tokens"
+        }))
+        .unwrap();
+        assert_eq!(resolve_probe_profile_id(&override_body), Some(42));
+        let resolved_override = resolve_probe_params(&override_body, Some(&saved));
+        assert_eq!(resolved_override.api_key, "sk-inline-override");
+        assert_eq!(resolved_override.model, "gpt-5-mini");
+        assert_eq!(resolved_override.base_url, "http://127.0.0.1:9999/v1");
+        let (url, wire_body) = build_probe_wire_request(&resolved_override).unwrap();
+        assert_eq!(url, "http://127.0.0.1:9999/v1/chat/completions");
+        assert_eq!(wire_body["max_completion_tokens"], json!(16));
+        assert!(wire_body.get("max_tokens").is_none());
+    }
+
+    #[tokio::test]
+    async fn probe_loopback_openai_anthropic_error_and_timeout() {
+        use axum::http::HeaderMap;
+        use axum::routing::post;
+        use axum::Router;
+
+        let app = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(|headers: HeaderMap, Json(payload): Json<Value>| async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if auth != "Bearer sk-loopback-ok" {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({ "error": { "message": "invalid api key" } })),
+                        );
+                    }
+                    let model = payload
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .unwrap_or("gpt-loopback");
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "id": "chatcmpl-test",
+                            "model": model,
+                            "choices": [{
+                                "index": 0,
+                                "finish_reason": "stop",
+                                "message": { "role": "assistant", "content": "OK" }
+                            }],
+                            "usage": { "prompt_tokens": 4, "completion_tokens": 1 }
+                        })),
+                    )
+                }),
+            )
+            .route(
+                "/v1/messages",
+                post(|headers: HeaderMap, Json(payload): Json<Value>| async move {
+                    let key = headers
+                        .get("x-api-key")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let ver = headers
+                        .get("anthropic-version")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if key != "sk-ant-loopback" || ver != "2023-06-01" {
+                        return (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({ "error": { "message": "missing anthropic auth" } })),
+                        );
+                    }
+                    let model = payload
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .unwrap_or("claude-loopback");
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "id": "msg_test",
+                            "type": "message",
+                            "model": model,
+                            "content": [{ "type": "text", "text": "OK" }],
+                            "stop_reason": "end_turn",
+                            "usage": { "input_tokens": 3, "output_tokens": 1 }
+                        })),
+                    )
+                }),
+            )
+            .route(
+                "/slow/v1/chat/completions",
+                post(|| async {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    (StatusCode::OK, Json(json!({})))
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // 1. OpenAI success against loopback server.
+        let openai_params = resolve_probe_params(
+            &serde_json::from_value(json!({
+                "format": "openai",
+                "base_url": format!("http://{addr}/v1"),
+                "model": "gpt-test-1",
+                "api_key": "sk-loopback-ok"
+            }))
+            .unwrap(),
+            None,
+        );
+        let ok_res = execute_llm_probe(&openai_params).await;
+        assert_eq!(ok_res["ok"], json!(true), "{ok_res}");
+        assert_eq!(ok_res["status"], json!(200));
+        assert_eq!(ok_res["model"], json!("gpt-test-1"));
+        assert_eq!(ok_res["reply"], json!("OK"));
+        assert!(ok_res["latency_ms"].is_u64());
+        assert!(ok_res["error"].is_null());
+
+        // 2. Anthropic success using stored profile secret unmasking.
+        let saved_ant = LLMProfile {
+            id: 9,
+            format: "anthropic".into(),
+            base_url: format!("http://{addr}"),
+            model: "claude-test-1".into(),
+            api_key: "sk-ant-loopback".into(),
+            ..Default::default()
+        };
+        let ant_params = resolve_probe_params(
+            &serde_json::from_value(json!({ "id": 9 })).unwrap(),
+            Some(&saved_ant),
+        );
+        let ant_res = execute_llm_probe(&ant_params).await;
+        assert_eq!(ant_res["ok"], json!(true), "{ant_res}");
+        assert_eq!(ant_res["status"], json!(200));
+        assert_eq!(ant_res["model"], json!("claude-test-1"));
+        assert_eq!(ant_res["reply"], json!("OK"));
+        assert!(ant_res["error"].is_null());
+
+        // 3. HTTP 401 failure returns ok=false, status=401, and extracted error.
+        let bad_auth_params = resolve_probe_params(
+            &serde_json::from_value(json!({
+                "format": "openai",
+                "base_url": format!("http://{addr}/v1"),
+                "model": "gpt-test-1",
+                "api_key": "wrong-key"
+            }))
+            .unwrap(),
+            None,
+        );
+        let err_res = execute_llm_probe(&bad_auth_params).await;
+        assert_eq!(err_res["ok"], json!(false));
+        assert_eq!(err_res["status"], json!(401));
+        assert_eq!(err_res["error"], json!("invalid api key"));
+        assert_eq!(err_res["model"], json!("gpt-test-1"));
+
+        // 4. Bounded timeout triggers cleanly on slow provider.
+        let slow_params = resolve_probe_params(
+            &serde_json::from_value(json!({
+                "format": "openai",
+                "base_url": format!("http://{addr}/slow/v1"),
+                "model": "gpt-slow",
+                "api_key": "sk-loopback-ok",
+                "timeout_ms": 200
+            }))
+            .unwrap(),
+            None,
+        );
+        let timeout_res = execute_llm_probe(&slow_params).await;
+        assert_eq!(timeout_res["ok"], json!(false), "{timeout_res}");
+        assert!(timeout_res["status"].is_null());
+        assert!(
+            timeout_res["error"].as_str().is_some_and(|s| !s.is_empty()),
+            "{timeout_res}"
+        );
+
+        server_task.abort();
     }
 }
