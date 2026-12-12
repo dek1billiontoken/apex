@@ -15,7 +15,7 @@ pub async fn list_tasks(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value>
     ok_json(tasks)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct CreateTaskBody {
     pub description: String,
     #[serde(default)]
@@ -40,13 +40,21 @@ pub struct CreateTaskBody {
     pub target_gate: Option<bool>,
 }
 
+pub fn validate_create_task_input(body: &CreateTaskBody) -> ApiResult<()> {
+    if body.description.trim().is_empty() {
+        return Err(ApiError::bad_request("description is required"));
+    }
+    if let Err(msg) = crate::goal_gate::goal_gate_check(&body.goal) {
+        return Err(ApiError::bad_request(msg));
+    }
+    Ok(())
+}
+
 pub async fn create_task(
     State(srv): State<Arc<Server>>,
     Json(body): Json<CreateTaskBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    if body.description.trim().is_empty() {
-        return Err(ApiError::bad_request("description is required"));
-    }
+    validate_create_task_input(&body)?;
     let mut ids = body.llm_profile_ids;
     if ids.is_empty() {
         if let Some(id) = body.llm_profile_id {
@@ -1054,4 +1062,80 @@ pub async fn rerun_blocked(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     ok_json(json!({ "ok": true, "task_id": id }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::response::IntoResponse;
+    use http_body_util::BodyExt;
+
+    #[test]
+    fn validate_create_task_requires_description_and_valid_goal() {
+        let missing_desc = CreateTaskBody {
+            description: "   ".to_string(),
+            goal: "[targetless] analyze attached artifact".to_string(),
+            ..Default::default()
+        };
+        let err = validate_create_task_input(&missing_desc).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        assert_eq!(err.message, "description is required");
+
+        let short_goal = CreateTaskBody {
+            description: "Quick scan".to_string(),
+            goal: "audit the site".to_string(),
+            ..Default::default()
+        };
+        let err = validate_create_task_input(&short_goal).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        assert!(err.message.contains("too short"), "unexpected: {}", err.message);
+
+        let no_target_goal = CreateTaskBody {
+            description: "Long audit".to_string(),
+            goal: "Perform a thorough penetration test across everything and report any interesting security issues discovered during exploration.".to_string(),
+            ..Default::default()
+        };
+        let err = validate_create_task_input(&no_target_goal).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        assert!(err.message.contains("names no target"), "unexpected: {}", err.message);
+    }
+
+    #[test]
+    fn validate_create_task_accepts_legitimate_and_targetless_goals() {
+        let url_goal = CreateTaskBody {
+            description: "API audit".to_string(),
+            goal: "Test https://app.example.com/api/v1 for broken object level authorization and record verified traffic proof for each finding.".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_create_task_input(&url_goal).is_ok());
+
+        let ip_goal = CreateTaskBody {
+            description: "Internal host check".to_string(),
+            goal: "Enumerate listening HTTP services on 10.10.0.42:8080 and verify whether unauthenticated admin endpoints expose sensitive configuration.".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_create_task_input(&ip_goal).is_ok());
+
+        let targetless = CreateTaskBody {
+            description: "Offline review".to_string(),
+            goal: "[targetless] triage uploaded HAR capture".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_create_task_input(&targetless).is_ok());
+    }
+
+    #[tokio::test]
+    async fn goal_gate_rejection_serializes_structured_400_json() {
+        let bad = CreateTaskBody {
+            description: "Check".to_string(),
+            goal: "find bugs".to_string(),
+            ..Default::default()
+        };
+        let resp = validate_create_task_input(&bad).unwrap_err().into_response();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+        let msg = parsed.get("error").and_then(Value::as_str).unwrap_or("");
+        assert!(msg.contains("min 80 chars"), "unexpected JSON error: {parsed}");
+    }
 }
