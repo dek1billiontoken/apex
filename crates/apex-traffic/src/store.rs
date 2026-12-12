@@ -209,6 +209,7 @@ pub struct ApexTraffic {
     pub rewrite_rules: RwLock<Option<Arc<rewrite::Set>>>,
     pub tamper_hooks: RwLock<Option<Arc<HookSet>>>,
     pub pass: Mutex<HashMap<String, std::time::Instant>>,
+    pub proxy_handle: Mutex<Option<crate::mitm_proxy::ProxyHandle>>,
 }
 
 impl ApexTraffic {
@@ -254,6 +255,7 @@ impl ApexTraffic {
             rewrite_rules: RwLock::new(None),
             tamper_hooks: RwLock::new(None),
             pass: Mutex::new(HashMap::new()),
+            proxy_handle: Mutex::new(None),
         });
         if traffic.fts {
             let q = FtsQueue::new(Arc::downgrade(&traffic));
@@ -291,8 +293,38 @@ impl ApexTraffic {
         self.ftsq.get().cloned()
     }
 
+    pub async fn start_proxy(self: &Arc<Self>) -> anyhow::Result<std::net::SocketAddr> {
+        self.start_proxy_with_config(&self.addr, crate::mitm_proxy::ProxyConfig::default())
+            .await
+    }
+
+    pub async fn start_proxy_with_config(
+        self: &Arc<Self>,
+        addr: &str,
+        cfg: crate::mitm_proxy::ProxyConfig,
+    ) -> anyhow::Result<std::net::SocketAddr> {
+        let handle = crate::mitm_proxy::start_proxy_with_config(Arc::clone(self), addr, cfg).await?;
+        let bound = handle.local_addr();
+        let prev = self.proxy_handle.lock().replace(handle);
+        if let Some(old) = prev {
+            old.shutdown();
+        }
+        Ok(bound)
+    }
+
+    pub fn proxy_local_addr(&self) -> Option<std::net::SocketAddr> {
+        self.proxy_handle.lock().as_ref().map(|h| h.local_addr())
+    }
+
+    pub fn stop_proxy(&self) {
+        if let Some(h) = self.proxy_handle.lock().take() {
+            h.shutdown();
+        }
+    }
+
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.stop_proxy();
         if let Some(q) = self.ftsq.get() {
             q.close();
         }
