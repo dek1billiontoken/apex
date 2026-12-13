@@ -40,6 +40,8 @@ pub struct InterceptRule {
     pub timeout_enabled: bool,
     pub timeout_seconds: i32,
     pub timeout_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -85,7 +87,7 @@ pub struct InterceptApprovalFilter {
     pub decided_by: String,
 }
 
-const INTERCEPT_RULE_COLS: &str = "id, name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action, created_at, updated_at";
+const INTERCEPT_RULE_COLS: &str = "id, name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action, expires_at, created_at, updated_at";
 const INTERCEPT_PENDING_COLS: &str = "id, rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, created_at, decision_source, decided_by";
 
 const APPROVAL_DECISION_SOURCE: &str = "COALESCE(NULLIF(ip.decision_source,''), CASE
@@ -122,8 +124,9 @@ fn scan_intercept_rule(r: &sqlx::postgres::PgRow) -> Result<InterceptRule> {
         timeout_enabled: r.try_get(9)?,
         timeout_seconds: r.try_get(10)?,
         timeout_action: r.try_get(11)?,
-        created_at: r.try_get(12)?,
-        updated_at: r.try_get(13)?,
+        expires_at: r.try_get(12)?,
+        created_at: r.try_get(13)?,
+        updated_at: r.try_get(14)?,
     })
 }
 
@@ -176,6 +179,7 @@ impl DB {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_intercept_rule(
         &self,
         name: &str,
@@ -190,9 +194,42 @@ impl DB {
         timeout_seconds: i32,
         timeout_action: &str,
     ) -> Result<InterceptRule> {
+        self.create_intercept_rule_with_expiry(
+            name,
+            match_target,
+            match_type,
+            pattern,
+            action,
+            message,
+            priority,
+            enabled,
+            timeout_enabled,
+            timeout_seconds,
+            timeout_action,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_intercept_rule_with_expiry(
+        &self,
+        name: &str,
+        match_target: &str,
+        match_type: &str,
+        pattern: &str,
+        action: &str,
+        message: &str,
+        priority: i32,
+        enabled: bool,
+        timeout_enabled: bool,
+        timeout_seconds: i32,
+        timeout_action: &str,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<InterceptRule> {
         let sql = format!(
-            "INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            "INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              RETURNING {INTERCEPT_RULE_COLS}"
         );
         let row = sqlx::query(&sql)
@@ -207,6 +244,7 @@ impl DB {
             .bind(timeout_enabled)
             .bind(timeout_seconds)
             .bind(timeout_action)
+            .bind(expires_at)
             .fetch_one(&self.pool)
             .await?;
         scan_intercept_rule(&row)
@@ -228,11 +266,47 @@ impl DB {
         timeout_seconds: i32,
         timeout_action: &str,
     ) -> Result<InterceptRule> {
+        self.update_intercept_rule_with_expiry(
+            id,
+            name,
+            match_target,
+            match_type,
+            pattern,
+            action,
+            message,
+            priority,
+            enabled,
+            timeout_enabled,
+            timeout_seconds,
+            timeout_action,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_intercept_rule_with_expiry(
+        &self,
+        id: i64,
+        name: &str,
+        match_target: &str,
+        match_type: &str,
+        pattern: &str,
+        action: &str,
+        message: &str,
+        priority: i32,
+        enabled: bool,
+        timeout_enabled: bool,
+        timeout_seconds: i32,
+        timeout_action: &str,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<InterceptRule> {
         let sql = format!(
             "UPDATE intercept_rules
              SET name=$2, enabled=$3, priority=$4, match_target=$5,
                  match_type=$6, pattern=$7, action=$8, message=$9,
-                 timeout_enabled=$10, timeout_seconds=$11, timeout_action=$12
+                 timeout_enabled=$10, timeout_seconds=$11, timeout_action=$12,
+                 expires_at=$13
              WHERE id=$1
              RETURNING {INTERCEPT_RULE_COLS}"
         );
@@ -249,6 +323,7 @@ impl DB {
             .bind(timeout_enabled)
             .bind(timeout_seconds)
             .bind(timeout_action)
+            .bind(expires_at)
             .fetch_one(&self.pool)
             .await?;
         scan_intercept_rule(&row)

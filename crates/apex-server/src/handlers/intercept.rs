@@ -2,6 +2,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Extension;
 use axum::Json;
+use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -60,6 +61,46 @@ pub struct InterceptRuleReq {
     pub timeout_seconds: i32,
     #[serde(default)]
     pub timeout_action: String,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub ttl_seconds: Option<i64>,
+}
+
+const MAX_RULE_TTL_SECONDS: i64 = 365 * 24 * 3600;
+
+/// Resolves an optional time-boxed expiration from either an explicit RFC3339
+/// `expires_at` timestamp or a relative `ttl_seconds` duration.
+pub fn resolve_rule_expiry(
+    expires_at: Option<DateTime<Utc>>,
+    ttl_seconds: Option<i64>,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, String> {
+    if expires_at.is_some() && ttl_seconds.is_some() {
+        return Err("specify either expires_at or ttl_seconds, not both".to_string());
+    }
+    if let Some(ttl) = ttl_seconds {
+        if ttl <= 0 || ttl > MAX_RULE_TTL_SECONDS {
+            return Err(format!(
+                "ttl_seconds must be between 1 and {MAX_RULE_TTL_SECONDS}"
+            ));
+        }
+        return Ok(Some(now + Duration::seconds(ttl)));
+    }
+    if let Some(dt) = expires_at {
+        if dt <= now {
+            return Err("expires_at must be in the future".to_string());
+        }
+        return Ok(Some(dt));
+    }
+    Ok(None)
+}
+
+/// Returns true when a pending approval must satisfy Two-Person Approval
+/// (high/critical risk AND at least 2 active approvers configured so single-admin
+/// deployments never deadlock).
+pub fn requires_two_person_approval(risk_level: &str, active_approvers: i64) -> bool {
+    matches!(risk_level, "high" | "critical") && active_approvers >= 2
 }
 
 /// Go: `validateInterceptRuleReq`. An allow rule over an argv pattern is held
@@ -104,9 +145,11 @@ pub async fn intercept_create_rule(
     Json(rule): Json<InterceptRuleReq>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     validate_intercept_rule_req(&rule).map_err(ApiError::bad_request)?;
+    let expires_at =
+        resolve_rule_expiry(rule.expires_at, rule.ttl_seconds, Utc::now()).map_err(ApiError::bad_request)?;
     let created = srv
         .db()
-        .create_intercept_rule(
+        .create_intercept_rule_with_expiry(
             &rule.name,
             &rule.match_target,
             &rule.match_type,
@@ -118,6 +161,7 @@ pub async fn intercept_create_rule(
             rule.timeout_enabled,
             rule.timeout_seconds,
             &rule.timeout_action,
+            expires_at,
         )
         .await?;
     srv.interceptor.invalidate();
@@ -130,9 +174,11 @@ pub async fn intercept_update_rule(
     Json(rule): Json<InterceptRuleReq>,
 ) -> ApiResult<Json<Value>> {
     validate_intercept_rule_req(&rule).map_err(ApiError::bad_request)?;
+    let expires_at =
+        resolve_rule_expiry(rule.expires_at, rule.ttl_seconds, Utc::now()).map_err(ApiError::bad_request)?;
     let updated = srv
         .db()
-        .update_intercept_rule(
+        .update_intercept_rule_with_expiry(
             id,
             &rule.name,
             &rule.match_target,
@@ -145,6 +191,7 @@ pub async fn intercept_update_rule(
             rule.timeout_enabled,
             rule.timeout_seconds,
             &rule.timeout_action,
+            expires_at,
         )
         .await?;
     srv.interceptor.invalidate();
@@ -183,10 +230,20 @@ pub async fn task_intercept_create_rule(
     Path(id): Path<i64>,
     Json(inp): Json<apex_db::task_intercept::TaskInterceptRuleInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    let expires_at = resolve_rule_expiry(inp.expires_at, None, Utc::now())
+        .map_err(ApiError::bad_request)?;
     let created = srv
         .db()
         .assets()
-        .create_task_intercept_rule(id, &inp.action, &inp.kind, &inp.pattern, &inp.note, inp.enabled)
+        .create_task_intercept_rule_with_expiry(
+            id,
+            &inp.action,
+            &inp.kind,
+            &inp.pattern,
+            &inp.note,
+            inp.enabled,
+            expires_at,
+        )
         .await?;
     created_json(created)
 }
@@ -196,10 +253,21 @@ pub async fn task_intercept_update_rule(
     Path((id, rid)): Path<(i64, i64)>,
     Json(inp): Json<apex_db::task_intercept::TaskInterceptRuleInput>,
 ) -> ApiResult<Json<Value>> {
+    let expires_at = resolve_rule_expiry(inp.expires_at, None, Utc::now())
+        .map_err(ApiError::bad_request)?;
     let updated = srv
         .db()
         .assets()
-        .update_task_intercept_rule(id, rid, &inp.action, &inp.kind, &inp.pattern, &inp.note, inp.enabled)
+        .update_task_intercept_rule_with_expiry(
+            id,
+            rid,
+            &inp.action,
+            &inp.kind,
+            &inp.pattern,
+            &inp.note,
+            inp.enabled,
+            expires_at,
+        )
         .await?;
     ok_json(updated)
 }
@@ -353,11 +421,103 @@ pub async fn intercept_decide(
     // On a target request "allowed" pins the addresses the request displayed.
     // Every human decision records who took it and from where.
     let addr = client_ip(&headers, None, &srv.trusted_proxies);
+
+    let mut effective_approver = claims.sub.clone();
+    let mut approval_mode = "single";
+    let mut risk_level = "low".to_string();
+
+    if allowed {
+        if let Ok(Some(item)) = srv.db().get_intercept_pending(id).await {
+            let input = serde_json::to_vec(&item.tool_input).unwrap_or_default();
+            let (mut level, _score, _reasons) =
+                crate::chatbridge_approvals::score_risk_report(&item.tool_name, &input);
+            if !apex_intercept::detect_host_escape(&item.tool_name, &input).is_empty() {
+                level = "critical";
+            }
+            risk_level = level.to_string();
+
+            let active_approvers = srv.db().count_active_approvers().await.unwrap_or(1);
+            if requires_two_person_approval(level, active_approvers) {
+                approval_mode = "two_person";
+                let rec = srv
+                    .db()
+                    .record_two_person_approval(id, &claims.sub, &addr, "two_person")
+                    .await
+                    .map_err(|e| match e {
+                        apex_db::DbError::Conflict(msg) => ApiError::forbidden(msg),
+                        other => ApiError::from(other),
+                    })?;
+
+                if rec.second_approver.is_none() {
+                    crate::handlers::security::record_governance_audit(
+                        &srv,
+                        &claims.sub,
+                        "intercept.two_person.first_approval",
+                        &item.tool_name,
+                        "first_approve",
+                        level,
+                        &format!(
+                            "first approval recorded by {} for pending intercept #{id}; awaiting distinct second approver",
+                            claims.sub
+                        ),
+                        item.task_id.as_deref().and_then(|s| s.parse::<i64>().ok()),
+                        json!({
+                            "intercept_id": id,
+                            "first_approver": rec.first_approver,
+                            "risk_level": level,
+                            "approval_mode": "two_person",
+                        }),
+                    )
+                    .await;
+                    return ok_json(json!({
+                        "ok": true,
+                        "status": "awaiting_second_approver",
+                        "approval_mode": "two_person",
+                        "first_approver": rec.first_approver,
+                        "risk_level": level,
+                    }));
+                }
+
+                effective_approver = format!("{}+{}", rec.first_approver, claims.sub);
+            }
+        }
+    }
+
     srv.interceptor
-        .decide(id, allowed, &claims.sub, &addr)
+        .decide(id, allowed, &effective_approver, &addr)
         .await
         .map_err(|e| decide_error(&e))?;
-    let mut resp = json!({ "ok": true });
+
+    crate::handlers::security::record_governance_audit(
+        &srv,
+        &claims.sub,
+        if approval_mode == "two_person" {
+            "intercept.two_person.completed"
+        } else {
+            "intercept.decided"
+        },
+        "intercept",
+        if allowed { "allow" } else { "deny" },
+        &risk_level,
+        &format!(
+            "pending intercept #{id} {} by {} (mode={approval_mode})",
+            if allowed { "allowed" } else { "denied" },
+            effective_approver
+        ),
+        None,
+        json!({
+            "intercept_id": id,
+            "decision": body.decision,
+            "approver": effective_approver,
+            "approval_mode": approval_mode,
+        }),
+    )
+    .await;
+
+    let mut resp = json!({
+        "ok": true,
+        "approval_mode": approval_mode,
+    });
     if allowed && sandbox_required(&srv) {
         resp["sandbox_egress_note"] = json!(SANDBOX_GATE_APPROVAL_NOTE);
     }
@@ -755,6 +915,7 @@ mod tests {
             timeout_enabled: false,
             timeout_seconds: 0,
             timeout_action: String::new(),
+            expires_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -771,6 +932,7 @@ mod tests {
             note: "metadata range".into(),
             builtin: true,
             action: String::new(),
+            expires_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -778,5 +940,32 @@ mod tests {
         assert_eq!(wrapped_assets["rules"].as_array().unwrap().len(), 1);
         assert_eq!(wrapped_assets["rules"][0]["id"], json!(2));
         assert_eq!(wrapped_assets["rules"][0]["pattern"], json!("169.254.0.0/16"));
+    }
+
+    #[test]
+    fn resolve_rule_expiry_handles_ttl_explicit_and_validation() {
+        let now = Utc::now();
+        assert_eq!(resolve_rule_expiry(None, None, now).unwrap(), None);
+        let ttl_exp = resolve_rule_expiry(None, Some(600), now).unwrap().unwrap();
+        assert_eq!((ttl_exp - now).num_seconds(), 600);
+        let future = now + Duration::hours(2);
+        assert_eq!(resolve_rule_expiry(Some(future), None, now).unwrap(), Some(future));
+        // Past timestamp rejected
+        assert!(resolve_rule_expiry(Some(now - Duration::seconds(5)), None, now).is_err());
+        // Zero / negative TTL rejected
+        assert!(resolve_rule_expiry(None, Some(0), now).is_err());
+        assert!(resolve_rule_expiry(None, Some(-60), now).is_err());
+        // Providing both rejected
+        assert!(resolve_rule_expiry(Some(future), Some(60), now).is_err());
+    }
+
+    #[test]
+    fn two_person_approval_threshold_avoids_single_admin_deadlock() {
+        assert!(!requires_two_person_approval("high", 1));
+        assert!(!requires_two_person_approval("critical", 1));
+        assert!(!requires_two_person_approval("low", 3));
+        assert!(!requires_two_person_approval("medium", 3));
+        assert!(requires_two_person_approval("high", 2));
+        assert!(requires_two_person_approval("critical", 2));
     }
 }

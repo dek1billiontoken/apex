@@ -9,7 +9,7 @@ use crate::chatbridge_api;
 use crate::chatupload;
 use crate::conversations;
 use crate::handlers::{
-    agents, assets, chat, coverage_frontier, exploration, intercept, llm, settings, tasks,
+    agents, assets, chat, coverage_frontier, exploration, intercept, llm, security, settings, tasks,
     traffic, workspace,
 };
 use crate::middleware::{cors_mw, no_store_mw, require_auth_mw, security_headers_mw};
@@ -315,6 +315,21 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     api = reg!(api, "/api/intercept/judge", get(intercept::intercept_get_judge_config).put(intercept::intercept_set_judge_config), Perm::Authenticated, "ANY /api/intercept/judge");
     api = reg!(api, "/api/intercept/judge/usage", get(intercept::intercept_judge_usage), Perm::Authenticated, "GET /api/intercept/judge/usage");
 
+    // Security Governance: Current User / RBAC Users / Emergency Stop / Hash-Chained Audit / Safety Lab
+    api = reg!(api, "/api/auth/me", get(security::auth_me), Perm::Authenticated, "GET /api/auth/me");
+    api = reg!(api, "/api/users", get(security::list_users).post(security::create_user), Perm::Authenticated, "ANY /api/users");
+    api = reg!(api, "/api/users/{id}/role", patch(security::update_user_role), Perm::Authenticated, "PATCH /api/users/{id}/role");
+    api = reg!(api, "/api/users/{id}/disable", post(security::disable_user), Perm::Authenticated, "POST /api/users/{id}/disable");
+    api = reg!(api, "/api/users/{id}/enable", post(security::enable_user), Perm::Authenticated, "POST /api/users/{id}/enable");
+    api = reg!(api, "/api/users/{id}/reset-password", post(security::reset_user_password), Perm::Authenticated, "POST /api/users/{id}/reset-password");
+    api = reg!(api, "/api/security/emergency-stop", get(security::get_emergency_stop).post(security::activate_emergency_stop), Perm::Authenticated, "ANY /api/security/emergency-stop");
+    api = reg!(api, "/api/security/emergency-stop/clear", post(security::clear_emergency_stop), Perm::Authenticated, "POST /api/security/emergency-stop/clear");
+    api = reg!(api, "/api/security/audit/events", get(security::list_security_audit_events), Perm::Authenticated, "GET /api/security/audit/events");
+    api = reg!(api, "/api/security/audit/verify", get(security::verify_security_audit_chain), Perm::Authenticated, "GET /api/security/audit/verify");
+    api = reg!(api, "/api/security/audit/export", get(security::export_security_audit_events), Perm::Authenticated, "GET /api/security/audit/export");
+    api = reg!(api, "/api/security/safety-lab/scenarios", get(security::list_safety_lab_scenarios), Perm::Authenticated, "GET /api/security/safety-lab/scenarios");
+    api = reg!(api, "/api/security/safety-lab/run", post(security::run_safety_lab_handler), Perm::Authenticated, "POST /api/security/safety-lab/run");
+
     let secured_api = api
         .layer(middleware::from_fn_with_state(srv.clone(), require_auth_mw))
         .layer(middleware::from_fn(no_store_mw))
@@ -402,6 +417,19 @@ mod tests {
             "ANY /api/conversations/{id}/side-questions",
             "GET /api/side-questions/{requestID}/events",
             "POST /api/side-questions/{requestID}/cancel",
+            "GET /api/auth/me",
+            "ANY /api/users",
+            "PATCH /api/users/{id}/role",
+            "POST /api/users/{id}/disable",
+            "POST /api/users/{id}/enable",
+            "POST /api/users/{id}/reset-password",
+            "ANY /api/security/emergency-stop",
+            "POST /api/security/emergency-stop/clear",
+            "GET /api/security/audit/events",
+            "GET /api/security/audit/verify",
+            "GET /api/security/audit/export",
+            "GET /api/security/safety-lab/scenarios",
+            "POST /api/security/safety-lab/run",
         ] {
             assert_eq!(
                 perms.get(pat),

@@ -44,6 +44,9 @@ fn claims() -> Extension<SessionClaims> {
         jti: String::new(),
         exp: i64::MAX,
         iat: 0,
+        role: "admin".into(),
+        uid: 0,
+        epoch: 0,
     })
 }
 

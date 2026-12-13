@@ -506,9 +506,13 @@ impl Interceptor {
             Ok(r) => r,
             Err(_) => return Some(store_unreadable_decision()),
         };
+        let now = chrono::Utc::now();
         let mut ms = MatchState::new(tool_name, input);
         let mut possible: Option<Decision> = None;
         for r in &rules {
+            if r.rule.is_expired_at(now) {
+                continue;
+            }
             let m = rule_match_state(r, &mut ms);
             if m == ArgvMatch::Possible && possible.is_none() {
                 possible = Some(possible_argv_decision(r));
@@ -528,9 +532,10 @@ impl Interceptor {
             Ok(r) => r,
             Err(_) => return Some(store_unreadable_decision()),
         };
+        let now = chrono::Utc::now();
         let mut ms = MatchState::new(tool_name, input);
         for r in &rules {
-            if r.rule.action != "deny"
+            if r.rule.is_expired_at(now) || r.rule.action != "deny"
                 || !r.rule.name.starts_with(BUILTIN_RULE_PREFIX)
                 || !rule_matches_state(r, &mut ms)
             {

@@ -5,6 +5,7 @@ pub mod coverage_frontier;
 pub mod exploration;
 pub mod intercept;
 pub mod llm;
+pub mod security;
 pub mod settings;
 pub mod tasks;
 pub mod traffic;

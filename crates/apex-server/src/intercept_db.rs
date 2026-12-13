@@ -93,6 +93,7 @@ fn rule_from_db(r: apex_db::intercept::InterceptRule) -> ic::InterceptRule {
         timeout_enabled: r.timeout_enabled,
         timeout_seconds: r.timeout_seconds,
         timeout_action: r.timeout_action,
+        expires_at: r.expires_at,
     }
 }
 
@@ -108,6 +109,7 @@ fn asset_rule_from_db(
         action: r.action,
         note: r.note,
         enabled: r.enabled,
+        expires_at: r.expires_at,
     }
 }
 

@@ -314,10 +314,13 @@ dependencies = [
  "apex-intercept",
  "async-trait",
  "chrono",
+ "hex",
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -536,6 +539,7 @@ dependencies = [
  "apex-config",
  "apex-db",
  "apex-egress",
+ "apex-guard",
  "apex-intercept",
  "apex-llmpolicy",
  "apex-llmpool",

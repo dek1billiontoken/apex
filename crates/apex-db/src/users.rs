@@ -5,6 +5,28 @@ use sqlx::Row;
 use crate::db::DB;
 use crate::error::{DbError, Result};
 
+pub const USER_ROLE_ADMIN: &str = "admin";
+pub const USER_ROLE_SECURITY_ADMIN: &str = "security_admin";
+pub const USER_ROLE_SECURITY_OPERATOR: &str = "security_operator";
+pub const USER_ROLE_APPROVER: &str = "approver";
+pub const USER_ROLE_OPERATOR: &str = "operator";
+pub const USER_ROLE_AUDITOR: &str = "auditor";
+pub const USER_ROLE_VIEWER: &str = "viewer";
+
+pub const ALL_USER_ROLES: &[&str] = &[
+    USER_ROLE_ADMIN,
+    USER_ROLE_SECURITY_ADMIN,
+    USER_ROLE_SECURITY_OPERATOR,
+    USER_ROLE_APPROVER,
+    USER_ROLE_OPERATOR,
+    USER_ROLE_AUDITOR,
+    USER_ROLE_VIEWER,
+];
+
+pub fn valid_user_role(role: &str) -> bool {
+    ALL_USER_ROLES.contains(&role)
+}
+
 pub const USER_SOURCE_LOCAL: &str = "local";
 pub const USER_SOURCE_OIDC: &str = "oidc";
 pub const USER_SOURCE_SAML: &str = "saml";
@@ -55,6 +77,7 @@ pub struct User {
     #[serde(skip)]
     pub password_hash: String,
     pub source: String,
+    pub role: String,
     pub is_break_glass: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_at: Option<DateTime<Utc>>,
@@ -71,6 +94,7 @@ pub struct NewUser {
     pub email: Option<String>,
     pub password_hash: String,
     pub source: String,
+    pub role: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,7 +118,7 @@ impl UserSession {
     }
 }
 
-const USER_COLS: &str = "id, username, display_name, email, COALESCE(password_hash, ''), source, is_break_glass, disabled_at, created_at, updated_at, last_login_at";
+const USER_COLS: &str = "id, username, display_name, email, COALESCE(password_hash, ''), source, role, is_break_glass, disabled_at, created_at, updated_at, last_login_at";
 
 fn scan_user(row: &sqlx::postgres::PgRow) -> Result<User> {
     Ok(User {
@@ -104,11 +128,12 @@ fn scan_user(row: &sqlx::postgres::PgRow) -> Result<User> {
         email: row.try_get(3)?,
         password_hash: row.try_get(4)?,
         source: row.try_get(5)?,
-        is_break_glass: row.try_get(6)?,
-        disabled_at: row.try_get(7)?,
-        created_at: row.try_get(8)?,
-        updated_at: row.try_get(9)?,
-        last_login_at: row.try_get(10)?,
+        role: row.try_get(6)?,
+        is_break_glass: row.try_get(7)?,
+        disabled_at: row.try_get(8)?,
+        created_at: row.try_get(9)?,
+        updated_at: row.try_get(10)?,
+        last_login_at: row.try_get(11)?,
     })
 }
 
@@ -127,14 +152,24 @@ impl DB {
         } else {
             n.source
         };
+        let role = if n.role.trim().is_empty() {
+            USER_ROLE_OPERATOR.to_string()
+        } else {
+            n.role.trim().to_ascii_lowercase()
+        };
+        if !valid_user_role(&role) {
+            return Err(DbError::InvalidArgument(format!(
+                "invalid user role: {role}"
+            )));
+        }
         if !n.password_hash.is_empty() && source != USER_SOURCE_LOCAL {
             return Err(DbError::InvalidArgument(
                 "invalid user: only a local user can have a password".into(),
             ));
         }
         let sql = format!(
-            "INSERT INTO users (username, display_name, email, password_hash, source)
-             VALUES ($1, $2, $3, NULLIF($4, ''), $5)
+            "INSERT INTO users (username, display_name, email, password_hash, source, role)
+             VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6)
              RETURNING {USER_COLS}"
         );
         let res = sqlx::query(&sql)
@@ -143,6 +178,7 @@ impl DB {
             .bind(&n.email)
             .bind(&n.password_hash)
             .bind(&source)
+            .bind(&role)
             .fetch_one(&self.pool)
             .await;
         match res {
@@ -368,4 +404,74 @@ impl DB {
             .await?;
         Ok(res.rows_affected())
     }
+    pub async fn list_users(&self) -> Result<Vec<User>> {
+        let sql = format!("SELECT {USER_COLS} FROM users ORDER BY is_break_glass DESC, id ASC");
+        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            out.push(scan_user(r)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn update_user_role(&self, id: i64, role: &str) -> Result<Option<User>> {
+        let role = role.trim().to_ascii_lowercase();
+        if !valid_user_role(&role) {
+            return Err(DbError::InvalidArgument(format!("invalid user role: {role}")));
+        }
+        let mut tx = self.pool.begin().await?;
+        if role != USER_ROLE_ADMIN {
+            let admins: Vec<i64> = sqlx::query_scalar(
+                "SELECT id FROM users WHERE role = 'admin' AND disabled_at IS NULL ORDER BY id FOR UPDATE",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            if admins.len() == 1 && admins[0] == id {
+                return Err(DbError::Conflict(
+                    "the last enabled admin cannot be demoted".into(),
+                ));
+            }
+        }
+        let sql = format!(
+            "UPDATE users SET role = $2, updated_at = now() WHERE id = $1 RETURNING {USER_COLS}"
+        );
+        let row = sqlx::query(&sql)
+            .bind(id)
+            .bind(&role)
+            .fetch_optional(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        row.as_ref().map(scan_user).transpose()
+    }
+
+    pub async fn enable_user(&self, id: i64) -> Result<bool> {
+        let res = sqlx::query(
+            "UPDATE users SET disabled_at = NULL, updated_at = now() WHERE id = $1 AND disabled_at IS NOT NULL",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn revoke_all_sessions(&self) -> Result<u64> {
+        let res = sqlx::query(
+            "UPDATE user_sessions SET revoked_at = now() WHERE revoked_at IS NULL",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
+    pub async fn count_active_approvers(&self) -> Result<i64> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM users
+             WHERE disabled_at IS NULL
+               AND role IN ('admin', 'security_admin', 'approver')",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(count)
+    }
+
 }

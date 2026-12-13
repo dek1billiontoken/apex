@@ -177,6 +177,18 @@ pub struct InterceptRule {
     pub timeout_seconds: i32,
     #[serde(default)]
     pub timeout_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+impl InterceptRule {
+    pub fn is_expired_at(&self, now: DateTime<Utc>) -> bool {
+        self.expires_at.is_some_and(|exp| now >= exp)
+    }
+
+    pub fn is_expired(&self) -> bool {
+        self.is_expired_at(Utc::now())
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -192,6 +204,8 @@ pub struct AssetInterceptRule {
     pub note: String,
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 impl AssetInterceptRule {
@@ -570,8 +584,9 @@ pub fn match_asset_intercept_rules<'a>(
     ips: &[String],
     urls: &[String],
 ) -> Option<(&'a AssetInterceptRule, String)> {
+    let now = Utc::now();
     for r in rules {
-        if !r.enabled {
+        if !r.enabled || r.expires_at.is_some_and(|exp| now >= exp) {
             continue;
         }
         if let Some(hit) = match_one_asset_rule(r, domains, ips, urls) {

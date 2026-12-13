@@ -182,7 +182,7 @@ fn write_new_jwt_key(path: &Path, data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionClaims {
     pub pwd: i64,
     #[serde(default)]
@@ -196,12 +196,41 @@ pub struct SessionClaims {
     pub exp: i64,
     #[serde(default)]
     pub iat: i64,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub uid: i64,
+    #[serde(default)]
+    pub epoch: i64,
 }
 
-pub fn sign_session_jwt(
+impl SessionClaims {
+    /// Resolves the effective RBAC role for this session. Legacy tokens without
+    /// a `role` claim default to `Admin` for the break-glass `APEX` account and
+    /// `Operator` for any other legacy subject; unknown explicit roles fail
+    /// closed to `Viewer`.
+    pub fn effective_role(&self) -> crate::rbac::Role {
+        let trimmed = self.role.trim();
+        if !trimmed.is_empty() {
+            return crate::rbac::Role::parse(trimmed).unwrap_or(crate::rbac::Role::Viewer);
+        }
+        if self.sub.is_empty() || self.sub.eq_ignore_ascii_case(APEX_USERNAME) {
+            crate::rbac::Role::Admin
+        } else {
+            crate::rbac::Role::Operator
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sign_user_session_jwt(
     key: &[u8],
     version: i64,
     jti: &str,
+    username: &str,
+    user_id: i64,
+    role: &str,
+    token_epoch: i64,
     exp: DateTime<Utc>,
 ) -> Result<String, String> {
     if jti.is_empty() {
@@ -212,10 +241,13 @@ pub fn sign_session_jwt(
         pwd: version,
         iss: JWT_ISSUER.to_string(),
         aud: vec![JWT_AUDIENCE.to_string()],
-        sub: APEX_USERNAME.to_string(),
+        sub: username.to_string(),
         jti: jti.to_string(),
         exp: exp.timestamp(),
         iat: Utc::now().timestamp(),
+        role: role.to_string(),
+        uid: user_id,
+        epoch: token_epoch,
     };
     let payload_json = serde_json::to_vec(&claims).map_err(|e| e.to_string())?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload_json);
@@ -225,6 +257,15 @@ pub fn sign_session_jwt(
     mac.update(signing_input.as_bytes());
     let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
     Ok(format!("{signing_input}.{sig_b64}"))
+}
+
+pub fn sign_session_jwt(
+    key: &[u8],
+    version: i64,
+    jti: &str,
+    exp: DateTime<Utc>,
+) -> Result<String, String> {
+    sign_user_session_jwt(key, version, jti, APEX_USERNAME, 0, "admin", 0, exp)
 }
 
 pub fn parse_session_jwt(token: &str, key: &[u8]) -> Option<SessionClaims> {
@@ -266,6 +307,9 @@ pub struct AuthState {
     pub jwt_key: Vec<u8>,
     pub pwd_version: AtomicI64,
     pub pwd_state: AtomicI32,
+    /// Monotonic epoch bumped on Global Emergency Stop to invalidate all issued
+    /// session JWTs immediately in-memory even before DB lookup.
+    pub token_epoch: AtomicI64,
     pub login_limiter: LoginLimiter,
 }
 
@@ -275,6 +319,7 @@ impl AuthState {
             jwt_key,
             pwd_version: AtomicI64::new(0),
             pwd_state: AtomicI32::new(PWD_UNREAD),
+            token_epoch: AtomicI64::new(0),
             login_limiter: LoginLimiter::new(),
         }
     }
@@ -297,6 +342,9 @@ impl AuthState {
                 self.pwd_state.store(PWD_UNREADABLE, Ordering::SeqCst);
             }
         }
+        if let Ok(rec) = db.get_emergency_stop_state().await {
+            self.token_epoch.store(rec.token_epoch, Ordering::SeqCst);
+        }
     }
 
     pub async fn session_ok(&self, db: Option<&apex_db::DB>, token: &str) -> Option<SessionClaims> {
@@ -307,7 +355,11 @@ impl AuthState {
             return None;
         }
         let claims = parse_session_jwt(token, &self.jwt_key)?;
-        if claims.pwd != self.pwd_version.load(Ordering::SeqCst) {
+        if claims.epoch < self.token_epoch.load(Ordering::Acquire) {
+            return None;
+        }
+        let is_break_glass = claims.sub.is_empty() || claims.sub.eq_ignore_ascii_case(APEX_USERNAME);
+        if is_break_glass && claims.pwd != self.pwd_version.load(Ordering::SeqCst) {
             return None;
         }
         if claims.jti.is_empty() {
@@ -326,17 +378,14 @@ impl AuthState {
         Some(claims)
     }
 
-    pub async fn issue_session(
+    pub async fn issue_user_session(
         &self,
         db: &apex_db::DB,
+        user: &apex_db::users::User,
         headers: &HeaderMap,
         peer: Option<SocketAddr>,
         trusted: &[IpNet],
     ) -> Result<String, ApiError> {
-        let user = db
-            .get_user_by_username(APEX_USERNAME)
-            .await?
-            .ok_or_else(|| ApiError::internal("user APEX is missing"))?;
         if user.disabled_at.is_some() {
             return Err(ApiError::forbidden("Account is disabled"));
         }
@@ -352,7 +401,38 @@ impl AuthState {
                 other => ApiError::from(other),
             })?;
         let ver = self.pwd_version.load(Ordering::SeqCst);
-        sign_session_jwt(&self.jwt_key, ver, &jti, exp).map_err(ApiError::internal)
+        let epoch = self.token_epoch.load(Ordering::Acquire);
+        let role = if user.role.trim().is_empty() {
+            if user.is_break_glass { "admin" } else { "operator" }
+        } else {
+            user.role.as_str()
+        };
+        sign_user_session_jwt(
+            &self.jwt_key,
+            ver,
+            &jti,
+            &user.username,
+            user.id,
+            role,
+            epoch,
+            exp,
+        )
+        .map_err(ApiError::internal)
+    }
+
+    pub async fn issue_session(
+        &self,
+        db: &apex_db::DB,
+        headers: &HeaderMap,
+        peer: Option<SocketAddr>,
+        trusted: &[IpNet],
+    ) -> Result<String, ApiError> {
+        let user = db
+            .get_user_by_username(APEX_USERNAME)
+            .await?
+            .ok_or_else(|| ApiError::internal("user APEX is missing"))?;
+        self.issue_user_session(db, &user, headers, peer, trusted)
+            .await
     }
 }
 
@@ -381,6 +461,8 @@ pub async fn auth_status(State(srv): State<Arc<Server>>) -> ApiResult<Json<Value
 
 #[derive(Deserialize)]
 pub struct PasswordBody {
+    #[serde(default)]
+    pub username: String,
     pub password: String,
 }
 
@@ -424,6 +506,41 @@ pub async fn auth_login(
             secs,
         ));
     }
+    let req_user = body.username.trim();
+    if !req_user.is_empty() && !req_user.eq_ignore_ascii_case(APEX_USERNAME) {
+        let user = srv
+            .db()
+            .get_user_by_username(req_user)
+            .await
+            .map_err(|_| {
+                ApiError::service_unavailable(
+                    "Data source temporarily unavailable, please retry later",
+                )
+            })?
+            .ok_or_else(|| ApiError::unauthorized("Invalid username or password"))?;
+        if user.disabled_at.is_some() {
+            return Err(ApiError::forbidden("Account is disabled"));
+        }
+        if user.password_hash.trim().is_empty()
+            || !verify_password(&body.password, &user.password_hash)
+        {
+            return Err(ApiError::unauthorized("Invalid username or password"));
+        }
+        srv.auth.login_limiter.reset(&ip);
+        let token = srv
+            .auth
+            .issue_user_session(srv.db(), &user, &headers, None, &srv.trusted_proxies)
+            .await?;
+        return ok_json(json!({
+            "token": token,
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "role": user.role,
+            }
+        }));
+    }
+
     let stored = srv
         .db()
         .get_setting(AUTH_PASS_KEY)
@@ -646,5 +763,40 @@ mod tests {
 
         let untrusted_peer = Some(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 9), 1234)));
         assert_eq!(client_ip(&headers, untrusted_peer, &nets), "198.51.100.9");
+    }
+
+    #[tokio::test]
+    async fn token_epoch_revokes_previous_sessions_and_preserves_rbac_roles() {
+        let key = b"0123456789abcdef0123456789abcdef".to_vec();
+        let state = AuthState::new(key.clone());
+        state.pwd_state.store(PWD_READY, Ordering::SeqCst);
+        let exp = Utc::now() + ChronoDuration::hours(1);
+
+        let tok_e0 = sign_user_session_jwt(&key, 0, "jti-auditor", "bob", 42, "auditor", 0, exp)
+            .expect("sign auditor");
+        let claims = state
+            .session_ok(None, &tok_e0)
+            .await
+            .expect("valid at epoch 0");
+        assert_eq!(claims.sub, "bob");
+        assert_eq!(claims.uid, 42);
+        assert_eq!(claims.effective_role(), crate::rbac::Role::Auditor);
+
+        // Emergency stop bumps token_epoch -> old tokens rejected immediately.
+        state.token_epoch.store(1, Ordering::SeqCst);
+        assert!(state.session_ok(None, &tok_e0).await.is_none());
+
+        // New token minted at epoch 1 is accepted.
+        let tok_e1 = sign_user_session_jwt(&key, 0, "jti-new", "bob", 42, "auditor", 1, exp)
+            .expect("sign epoch 1");
+        assert!(state.session_ok(None, &tok_e1).await.is_some());
+
+        // Unknown role fails closed to Viewer.
+        let weird = SessionClaims {
+            sub: "charlie".into(),
+            role: "super_god_mode".into(),
+            ..Default::default()
+        };
+        assert_eq!(weird.effective_role(), crate::rbac::Role::Viewer);
     }
 }

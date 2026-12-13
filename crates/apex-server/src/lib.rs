@@ -56,6 +56,7 @@ pub mod notifier;
 pub mod orchestration;
 pub mod pathconfine;
 pub mod perm;
+pub mod rbac;
 pub mod ready;
 pub mod retarget;
 pub mod rootfs;
@@ -131,6 +132,12 @@ pub struct Server {
     pub chatbridge: Arc<ChatBridgeRunner>,
     /// Tool-call and target-gate interceptor (Go: `Manager.interceptor`).
     pub interceptor: Arc<apex_intercept::Interceptor>,
+    /// Global atomic emergency stop switch (hydrated from PostgreSQL).
+    pub emergency_stop: Arc<apex_guard::EmergencyStopSwitch>,
+    /// In-memory mirror of the hash-chained security audit trail.
+    pub audit_chain: Arc<apex_guard::AuditChain>,
+    /// Per-trace untrusted tool-output taint tracker for prompt-injection escalation.
+    pub taint_tracker: Arc<apex_guard::TaintTracker>,
     pub task_archives: Arc<TaskArchiveManager>,
     /// Postgres-backed finding evidence store (Go: `s.evidenceStore()`).
     pub evidence: EvidenceStore,
@@ -182,6 +189,21 @@ impl Server {
         let managed_proxy = !mgr.proxy_addr.trim().is_empty();
         interceptor.set_upstream_proxy_check(Some(Arc::new(move || managed_proxy)));
 
+        let emergency_stop = Arc::new(apex_guard::EmergencyStopSwitch::new());
+        let audit_chain = Arc::new(apex_guard::AuditChain::new());
+        let taint_tracker = Arc::new(apex_guard::TaintTracker::new());
+        if let Ok(rec) = mgr.pg().get_emergency_stop_state().await {
+            emergency_stop.hydrate(apex_guard::EmergencyStopSnapshot {
+                active: rec.active,
+                reason: rec.reason,
+                activated_by: rec.activated_by,
+                activated_at: rec.activated_at,
+                token_epoch: rec.token_epoch,
+            });
+            auth.token_epoch
+                .store(rec.token_epoch, std::sync::atomic::Ordering::SeqCst);
+        }
+
         let evidence = EvidenceStore::new(
             mgr.db.clone(),
             mgr.traffic.clone(),
@@ -198,6 +220,9 @@ impl Server {
             notifier,
             chatbridge,
             interceptor,
+            emergency_stop,
+            audit_chain,
+            taint_tracker,
             task_archives,
             evidence,
             evidence_gc: tokio_util::sync::CancellationToken::new(),

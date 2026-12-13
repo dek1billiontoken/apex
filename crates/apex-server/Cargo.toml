@@ -15,6 +15,7 @@ apex-chatbridge = { path = "../apex-chatbridge" }
 apex-config = { path = "../apex-config" }
 apex-db = { path = "../apex-db" }
 apex-egress = { path = "../apex-egress" }
+apex-guard = { path = "../apex-guard" }
 apex-intercept.workspace = true
 apex-llmpolicy = { path = "../apex-llmpolicy" }
 apex-llmpool = { path = "../apex-llmpool" }

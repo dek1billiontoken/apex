@@ -7,6 +7,7 @@ pub mod closed_judge;
 pub mod context;
 pub mod db;
 pub mod direct_hop;
+pub mod host_escape;
 pub mod intercept;
 pub mod persistence;
 pub mod prompt;
@@ -61,3 +62,6 @@ pub use target_request::{
     TARGET_TIMEOUT, TARGET_WAIT_EXCEEDED,
 };
 pub use target_resolve::{HostResolver, ResolveAnswer, ResolveCache, SystemResolver};
+
+pub use host_escape::{detect_host_escape, detect_host_escape_text, format_host_escape_block, HostEscapeSignal};
+pub use risk::{assess_risk, assess_risk_with_taint, RiskAssessment};

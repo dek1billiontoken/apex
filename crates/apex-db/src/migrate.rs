@@ -41,6 +41,7 @@ pub const EMBEDDED_MIGRATIONS: &[(&str, &str)] = &[
     ("0028_proxy_pool.sql", include_str!("../migrations/0028_proxy_pool.sql")),
     ("0029_users.sql", include_str!("../migrations/0029_users.sql")),
     ("0030_coverage_mode_frontier.sql", include_str!("../migrations/0030_coverage_mode_frontier.sql")),
+    ("0031_security_governance.sql", include_str!("../migrations/0031_security_governance.sql")),
 ];
 
 const SCHEMA_MIGRATIONS_TABLE: &str = r#"

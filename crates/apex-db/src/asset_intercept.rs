@@ -21,6 +21,8 @@ pub struct AssetInterceptRule {
     /// Global rules (asset_intercept_rules) do not have this column; it is always empty and treated as intercept.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -37,6 +39,7 @@ pub(crate) fn scan_asset_intercept_rule(row: &sqlx::postgres::PgRow) -> Result<A
         note: row.try_get("note")?,
         builtin: row.try_get("builtin")?,
         action: String::new(),
+        expires_at: None,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })

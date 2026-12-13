@@ -119,4 +119,4 @@ python scripts/benchmark/report-ui/compare.py --summary scripts/benchmark/report
 
 ## License and attribution
 
-The repository’s [LICENSE](LICENSE) contains the GNU Affero General Public License v3. The workspace metadata in [Cargo.toml](Cargo.toml) declares `Apache-2.0`. These declarations conflict. See the [original port discussion](https://github.com/dek1billiontoken/apex/pull/1) for project history.
+APEX is licensed under the GNU Affero General Public License v3 (`AGPL-3.0-only`), declared consistently in both [LICENSE](LICENSE) and [Cargo.toml](Cargo.toml). See the [original port discussion](https://github.com/dek1billiontoken/apex/pull/1) for project history.

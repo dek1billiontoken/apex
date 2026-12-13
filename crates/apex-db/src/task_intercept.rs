@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Row, Transaction};
 
@@ -17,10 +18,12 @@ pub struct TaskInterceptRuleInput {
     pub pattern: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 const TASK_INTERCEPT_RULE_COLS: &str =
-    "id, enabled, action, kind, pattern, note, created_at, updated_at";
+    "id, enabled, action, kind, pattern, note, expires_at, created_at, updated_at";
 
 fn scan_task_intercept_rule(row: &sqlx::postgres::PgRow) -> Result<AssetInterceptRule> {
     Ok(AssetInterceptRule {
@@ -31,6 +34,7 @@ fn scan_task_intercept_rule(row: &sqlx::postgres::PgRow) -> Result<AssetIntercep
         note: row.try_get("note")?,
         builtin: false,
         action: row.try_get("action")?,
+        expires_at: row.try_get("expires_at")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -75,6 +79,67 @@ impl<'a> AssetStore<'a> {
             }
         }
         Ok((block, allow))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_task_intercept_rule_with_expiry(
+        &self,
+        task_id: i64,
+        action: &str,
+        kind: &str,
+        pattern: &str,
+        note: &str,
+        enabled: bool,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<AssetInterceptRule> {
+        let q = format!(
+            "INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING {TASK_INTERCEPT_RULE_COLS}"
+        );
+        let row = sqlx::query(&q)
+            .bind(task_id)
+            .bind(enabled)
+            .bind(normalize_rule_action(action))
+            .bind(kind)
+            .bind(pattern)
+            .bind(note)
+            .bind(expires_at)
+            .fetch_one(&self.db.pool)
+            .await?;
+        scan_task_intercept_rule(&row)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_task_intercept_rule_with_expiry(
+        &self,
+        task_id: i64,
+        id: i64,
+        action: &str,
+        kind: &str,
+        pattern: &str,
+        note: &str,
+        enabled: bool,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<AssetInterceptRule> {
+        let q = format!(
+            "UPDATE task_intercept_rules
+                SET enabled=$3, action=$4, kind=$5, pattern=$6, note=$7, expires_at=$8
+              WHERE task_id=$1 AND id=$2
+              RETURNING {TASK_INTERCEPT_RULE_COLS}"
+        );
+        let row = sqlx::query(&q)
+            .bind(task_id)
+            .bind(id)
+            .bind(enabled)
+            .bind(normalize_rule_action(action))
+            .bind(kind)
+            .bind(pattern)
+            .bind(note)
+            .bind(expires_at)
+            .fetch_one(&self.db.pool)
+            .await?;
+        scan_task_intercept_rule(&row)
     }
 
     pub async fn create_task_intercept_rule(

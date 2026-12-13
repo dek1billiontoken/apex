@@ -53,6 +53,7 @@ pub mod planner_progress;
 pub mod proxy_pool;
 pub mod retarget;
 pub mod secrets;
+pub mod security_governance;
 pub mod settings;
 pub mod side_questions;
 pub mod sidequestion_types;

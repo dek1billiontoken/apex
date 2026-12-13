@@ -119,4 +119,4 @@ python scripts/benchmark/report-ui/compare.py --summary scripts/benchmark/report
 
 ## สัญญาอนุญาตและที่มา
 
-ไฟล์ [LICENSE](LICENSE) มีข้อความของ GNU Affero General Public License v3 ส่วน [Cargo.toml](Cargo.toml) ระบุ `Apache-2.0` ข้อมูลสองแห่งนี้ยังขัดกันอยู่ อ่านที่มาของการนำ ARTEX มาเขียนใหม่ได้ใน [Pull Request แรกของโครงการ](https://github.com/dek1billiontoken/apex/pull/1)
+APEX เผยแพร่ภายใต้สัญญาอนุญาต GNU Affero General Public License v3 (`AGPL-3.0-only`) โดยระบุตรงกันทั้งในไฟล์ [LICENSE](LICENSE) และ [Cargo.toml](Cargo.toml) อ่านที่มาของการนำ ARTEX มาเขียนใหม่ได้ใน [Pull Request แรกของโครงการ](https://github.com/dek1billiontoken/apex/pull/1)

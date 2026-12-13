@@ -205,7 +205,10 @@ pub async fn require_auth_mw(
     next: Next,
 ) -> Result<Response<Body>, ApiError> {
     let p = req.uri().path();
-    if p.starts_with("/api/auth/") || p == "/api/health" || p == "/api/ready" {
+    if (p.starts_with("/api/auth/") && p != "/api/auth/me")
+        || p == "/api/health"
+        || p == "/api/ready"
+    {
         return Ok(next.run(req).await);
     }
     let tok = extract_token(req.headers())
@@ -216,6 +219,9 @@ pub async fn require_auth_mw(
         .session_ok(Some(srv.db()), &tok)
         .await
         .ok_or_else(|| ApiError::unauthorized("Unauthorized"))?;
+    if let Err(msg) = crate::rbac::check_route_access(claims.effective_role(), req.method(), p) {
+        return Err(ApiError::forbidden(msg));
+    }
     req.extensions_mut().insert(claims);
     Ok(next.run(req).await)
 }

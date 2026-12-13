@@ -307,8 +307,9 @@ pub fn match_asset_intercept_rules(
     ips: &[String],
     urls: &[String],
 ) -> Option<(AssetInterceptRule, String)> {
+    let now = chrono::Utc::now();
     for r in rules {
-        if !r.enabled {
+        if !r.enabled || r.expires_at.is_some_and(|exp| now >= exp) {
             continue;
         }
         if let Some(v) = match_one(r, domains, ips, urls) {
