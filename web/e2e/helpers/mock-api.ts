@@ -657,6 +657,11 @@ export async function setupAuthenticatedApp(
       return json(created, 201);
     }
 
+    // ---- Task pending-summary endpoint (bypassed in NEXT_PUBLIC_MOCK=1) ----
+    if (/^\/intercept\/task\/[^/]+\/pending-summary$/.test(apiPath) && method === "GET") {
+      return json({ total: 0, agents: [] });
+    }
+
     // ---- Two-Person Approval override on pending decide ----
     if (options.twoPersonApproval && method === "POST" && /^\/intercept\/pending\/\d+\/decide$/.test(apiPath)) {
       return json({

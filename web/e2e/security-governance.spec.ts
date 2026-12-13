@@ -179,7 +179,7 @@ test.describe("Security Governance Console & Guardrails E2E", () => {
 
     // Select 4 hours expiration.
     await sheet.getByText("Permanent (no expiration)").click();
-    await page.getByRole("option", { name: "4 hours" }).click();
+    await page.getByRole("option", { name: "4 hours", exact: true }).click();
     await sheet.getByRole("button", { name: "Save" }).click();
 
     await expect(page.getByText("Short-lived ffuf allow", { exact: true })).toBeVisible();
@@ -205,16 +205,16 @@ test.describe("Security Governance Console & Guardrails E2E", () => {
     await page.goto("/system/intercept/approvals");
     await expect(page.getByRole("heading", { name: "Approval records", exact: true })).toBeVisible();
 
-    // Expand pending approval #101 and click Allow inside its detail panel.
-    await page.getByRole("button", { name: "Expand approval #101" }).first().click();
-    const detailPanel = page.getByRole("region", { name: "Approval details #101" });
+    // Expand pending approval #93 and click Allow inside its detail panel.
+    await page.getByRole("button", { name: "Expand approval #93" }).first().click();
+    const detailPanel = page.getByRole("region", { name: "Approval details #93" });
     await detailPanel.getByRole("button", { name: "Allow", exact: true }).click();
 
     await expect(
       page.getByText("First approval recorded by alice.sec. Awaiting a second approver to finalize."),
     ).toBeVisible();
-    // Row #101 stays in the pending queue awaiting the second approver.
-    await expect(page.getByRole("button", { name: "Collapse approval #101" }).first()).toBeVisible();
+    // Row #93 stays in the pending queue awaiting the second approver.
+    await expect(page.getByRole("button", { name: "Collapse approval #93" }).first()).toBeVisible();
 
     session.assertNoPageErrors();
   });

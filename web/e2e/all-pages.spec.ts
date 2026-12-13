@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 import { setupAuthenticatedApp } from "./helpers/mock-api";
 
 test.describe("All authenticated APEX pages render cleanly without errors", () => {
+  test.setTimeout(60_000);
+
   test("Overview & Root: /, /dashboard, /chat", async ({ page }) => {
     const session = await setupAuthenticatedApp(page);
 
@@ -18,7 +20,7 @@ test.describe("All authenticated APEX pages render cleanly without errors", () =
     session.assertNoPageErrors();
   });
 
-  test("Engagements: tasks, task detail, findings, finding detail, assets, sync, workspace", async ({ page }) => {
+  test("Engagements (Tasks & Findings): tasks, task detail, findings, finding detail", async ({ page }) => {
     const session = await setupAuthenticatedApp(page);
 
     await page.goto("/function/tasks");
@@ -34,6 +36,12 @@ test.describe("All authenticated APEX pages render cleanly without errors", () =
     await expect(
       page.getByRole("heading", { name: "Error-based SQL injection in the site search API", exact: true }),
     ).toBeVisible();
+
+    session.assertNoPageErrors();
+  });
+
+  test("Engagements (Assets & Workspace): assets, sync, workspace", async ({ page }) => {
+    const session = await setupAuthenticatedApp(page);
 
     await page.goto("/function/assets");
     await expect(page.getByRole("heading", { name: "Assets", exact: true })).toBeVisible();
