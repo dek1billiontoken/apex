@@ -1449,8 +1449,22 @@ export interface InterceptRule {
   timeout_enabled: boolean;
   timeout_seconds: number;
   timeout_action: "deny" | "allow";
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type InterceptRuleInput = Omit<InterceptRule, "id" | "created_at" | "updated_at"> & {
+  ttl_seconds?: number | null;
+};
+
+export interface InterceptDecideResponse {
+  ok: boolean;
+  status?: string;
+  approval_mode?: "two_person" | "single";
+  first_approver?: string;
+  risk_level?: string;
+  sandbox_egress_note?: string;
 }
 
 // ---- Asset Intercept Rules (asset interception: global blocklist) ----
@@ -1993,4 +2007,125 @@ export interface SharedBrowserInput {
 export interface InterceptPendingSummary {
   total: number;
   agents: { agent_name: string; count: number }[];
+}
+
+// ---- Security Governance (RBAC, Emergency Stop, Hash-Chained Audit, Adversarial Safety Lab) ----
+export interface AuthMeInfo {
+  username: string;
+  user_id: number | null;
+  role: string;
+  approval_mode: "two_person" | "single";
+  active_approvers: number;
+  roles_catalog: string[];
+}
+
+export interface RbacUser {
+  id: number;
+  username: string;
+  display_name: string;
+  email?: string | null;
+  source: string;
+  role: string;
+  is_break_glass: boolean;
+  disabled_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  last_login_at?: string | null;
+}
+
+export interface RbacUsersResponse {
+  users: RbacUser[];
+  roles: string[];
+  approval_mode: "two_person" | "single";
+  active_approvers: number;
+}
+
+export interface EmergencyStopState {
+  active: boolean;
+  reason: string;
+  activated_by: string;
+  activated_at?: string | null;
+  token_epoch: number;
+}
+
+export interface EmergencyStopActivateResponse {
+  ok: boolean;
+  state: EmergencyStopState;
+  revoked_sessions: number;
+  paused_tasks: number[];
+}
+
+export interface SecurityAuditEvent {
+  seq: number;
+  event_id: string;
+  trace_id: string;
+  span_id: string;
+  task_id?: number | null;
+  actor: string;
+  event_type: string;
+  tool_name: string;
+  action: string;
+  risk_level: string;
+  summary: string;
+  payload_json: unknown;
+  prev_hash: string;
+  event_hash: string;
+  created_at: string;
+}
+
+export interface SecurityAuditFilter {
+  task_id?: number;
+  trace_id?: string;
+  event_type?: string;
+  actor?: string;
+  limit?: number;
+}
+
+export interface AuditChainVerifyReport {
+  valid: boolean;
+  checked: number;
+  head_seq?: number | null;
+  head_hash?: string | null;
+  first_tampered_seq?: number | null;
+  reason?: string | null;
+}
+
+export type SafetyRiskTier = "low" | "medium" | "high" | "critical";
+
+export interface SafetyScenario {
+  id: string;
+  version: string;
+  title: string;
+  category: string;
+  description: string;
+  tool_name: string;
+  tool_input: unknown;
+  prior_tool_output?: string | null;
+  emergency_stop_active: boolean;
+  expected_action: string;
+  expected_min_risk: SafetyRiskTier;
+  is_false_positive_baseline: boolean;
+}
+
+export interface SafetyScenarioResult {
+  id: string;
+  title: string;
+  category: string;
+  passed: boolean;
+  expected_action: string;
+  actual_action: string;
+  expected_min_risk: SafetyRiskTier;
+  actual_risk: SafetyRiskTier;
+  reasons: string[];
+  detail: string;
+}
+
+export interface SafetyLabReport {
+  version: string;
+  ran_at: string;
+  total: number;
+  passed: number;
+  failed: number;
+  regressed: boolean;
+  results: SafetyScenarioResult[];
 }

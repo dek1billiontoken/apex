@@ -960,9 +960,18 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
     decisionLock.current = true;
     dispatch({ type: "request/started", key: "decide" });
     try {
-      await api.interceptDecide(id, decision);
+      const res = await api.interceptDecide(id, decision);
       // Invalidate a list request started before this decision.
       request.current++;
+      if (res?.status === "awaiting_second_approver") {
+        toast.info(
+          t("First approval recorded by {approver}. Awaiting a second approver to finalize.", {
+            approver: res.first_approver || t("current operator"),
+          }),
+        );
+        await latestLoad.current(true);
+        return;
+      }
       // Optimistically drop the decided item from the independent pending queue
       // for instant feedback; the re-fetch below reconciles with server truth.
       dispatch({ type: "decided", id, decision, at: new Date().toISOString() });

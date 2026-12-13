@@ -48,7 +48,7 @@ export const auth = {
     clearTokenCookie();
   },
 
-  // Parse the current user from the JWT payload's sub field; display only, no signature verification.
+  // Parse the current user from the JWT payload's sub/role fields; display only, no signature verification.
   getCurrentUser(): CurrentUser | null {
     const token = this.getToken();
     if (!token) return null;
@@ -58,7 +58,9 @@ export const auth = {
       // base64url → base64
       const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
       const username: string = payload.sub ?? "APEX";
-      return { id: "1", name: username, username, email: "", avatar: "", role: "operator" };
+      const role: string = typeof payload.role === "string" && payload.role ? payload.role : "operator";
+      const id = payload.uid != null ? String(payload.uid) : "1";
+      return { id, name: username, username, email: "", avatar: "", role };
     } catch {
       return null;
     }

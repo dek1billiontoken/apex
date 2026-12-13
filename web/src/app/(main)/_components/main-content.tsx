@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { cn } from "@/lib/utils";
 
+import { EmergencyStopBanner } from "./emergency-stop-banner";
 import { SearchDialog } from "./sidebar/search-dialog";
 import { TargetGatePostureBanner } from "./target-gate-posture-banner";
 
@@ -88,6 +89,7 @@ export function MainContent({ children }: { children: ReactNode }) {
   if (isFullBleed(pathname)) {
     return (
       <>
+        <EmergencyStopBanner />
         {isolationBanner}
         <TargetGatePostureBanner />
         {updateBanner}
@@ -98,6 +100,7 @@ export function MainContent({ children }: { children: ReactNode }) {
 
   return (
     <>
+      <EmergencyStopBanner />
       {isolationBanner}
       <TargetGatePostureBanner />
       {updateBanner}

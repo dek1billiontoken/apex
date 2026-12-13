@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { BotIcon, ListFilterIcon, PencilIcon, PlusIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
+import { BotIcon, ClockIcon, ListFilterIcon, PencilIcon, PlusIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -21,9 +21,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { useQueryState } from "@/hooks/use-query-state";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import { formatTokens } from "@/lib/format";
+import { formatShortDateTime, formatTokens } from "@/lib/format";
 import type { InterceptAction, InterceptRule, JudgeConfig, JudgeDayUsage, Tool } from "@/lib/types";
 
+import {
+  buildInterceptRulePayload,
+  classifyRuleExpiry,
+  type RuleTtlMode,
+} from "../security/_state/security-governance";
 import { initialInterceptPageState, interceptPageReducer, type RuleForm } from "./_state/intercept-page.reducer";
 import { initialJudgeCardState, judgeCardReducer } from "./_state/judge-card.reducer";
 
@@ -498,11 +503,12 @@ export default function InterceptPage() {
     }
     dispatch({ type: "request/started", key: "save" });
     try {
+      const payload = buildInterceptRulePayload(form);
       if (editing) {
-        await api.updateInterceptRule(editing.id, form);
+        await api.updateInterceptRule(editing.id, payload);
         toast.success(t("Rule updated"));
       } else {
-        await api.createInterceptRule(form);
+        await api.createInterceptRule(payload);
         toast.success(t("Rule created"));
       }
       dispatch({ type: "editorChanged", patch: { open: false } });
@@ -666,7 +672,26 @@ export default function InterceptPage() {
                         <TableCell>
                           <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
                         </TableCell>
-                        <TableCell className="font-medium text-sm">{rule.name}</TableCell>
+                        <TableCell className="font-medium text-sm">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{rule.name}</span>
+                            {rule.expires_at ? (
+                              classifyRuleExpiry(rule.expires_at) === "expired" ? (
+                                <Badge variant="destructive" className="text-[10px] font-normal">
+                                  <ClockIcon className="mr-1 h-2.5 w-2.5" />
+                                  {t("Expired")}
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
+                                  <ClockIcon className="mr-1 h-2.5 w-2.5" />
+                                  {t("Expires {time}", {
+                                    time: formatShortDateTime(rule.expires_at, { seconds: false }),
+                                  })}
+                                </Badge>
+                              )
+                            ) : null}
+                          </div>
+                        </TableCell>
                         <TableCell>
                           <span className="text-xs text-muted-foreground">
                             {rule.match_target === "tool_name" ? t("Tool name") : t("Input content")}
@@ -902,6 +927,53 @@ export default function InterceptPage() {
                 )}
               </>
             )}
+
+            <Separator />
+
+            <div className="space-y-3">
+              <Field label={t("Time-boxed expiration")}>
+                <Select
+                  value={form.ttl_mode}
+                  onValueChange={(v) => set({ ttl_mode: v as RuleTtlMode })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="permanent">{t("Permanent (no expiration)")}</SelectItem>
+                    {editing?.expires_at ? (
+                      <SelectItem value="keep">
+                        {t("Keep current expiration ({time})", {
+                          time: formatShortDateTime(editing.expires_at, { seconds: false }),
+                        })}
+                      </SelectItem>
+                    ) : null}
+                    <SelectItem value="3600">{t("1 hour")}</SelectItem>
+                    <SelectItem value="14400">{t("4 hours")}</SelectItem>
+                    <SelectItem value="86400">{t("24 hours")}</SelectItem>
+                    <SelectItem value="604800">{t("7 days")}</SelectItem>
+                    <SelectItem value="custom">{t("Custom duration (minutes)")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              {form.ttl_mode === "custom" ? (
+                <Field label={t("Duration (minutes)")}>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={43200}
+                    value={form.custom_ttl_minutes}
+                    onChange={(e) => {
+                      const n = parseInt(e.target.value, 10);
+                      if (n > 0) set({ custom_ttl_minutes: n });
+                    }}
+                  />
+                </Field>
+              ) : null}
+              <p className="text-xs text-muted-foreground">
+                {t("Recommended for temporary allow exceptions; expired rules stop matching automatically.")}
+              </p>
+            </div>
 
             <Separator />
 

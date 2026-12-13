@@ -19,6 +19,7 @@ import {
   Send,
   Settings2,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Target,
   Terminal,
@@ -113,6 +114,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "intercept", title: t("Interception Rules"), url: "/system/intercept", icon: ShieldAlert },
       { id: "asset-intercept", title: t("Asset Interception"), url: "/system/intercept/assets", icon: Ban },
       { id: "approvals", title: t("Approval Records"), url: "/system/intercept/approvals", icon: ClipboardList },
+      { id: "security-governance", title: t("Security Governance"), url: "/system/security", icon: ShieldCheck },
     ],
   },
   {

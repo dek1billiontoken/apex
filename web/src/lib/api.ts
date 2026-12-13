@@ -58,6 +58,8 @@ import type {
   AssetInterceptRule,
   AssetInterceptRuleInput,
   Audit,
+  AuditChainVerifyReport,
+  AuthMeInfo,
   BatchCategoryItem,
   BatchControlItem,
   ChatAttachment,
@@ -75,6 +77,8 @@ import type {
   DeleteTaskOptions,
   DeleteTaskResult,
   Edge,
+  EmergencyStopActivateResponse,
+  EmergencyStopState,
   EvidenceBodyPreview,
   ExplorationNodePage,
   ExplorationNodeQuery,
@@ -93,9 +97,11 @@ import type {
   IntentAsset,
   InterceptApprovalFilter,
   InterceptApprovalRow,
+  InterceptDecideResponse,
   InterceptDetail,
   InterceptPending,
   InterceptRule,
+  InterceptRuleInput,
   JudgeConfig,
   JudgeUsage,
   LLMPoolStatus,
@@ -115,6 +121,12 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  RbacUser,
+  RbacUsersResponse,
+  SafetyLabReport,
+  SafetyScenario,
+  SecurityAuditEvent,
+  SecurityAuditFilter,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -172,6 +184,11 @@ const MAX_CHAT_UPLOAD_BYTES = 512 * 1024 * 1024;
 export { ApiError, ForbiddenError } from "@/lib/api-fetch";
 
 export const TARGET_GATE_POSTURE_REFRESH_EVENT = "apex:target-gate-posture-refresh";
+export const EMERGENCY_STOP_REFRESH_EVENT = "apex:emergency-stop-refresh";
+
+function changesEmergencyStop(method: string | undefined, path: string): boolean {
+  return method === "POST" && (path === "/security/emergency-stop" || path === "/security/emergency-stop/clear");
+}
 
 function changesTargetGatePosture(method: string | undefined, path: string): boolean {
   if (method === "POST" && path === "/tasks") return true;
@@ -194,6 +211,9 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
     if (typeof window !== "undefined" && changesTargetGatePosture(init?.method, path)) {
       window.dispatchEvent(new Event(TARGET_GATE_POSTURE_REFRESH_EVENT));
     }
+    if (typeof window !== "undefined" && changesEmergencyStop(init?.method, path)) {
+      window.dispatchEvent(new Event(EMERGENCY_STOP_REFRESH_EVENT));
+    }
     return result;
   }
   const r = await apiFetch(path, {
@@ -210,6 +230,9 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   // changes, including the target-gate switch supplied by the task UI.
   if (typeof window !== "undefined" && changesTargetGatePosture(init?.method, path)) {
     window.dispatchEvent(new Event(TARGET_GATE_POSTURE_REFRESH_EVENT));
+  }
+  if (typeof window !== "undefined" && changesEmergencyStop(init?.method, path)) {
+    window.dispatchEvent(new Event(EMERGENCY_STOP_REFRESH_EVENT));
   }
   if (r.status === 204) return undefined as T;
   return r.json();
@@ -1578,10 +1601,8 @@ export const api = {
 
   // ---- intercept rules ----
   interceptRules: () => get<unknown>("/intercept/rules").then((r) => unwrapList<InterceptRule>(r, "rules")),
-  createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
-    post<InterceptRule>("/intercept/rules", rule),
-  updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
-    put<InterceptRule>(`/intercept/rules/${id}`, rule),
+  createInterceptRule: (rule: InterceptRuleInput) => post<InterceptRule>("/intercept/rules", rule),
+  updateInterceptRule: (id: number, rule: InterceptRuleInput) => put<InterceptRule>(`/intercept/rules/${id}`, rule),
   deleteInterceptRule: (id: number) => del<{ deleted: number }>(`/intercept/rules/${id}`),
   toggleInterceptRule: (id: number, enabled: boolean) =>
     post<{ ok: boolean; enabled: boolean }>(`/intercept/rules/${id}/toggle`, { enabled }),
@@ -1600,7 +1621,7 @@ export const api = {
   interceptPending: () => get<{ pending: InterceptPending[] }>("/intercept/pending").then((r) => arr(r.pending)),
   interceptGetOne: (id: number) => get<InterceptPending>(`/intercept/pending/${id}`),
   interceptDecide: (id: number, decision: "allowed" | "denied") =>
-    post<{ ok: boolean }>(`/intercept/pending/${id}/decide`, { decision }),
+    post<InterceptDecideResponse>(`/intercept/pending/${id}/decide`, { decision }),
   // 200 even on partial failure: each id carries its own ok/error.
   interceptBatchDecide: (ids: number[], decision: "allowed" | "denied") =>
     post<import("@/lib/types").InterceptBatchDecideResult>("/intercept/pending/batch-decide", { ids, decision }),
@@ -1699,4 +1720,59 @@ export const api = {
     get<unknown>(`/llm/records/by-model?task=${encodeURIComponent(task)}`).then((r) => ({
       models: unwrapList<ModelTokenStat>(r, "models"),
     })),
+
+  // ---- security governance (RBAC, emergency stop, hash-chained audit, safety lab) ----
+  authMe: () => get<AuthMeInfo>("/auth/me"),
+  securityUsers: () => get<RbacUsersResponse>("/users"),
+  createSecurityUser: (body: {
+    username: string;
+    display_name?: string;
+    email?: string;
+    role: string;
+    password: string;
+  }) => post<{ user: RbacUser }>("/users", body),
+  updateSecurityUserRole: (id: number, role: string) => patch<{ user: RbacUser }>(`/users/${id}/role`, { role }),
+  disableSecurityUser: (id: number) => post<{ ok: boolean; id: number; disabled: boolean }>(`/users/${id}/disable`, {}),
+  enableSecurityUser: (id: number) => post<{ ok: boolean; id: number; disabled: boolean }>(`/users/${id}/enable`, {}),
+  resetSecurityUserPassword: (id: number, new_password: string) =>
+    post<{ ok: boolean; id: number; revoked_sessions: number }>(`/users/${id}/reset-password`, { new_password }),
+  emergencyStopStatus: (signal?: AbortSignal) => http<EmergencyStopState>("/security/emergency-stop", { signal }),
+  activateEmergencyStop: (reason: string) =>
+    post<EmergencyStopActivateResponse>("/security/emergency-stop", { reason }),
+  clearEmergencyStop: () => post<{ ok: boolean; state: EmergencyStopState }>("/security/emergency-stop/clear", {}),
+  securityAuditEvents: (filter: SecurityAuditFilter = {}) => {
+    const sp = new URLSearchParams();
+    if (filter.task_id !== undefined && Number.isFinite(filter.task_id)) sp.set("task_id", String(filter.task_id));
+    if (filter.trace_id?.trim()) sp.set("trace_id", filter.trace_id.trim());
+    if (filter.event_type?.trim()) sp.set("event_type", filter.event_type.trim());
+    if (filter.actor?.trim()) sp.set("actor", filter.actor.trim());
+    if (filter.limit !== undefined && filter.limit > 0) sp.set("limit", String(filter.limit));
+    const qs = sp.toString();
+    return get<{ events: SecurityAuditEvent[]; count: number }>(`/security/audit/events${qs ? `?${qs}` : ""}`).then(
+      (r) => ({ events: arr(r.events), count: r.count ?? arr(r.events).length }),
+    );
+  },
+  securityAuditVerify: () => get<AuditChainVerifyReport>("/security/audit/verify"),
+  securityAuditExport: async (format: "jsonl" | "csv", filter: SecurityAuditFilter = {}): Promise<string> => {
+    if (MOCK) return "";
+    const sp = new URLSearchParams({ format });
+    if (filter.task_id !== undefined && Number.isFinite(filter.task_id)) sp.set("task_id", String(filter.task_id));
+    if (filter.trace_id?.trim()) sp.set("trace_id", filter.trace_id.trim());
+    if (filter.event_type?.trim()) sp.set("event_type", filter.event_type.trim());
+    if (filter.actor?.trim()) sp.set("actor", filter.actor.trim());
+    if (filter.limit !== undefined && filter.limit > 0) sp.set("limit", String(filter.limit));
+    const r = await apiFetch(`/security/audit/export?${sp.toString()}`);
+    if (!r.ok) {
+      throw new ApiError(await errorMessage(r, `GET /security/audit/export: ${r.status}`), r.status);
+    }
+    return r.text();
+  },
+  safetyLabScenarios: () =>
+    get<{ version: string; count: number; scenarios: SafetyScenario[] }>("/security/safety-lab/scenarios").then((r) => ({
+      version: r.version ?? "1.0.0",
+      count: r.count ?? arr(r.scenarios).length,
+      scenarios: arr(r.scenarios),
+    })),
+  runSafetyLab: (scenarioIds: string[] = []) =>
+    post<SafetyLabReport>("/security/safety-lab/run", { scenario_ids: scenarioIds }),
 };

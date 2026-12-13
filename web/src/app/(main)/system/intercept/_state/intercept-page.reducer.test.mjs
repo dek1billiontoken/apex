@@ -28,3 +28,14 @@ test("saving the scope updates the info bar and closes the dialog", () => {
   assert.deepEqual(s.scopeTools, ["Bash"]);
   assert.equal(s.scope.open, false);
 });
+
+test("editRuleOpened preserves existing expires_at as keep mode and newRuleOpened resets to permanent", () => {
+  const expiring = { ..._rule, expires_at: "2026-12-31T00:00:00Z" };
+  const s1 = reduce([{ type: "editRuleOpened", rule: expiring }]);
+  assert.equal(s1.editor.form.ttl_mode, "keep");
+  assert.equal(s1.editor.form.expires_at, "2026-12-31T00:00:00Z");
+
+  const s2 = reduce([{ type: "newRuleOpened" }], s1);
+  assert.equal(s2.editor.form.ttl_mode, "permanent");
+  assert.equal(s2.editor.form.expires_at, null);
+});

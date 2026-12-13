@@ -1,3 +1,4 @@
+import type { RuleExpiryFormSlice, RuleTtlMode } from "@/app/(main)/system/security/_state/security-governance";
 import { createList, isListAction, type ListAction, type ListState, listReducer } from "@/lib/reducers/list";
 import {
   createRequests,
@@ -22,7 +23,7 @@ export type RuleForm = {
   timeout_enabled: boolean;
   timeout_seconds: number;
   timeout_action: "deny" | "allow";
-};
+} & RuleExpiryFormSlice;
 
 export const defaultForm = (): RuleForm => ({
   name: "",
@@ -36,6 +37,9 @@ export const defaultForm = (): RuleForm => ({
   timeout_enabled: true,
   timeout_seconds: 60,
   timeout_action: "deny",
+  expires_at: null,
+  ttl_mode: "permanent",
+  custom_ttl_minutes: 60,
 });
 
 export type RuleEditor = {
@@ -86,6 +90,8 @@ export const initialInterceptPageState: InterceptPageState = {
 };
 
 function formFromRule(rule: InterceptRule): RuleForm {
+  const hasExpiry = Boolean(rule.expires_at);
+  const ttl_mode: RuleTtlMode = hasExpiry ? "keep" : "permanent";
   return {
     name: rule.name,
     enabled: rule.enabled,
@@ -98,6 +104,9 @@ function formFromRule(rule: InterceptRule): RuleForm {
     timeout_enabled: rule.timeout_enabled,
     timeout_seconds: rule.timeout_seconds,
     timeout_action: rule.timeout_action,
+    expires_at: rule.expires_at ?? null,
+    ttl_mode,
+    custom_ttl_minutes: 60,
   };
 }
 
