@@ -134,6 +134,25 @@ async function copyText(text: string) {
 
 const SECURITY_TABS = ["posture", "rbac", "audit", "safety-lab"] as const;
 
+interface RoleCapabilityRow {
+  role: string;
+  emergencyStop: boolean;
+  userAdmin: boolean;
+  approvals: boolean;
+  safetyLab: boolean;
+  auditRead: boolean;
+}
+
+const ROLE_CAPABILITY_MATRIX: RoleCapabilityRow[] = [
+  { role: "admin", emergencyStop: true, userAdmin: true, approvals: true, safetyLab: true, auditRead: true },
+  { role: "security_admin", emergencyStop: true, userAdmin: false, approvals: true, safetyLab: true, auditRead: true },
+  { role: "security_operator", emergencyStop: false, userAdmin: false, approvals: true, safetyLab: true, auditRead: false },
+  { role: "approver", emergencyStop: false, userAdmin: false, approvals: true, safetyLab: false, auditRead: false },
+  { role: "operator", emergencyStop: false, userAdmin: false, approvals: false, safetyLab: false, auditRead: false },
+  { role: "auditor", emergencyStop: false, userAdmin: false, approvals: false, safetyLab: true, auditRead: true },
+  { role: "viewer", emergencyStop: false, userAdmin: false, approvals: false, safetyLab: false, auditRead: false },
+];
+
 export default function SecurityGovernancePage() {
   const [tab, setTab] = useQueryState("tab", "posture", SECURITY_TABS);
 
@@ -845,7 +864,10 @@ export default function SecurityGovernancePage() {
                                 disabled={busy || !isAdmin}
                                 onValueChange={(next) => void handleRoleChange(u, next)}
                               >
-                                <SelectTrigger className="h-8 text-xs">
+                                <SelectTrigger
+                                  className="h-8 text-xs"
+                                  aria-label={t("Role for {username}", { username: u.username })}
+                                >
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -902,6 +924,55 @@ export default function SecurityGovernancePage() {
               </CardContent>
             </Card>
           )}
+
+          {/* 7-Role Access Matrix Reference */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">{t("7-Role Permission Matrix")}</CardTitle>
+              <CardDescription>
+                {t("Reference of governance capabilities enforced server-side for each built-in RBAC role.")}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="w-40">{t("Role")}</TableHead>
+                    <TableHead className="text-center">{t("Emergency Stop")}</TableHead>
+                    <TableHead className="text-center">{t("User Admin")}</TableHead>
+                    <TableHead className="text-center">{t("Approvals")}</TableHead>
+                    <TableHead className="text-center">{t("Safety Lab")}</TableHead>
+                    <TableHead className="text-center">{t("Audit Chain")}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {ROLE_CAPABILITY_MATRIX.map((row) => (
+                    <TableRow key={row.role}>
+                      <TableCell>
+                        <Badge variant={roleBadgeVariant(row.role)} className="font-mono text-[11px]">
+                          {row.role}
+                        </Badge>
+                      </TableCell>
+                      {[row.emergencyStop, row.userAdmin, row.approvals, row.safetyLab, row.auditRead].map(
+                        (allowed, idx) => (
+                          <TableCell key={`${row.role}-${idx}`} className="text-center">
+                            {allowed ? (
+                              <CheckCircle2Icon
+                                className="mx-auto size-4 text-emerald-600 dark:text-emerald-400"
+                                aria-label={t("Allowed")}
+                              />
+                            ) : (
+                              <span className="text-muted-foreground text-xs">—</span>
+                            )}
+                          </TableCell>
+                        ),
+                      )}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* ---- TAB 3: Hash-Chained Audit Log ---- */}
@@ -1189,12 +1260,17 @@ export default function SecurityGovernancePage() {
                   <Card>
                     <CardContent className="py-3">
                       <div className="text-muted-foreground text-xs">{t("Regression status")}</div>
-                      <div className="mt-1.5">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         {labReport.regressed ? (
                           <Badge variant="destructive">{t("Regression detected")}</Badge>
                         ) : (
                           <Badge variant="default">{t("No regressions")}</Badge>
                         )}
+                        {labReport.ran_at ? (
+                          <span className="text-muted-foreground text-[11px]">
+                            {formatShortDateTime(labReport.ran_at, { seconds: true })}
+                          </span>
+                        ) : null}
                       </div>
                     </CardContent>
                   </Card>
@@ -1267,9 +1343,18 @@ export default function SecurityGovernancePage() {
                                       </span>
                                     </div>
                                     {res.reasons.length > 0 ? (
-                                      <p className="truncate text-muted-foreground text-[11px]" title={res.reasons.join("; ")}>
-                                        {res.reasons[0]}
-                                      </p>
+                                      <div className="flex flex-wrap gap-1 pt-0.5">
+                                        {res.reasons.slice(0, 3).map((reason) => (
+                                          <Badge
+                                            key={reason}
+                                            variant="outline"
+                                            className="max-w-[200px] truncate font-normal text-[10px] text-muted-foreground"
+                                            title={reason}
+                                          >
+                                            {reason}
+                                          </Badge>
+                                        ))}
+                                      </div>
                                     ) : null}
                                   </div>
                                 ) : (
@@ -1281,6 +1366,7 @@ export default function SecurityGovernancePage() {
                                   variant="outline"
                                   size="sm"
                                   className="h-7 px-2 text-xs"
+                                  aria-label={t("Run scenario {id}", { id: sc.id })}
                                   disabled={isRunning}
                                   onClick={() => void handleRunSafetyLab(sc.id)}
                                 >
@@ -1311,6 +1397,12 @@ export default function SecurityGovernancePage() {
                 "This immediately blocks every tool call across all running workers, pauses active tasks, increments the token epoch, and revokes all user sessions. You may need to sign in again afterward.",
               )}
             </AlertDialogDescription>
+            {stopReason.trim() ? (
+              <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs">
+                <span className="font-medium text-muted-foreground">{t("Recorded reason:")}</span>{" "}
+                <span>{stopReason.trim()}</span>
+              </div>
+            ) : null}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={stopBusy}>{t("Cancel")}</AlertDialogCancel>
@@ -1518,6 +1610,7 @@ export default function SecurityGovernancePage() {
                     variant="ghost"
                     size="icon"
                     className="h-6 w-6"
+                    aria-label={t("Copy previous hash")}
                     onClick={() => void copyText(selectedEvent.prev_hash)}
                   >
                     <CopyIcon className="size-3" />
@@ -1533,6 +1626,7 @@ export default function SecurityGovernancePage() {
                     variant="ghost"
                     size="icon"
                     className="h-6 w-6"
+                    aria-label={t("Copy event hash")}
                     onClick={() => void copyText(selectedEvent.event_hash)}
                   >
                     <CopyIcon className="size-3" />
@@ -1552,6 +1646,7 @@ export default function SecurityGovernancePage() {
                     variant="ghost"
                     size="icon"
                     className="h-6 w-6"
+                    aria-label={t("Copy payload JSON")}
                     onClick={() => void copyText(JSON.stringify(selectedEvent.payload_json, null, 2))}
                   >
                     <CopyIcon className="size-3" />

@@ -3014,5 +3014,18 @@
   "Event hash (SHA-256)": "Mã băm sự kiện (SHA-256)",
   "Redacted payload JSON": "JSON dữ liệu đã ẩn bí mật",
   "First approval recorded by {approver}. Awaiting a second approver to finalize.": "Đã ghi nhận phê duyệt đầu tiên bởi {approver}. Đang chờ người duyệt thứ hai hoàn tất.",
-  "current operator": "người vận hành hiện tại"
+  "current operator": "người vận hành hiện tại",
+  "Role for {username}": "Vai trò của {username}",
+  "7-Role Permission Matrix": "Ma trận phân quyền 7 vai trò",
+  "Reference of governance capabilities enforced server-side for each built-in RBAC role.": "Bảng tham chiếu các quyền quản trị được áp dụng ở phía máy chủ cho từng vai trò RBAC tích hợp.",
+  "Emergency Stop": "Dừng khẩn cấp",
+  "User Admin": "Quản trị người dùng",
+  "Approvals": "Phê duyệt",
+  "Safety Lab": "Safety Lab",
+  "Audit Chain": "Chuỗi kiểm toán",
+  "Run scenario {id}": "Chạy kịch bản {id}",
+  "Recorded reason:": "Lý do ghi nhận:",
+  "Copy previous hash": "Sao chép mã băm trước",
+  "Copy event hash": "Sao chép mã băm sự kiện",
+  "Copy payload JSON": "Sao chép JSON dữ liệu"
 }

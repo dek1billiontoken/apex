@@ -110,7 +110,7 @@ jobs:
           npx next typegen
           npx tsc --noEmit
 
-      - name: Test login UI in Chromium
+      - name: Run Playwright E2E suite in Chromium
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e

@@ -3014,5 +3014,18 @@
   "Event hash (SHA-256)": "Olay hash'i (SHA-256)",
   "Redacted payload JSON": "Maskelenmiş yük JSON'u",
   "First approval recorded by {approver}. Awaiting a second approver to finalize.": "İlk onay {approver} tarafından kaydedildi. Tamamlamak için ikinci onaylayıcı bekleniyor.",
-  "current operator": "mevcut operatör"
+  "current operator": "mevcut operatör",
+  "Role for {username}": "{username} rolü",
+  "7-Role Permission Matrix": "7 Rollü İzin Matrisi",
+  "Reference of governance capabilities enforced server-side for each built-in RBAC role.": "Her yerleşik RBAC rolü için sunucu tarafında uygulanan yönetişim yetkileri özeti.",
+  "Emergency Stop": "Acil Durdurma",
+  "User Admin": "Kullanıcı Yönetimi",
+  "Approvals": "Onaylar",
+  "Safety Lab": "Güvenlik Lab.",
+  "Audit Chain": "Denetim Zinciri",
+  "Run scenario {id}": "{id} senaryosunu çalıştır",
+  "Recorded reason:": "Kaydedilecek neden:",
+  "Copy previous hash": "Önceki hash'i kopyala",
+  "Copy event hash": "Olay hash'ini kopyala",
+  "Copy payload JSON": "Yük JSON'unu kopyala"
 }

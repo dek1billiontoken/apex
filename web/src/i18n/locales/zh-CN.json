@@ -3014,5 +3014,18 @@
   "Event hash (SHA-256)": "事件哈希（SHA-256）",
   "Redacted payload JSON": "脱敏后的 JSON 载荷",
   "First approval recorded by {approver}. Awaiting a second approver to finalize.": "已记录 {approver} 的首次审批，等待第二位审批人确认以生效。",
-  "current operator": "当前操作员"
+  "current operator": "当前操作员",
+  "Role for {username}": "{username} 的角色",
+  "7-Role Permission Matrix": "7 角色权限矩阵",
+  "Reference of governance capabilities enforced server-side for each built-in RBAC role.": "各内置 RBAC 角色在服务端强制执行的治理权限参考表。",
+  "Emergency Stop": "紧急停止",
+  "User Admin": "用户管理",
+  "Approvals": "审批",
+  "Safety Lab": "安全实验室",
+  "Audit Chain": "审计链",
+  "Run scenario {id}": "运行场景 {id}",
+  "Recorded reason:": "记录原因：",
+  "Copy previous hash": "复制前序哈希",
+  "Copy event hash": "复制事件哈希",
+  "Copy payload JSON": "复制 JSON 载荷"
 }

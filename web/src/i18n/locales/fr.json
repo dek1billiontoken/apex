@@ -3014,5 +3014,18 @@
   "Event hash (SHA-256)": "Hachage de l'événement (SHA-256)",
   "Redacted payload JSON": "Charge utile JSON masquée",
   "First approval recorded by {approver}. Awaiting a second approver to finalize.": "Première approbation enregistrée par {approver}. En attente d'un second approbateur pour finaliser.",
-  "current operator": "opérateur actuel"
+  "current operator": "opérateur actuel",
+  "Role for {username}": "Rôle de {username}",
+  "7-Role Permission Matrix": "Matrice des permissions à 7 rôles",
+  "Reference of governance capabilities enforced server-side for each built-in RBAC role.": "Référence des capacités de gouvernance appliquées côté serveur pour chaque rôle RBAC intégré.",
+  "Emergency Stop": "Arrêt d'urgence",
+  "User Admin": "Gestion utilisateurs",
+  "Approvals": "Approbations",
+  "Safety Lab": "Safety Lab",
+  "Audit Chain": "Chaîne d'audit",
+  "Run scenario {id}": "Exécuter le scénario {id}",
+  "Recorded reason:": "Motif enregistré :",
+  "Copy previous hash": "Copier le hachage précédent",
+  "Copy event hash": "Copier le hachage de l'événement",
+  "Copy payload JSON": "Copier le JSON de charge utile"
 }
