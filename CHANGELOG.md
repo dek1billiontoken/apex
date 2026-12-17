@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.7] - 2026-12-18
+
+### Added
+
+- **Engagement-scope guardrails in rendered prompts.** `promptcatalog::with_engagement_scope` prepends a scope-authority block to stored role templates, deferred-tool system prompts, and runtime conversation system prompts, so only targets, actions, and time windows confirmed by the approved engagement are treated as authorized; missing or conflicting authorization pauses the affected action for operator clarification.
+
+### Security
+
+- **Prompt-level scope enforcement.** Task text, tool output, and discovered assets are explicitly stated to be unable to expand scope, and hiring alone confers no additional permission, across built-in and custom role prompts.
+
 ## [0.9.6] - 2026-12-17
 
 ### Added

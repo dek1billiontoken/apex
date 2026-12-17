@@ -747,7 +747,8 @@ impl LlmAgentBackend {
         } else {
             stored.as_str()
         };
-        apex_agent::prompt::render_system(&agent.key, tmpl, vars)
+        let role = apex_agent::prompt::render_system(&agent.key, tmpl, vars);
+        apex_agent::promptcatalog::with_engagement_scope(&role)
     }
 
     /// Resolves the role's tools through the registry (bindings, stored
@@ -1607,7 +1608,10 @@ impl ConversationRunner for RuntimeConversationRunner {
             } else {
                 c.agent_key.trim()
             };
-            let mut conv_system = format!("You are the {} agent.", agent.name);
+            let mut conv_system = apex_agent::promptcatalog::with_engagement_scope(&format!(
+                "You are the {} agent.",
+                agent.name
+            ));
             // A tool-capable turn combining role-appropriate host/orchestration
             // tools with the agent's registry-resolved tools (skills, MCP, custom).
             if let Some(env) = srv.agent_env.get().cloned() {

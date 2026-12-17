@@ -16,3 +16,10 @@ web/out/
 
 # Local database/data backups from scripts/backup.sh
 backups/
+
+# Local video-course render output (produced outside the repo, ignore if copied in)
+Videos/
+APEX-course/
+APEX-Part*-Course.zip
+APEX-Course-Full.zip
+

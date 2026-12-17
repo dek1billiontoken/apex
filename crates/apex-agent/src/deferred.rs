@@ -16,7 +16,7 @@ pub fn render_deferred_tools_block(global_names: &[String]) -> String {
 }
 
 pub fn deferred_system(sys_text: &str, def: &ApexDeferredInfo) -> (Vec<String>, usize) {
-    let mut full = sys_text.to_string();
+    let mut full = crate::promptcatalog::with_engagement_scope(sys_text);
     full.push_str(&def.finding_guidance);
     full.push_str(&def.skill_index);
     let block = render_deferred_tools_block(&def.global_names);
