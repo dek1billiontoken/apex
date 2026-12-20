@@ -3,6 +3,8 @@ mod bridge;
 mod events;
 mod run;
 mod scan;
+#[allow(dead_code)]
+mod tui;
 
 use serde::Serialize;
 use std::env;
