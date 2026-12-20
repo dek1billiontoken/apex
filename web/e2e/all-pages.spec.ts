@@ -15,7 +15,7 @@ test.describe("All authenticated APEX pages render cleanly without errors", () =
     await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
 
     await page.goto("/chat");
-    await expect(page.getByPlaceholder("Type a message, @ to reference records, Enter to send")).toBeVisible();
+    await expect(page.getByPlaceholder("Type a message, / for commands, @ to reference records")).toBeVisible();
 
     session.assertNoPageErrors();
   });

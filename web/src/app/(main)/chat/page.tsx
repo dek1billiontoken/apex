@@ -16,6 +16,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlusIcon,
+  SearchIcon,
   Square,
   Trash2Icon,
   XIcon,
@@ -52,6 +53,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -65,7 +67,18 @@ import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { formatBytes, formatTokens } from "@/lib/format";
 import { getLocalStorageValue, removeLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { updateQuery } from "@/lib/navigation";
+import {
+  type ChatSlashCommand,
+  draftStorageKey,
+  filterChatConversations,
+  formatConversationJson,
+  formatConversationMarkdown,
+  matchSlashCommands,
+  safeExportFilename,
+} from "@/lib/chat-workspace";
 import { isBtwCommand } from "@/lib/side-questions";
+import { ChatExportMenu } from "./_components/chat-export-menu";
+import { SlashCommandMenu } from "./_components/slash-command-menu";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -129,6 +142,18 @@ function LiveBadge() {
   );
 }
 
+function downloadTextFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 // Composer is the shared bottom input (textarea grows to a cap, Enter sends,
 // Shift+Enter newlines) — the same affordance across DraftChat and ChatView.
 function Composer({
@@ -146,6 +171,8 @@ function Composer({
   onRemoveAttachment,
   uploading,
   allowBtw,
+  enableSlash,
+  onSlashAction,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -162,18 +189,66 @@ function Composer({
   onRemoveAttachment?: (path: string) => void;
   uploading?: boolean;
   allowBtw?: boolean;
+  enableSlash?: boolean;
+  onSlashAction?: (action: "export-md" | "export-json") => void;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const atts = attachments ?? [];
+  const [slashIndex, setSlashIndex] = React.useState(0);
+  const slashMatches = React.useMemo(() => {
+    if (!allowBtw && !enableSlash) return [];
+    const list = matchSlashCommands(value, Boolean(running));
+    return allowBtw ? list : list.filter((cmd) => !cmd.action && cmd.name !== "/btw");
+  }, [allowBtw, enableSlash, value, running]);
+  React.useEffect(() => {
+    setSlashIndex(0);
+  }, [value]);
+
+  function applySlashCommand(cmd: ChatSlashCommand) {
+    if (cmd.action && onSlashAction) {
+      onSlashAction(cmd.action);
+      onChange("");
+      return;
+    }
+    if (cmd.template !== null) {
+      onChange(cmd.template);
+    }
+  }
+
   // The send key binding comes from system settings (localStorage); Enter sends by default.
   const sendMode = useChatSendMode();
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (slashMatches.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashMatches.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        applySlashCommand(slashMatches[slashIndex] ?? slashMatches[0]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onChange("");
+        return;
+      }
+    }
     if (!shouldSubmitOnKey(e, sendMode)) return;
     e.preventDefault();
     onSend();
   }
   return (
-    <div className="border-t p-3">
+    <div className="relative border-t p-3">
+      {slashMatches.length > 0 && (
+        <SlashCommandMenu commands={slashMatches} activeIndex={slashIndex} onSelect={applySlashCommand} />
+      )}
       {atts.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {atts.map((a) => (
@@ -377,6 +452,11 @@ function DraftChat({
   const uploading = state.requests.upload.pending;
   const prevDefaultAgentKey = React.useRef<string | null>(defaultAgentKey);
 
+  React.useEffect(() => {
+    const saved = getLocalStorageValue(draftStorageKey(null));
+    if (saved) dispatch({ type: "inputChanged", input: saved });
+  }, []);
+
   // Default to the active agent filter (falling back to Auto) on load and
   // whenever the sidebar agent filter changes.
   React.useEffect(() => {
@@ -394,6 +474,7 @@ function DraftChat({
     try {
       const c = await api.createConversation(agentKey, "", llmProfileId);
       await api.sendConversationMessage(c.id, msg);
+      removeLocalStorageValue(draftStorageKey(null));
       onStarted(c);
     } catch (e) {
       toast.error(t("Send failed: {error}", { error: (e as Error).message }));
@@ -459,10 +540,16 @@ function DraftChat({
 
       <Composer
         value={input}
-        onChange={(value) => dispatch({ type: "inputChanged", input: value })}
+        onChange={(value) => {
+          dispatch({ type: "inputChanged", input: value });
+          const key = draftStorageKey(null);
+          if (value) setLocalStorageValue(key, value);
+          else removeLocalStorageValue(key);
+        }}
         onSend={send}
+        enableSlash
         disabled={sending || uploading || !agentKey}
-        placeholder={t("Type a message, @ to reference records, Enter to send")}
+        placeholder={t("Type a message, / for commands, @ to reference records")}
         leftSlot={agentPicker}
         onPickFiles={pickFiles}
         uploading={uploading}
@@ -500,6 +587,10 @@ function ChatView({
   const approvalFocus: ReturnType<typeof useApprovalFocus> = useApprovalFocus({ conversationId: conv.id });
   // Upload method 1: already-uploaded attachments (stored under sessions/conv-<id>/uploads/) are sent with the next message.
   const [state, dispatch] = React.useReducer(chatViewReducer, initial, initChatViewState);
+  React.useEffect(() => {
+    const saved = getLocalStorageValue(draftStorageKey(conv.id));
+    if (saved) dispatch({ type: "composerChanged", patch: { input: saved } });
+  }, [conv.id]);
   const { messages, running, historyLoaded, hasMore } = state.transcript;
   const { input, attachments } = state.composer;
   const sending = state.requests.send.pending;
@@ -771,6 +862,25 @@ function ChatView({
         )}
         {running && <LiveBadge />}
         <SideQuestionButton side={side} />
+        <ChatExportMenu
+          disabled={messages.length === 0}
+          onExportMarkdown={() => {
+            downloadTextFile(
+              safeExportFilename(conv, "md"),
+              formatConversationMarkdown(conv, agent?.name ?? conv.agent_key, messages),
+              "text/markdown;charset=utf-8",
+            );
+            toast.success(t("Exported conversation as Markdown"));
+          }}
+          onExportJson={() => {
+            downloadTextFile(
+              safeExportFilename(conv, "json"),
+              formatConversationJson(conv, agent?.name ?? conv.agent_key, messages),
+              "application/json;charset=utf-8",
+            );
+            toast.success(t("Exported conversation as JSON"));
+          }}
+        />
         <div className="text-muted-foreground ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs max-sm:w-full max-sm:flex-wrap">
           {tokenTotal.turns > 0 && (
             <span title={t("Agent loop turns (model calls)")} className="tabular-nums">
@@ -822,8 +932,33 @@ function ChatView({
 
       <Composer
         value={input}
-        onChange={(value) => dispatch({ type: "composerChanged", patch: { input: value } })}
-        onSend={send}
+        onChange={(value) => {
+          dispatch({ type: "composerChanged", patch: { input: value } });
+          const key = draftStorageKey(conv.id);
+          if (value) setLocalStorageValue(key, value);
+          else removeLocalStorageValue(key);
+        }}
+        onSlashAction={(action) => {
+          if (action === "export-md") {
+            downloadTextFile(
+              safeExportFilename(conv, "md"),
+              formatConversationMarkdown(conv, agent?.name ?? conv.agent_key, messages),
+              "text/markdown;charset=utf-8",
+            );
+            toast.success(t("Exported conversation as Markdown"));
+          } else {
+            downloadTextFile(
+              safeExportFilename(conv, "json"),
+              formatConversationJson(conv, agent?.name ?? conv.agent_key, messages),
+              "application/json;charset=utf-8",
+            );
+            toast.success(t("Exported conversation as JSON"));
+          }
+        }}
+        onSend={() => {
+          removeLocalStorageValue(draftStorageKey(conv.id));
+          void send();
+        }}
         disabled={running || sending}
         allowBtw
         placeholder={
@@ -1196,9 +1331,27 @@ export default function ChatPage() {
 
   const selected = React.useMemo(() => convs.find((c) => c.id === selectedId) ?? null, [convs, selectedId]);
   const agentByKey = React.useMemo(() => new Map(agents.map((agent) => [agent.key, agent])), [agents]);
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [runningOnly, setRunningOnly] = React.useState(false);
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    function onGlobalKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        selectConversation(null);
+      }
+    }
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, [selectConversation]);
+
   const filteredConversations = React.useMemo(
-    () => (agentFilter === null ? convs : convs.filter((conversation) => conversation.agent_key === agentFilter)),
-    [convs, agentFilter],
+    () => filterChatConversations(convs, { agentFilter, query: searchQuery, runningOnly }),
+    [convs, agentFilter, searchQuery, runningOnly],
   );
   const visibleConversations = React.useMemo(
     () => filteredConversations.slice(0, visibleConversationCount),
@@ -1234,10 +1387,10 @@ export default function ChatPage() {
       .map((key) => ({ key, name: agentByKey.get(key)?.name || key, count: counts.get(key) ?? 0 }))
       .sort((a, b) => a.name.localeCompare(b.name, intlLocale));
   }, [convs, chatAgents, agentByKey, agentFilter]);
-  const conversationCountLabel =
-    agentFilter === null
-      ? t("{count} total", { count: convs.length })
-      : `${filteredConversations.length} / ${convs.length}`;
+  const hasActiveFilter = agentFilter !== null || searchQuery.trim() !== "" || runningOnly;
+  const conversationCountLabel = !hasActiveFilter
+    ? t("{count} total", { count: convs.length })
+    : `${filteredConversations.length} / ${convs.length}`;
 
   function changeAgentFilter(key: string | null) {
     dispatch({ type: "agentFilterChanged", agentFilter: key });
@@ -1363,6 +1516,39 @@ export default function ChatPage() {
             <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
               <PlusIcon /> {t("New conversation")}
             </Button>
+            <div className="flex items-center gap-1.5">
+              <div className="relative min-w-0 flex-1">
+                <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2" />
+                <Input
+                  ref={searchInputRef}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t("Search chats...")}
+                  aria-label={t("Search conversations")}
+                  className="h-8 pl-7 pr-7 text-xs"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label={t("Clear search")}
+                    className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2"
+                    onClick={() => setSearchQuery("")}
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                )}
+              </div>
+              <Button
+                size="sm"
+                variant={runningOnly ? "default" : "outline"}
+                className="h-8 shrink-0 px-2 text-xs"
+                onClick={() => setRunningOnly((v) => !v)}
+                aria-pressed={runningOnly}
+                title={t("Show running only")}
+              >
+                {t("Live")}
+              </Button>
+            </div>
             <Select
               value={agentFilter === null ? "all" : `agent:${agentFilter}`}
               onValueChange={(value) => changeAgentFilter(value === "all" ? null : value.slice(6))}

@@ -3381,5 +3381,21 @@
   "… {count} errors in total": "… toplam {count} hata",
   "…{count} in total": "…toplam {count}",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ Seç · Enter Onayla · Esc Kapat",
-  "✕ Failed": "✕ Başarısız"
+  "✕ Failed": "✕ Başarısız",
+  "Export Markdown (.md)": "Markdown olarak dışa aktar (.md)",
+  "Export JSON (.json)": "JSON olarak dışa aktar (.json)",
+  "Open APEX Lite": "APEX Lite'ı aç",
+  "View findings": "Bulguları görüntüle",
+  "Exported conversation as Markdown": "Konuşma Markdown olarak dışa aktarıldı",
+  "Exported conversation as JSON": "Konuşma JSON olarak dışa aktarıldı",
+  "Search chats...": "Sohbetlerde ara...",
+  "Search conversations": "Konuşmaları ara",
+  "Show running only": "Yalnızca çalışanları göster",
+  "Type a message, / for commands, @ to reference records": "Mesaj yazın, komutlar için /, kayıt referansı için @",
+  "Ask a side question without interrupting the active run": "Aktif çalışmayı kesmeden ek soru sor",
+  "Review active target scope and authorization boundaries": "Etkin hedef kapsamını ve yetki sınırlarını gözden geçir",
+  "Draft a structured security finding summary from this chat": "Bu sohbetten yapılandırılmış güvenlik bulgusu özeti oluştur",
+  "Recap key observations, evidence, and next steps": "Önemli gözlemleri, kanıtları ve sonraki adımları özetle",
+  "Download this conversation transcript as Markdown": "Bu konuşma dökümünü Markdown olarak indir",
+  "Download this conversation transcript as JSON": "Bu konuşma dökümünü JSON olarak indir"
 }

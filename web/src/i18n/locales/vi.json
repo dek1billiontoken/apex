@@ -3381,5 +3381,21 @@
   "… {count} errors in total": "… tổng cộng {count} lỗi",
   "…{count} in total": "…tổng cộng {count} mục",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ Chọn · Enter Xác nhận · Esc Đóng",
-  "✕ Failed": "✕ Thất bại"
+  "✕ Failed": "✕ Thất bại",
+  "Export Markdown (.md)": "Xuất Markdown (.md)",
+  "Export JSON (.json)": "Xuất JSON (.json)",
+  "Open APEX Lite": "Mở APEX Lite",
+  "View findings": "Xem phát hiện",
+  "Exported conversation as Markdown": "Đã xuất cuộc trò chuyện dưới dạng Markdown",
+  "Exported conversation as JSON": "Đã xuất cuộc trò chuyện dưới dạng JSON",
+  "Search chats...": "Tìm cuộc trò chuyện...",
+  "Search conversations": "Tìm kiếm hội thoại",
+  "Show running only": "Chỉ hiển thị đang chạy",
+  "Type a message, / for commands, @ to reference records": "Nhập tin nhắn, / cho lệnh, @ để tham chiếu bản ghi",
+  "Ask a side question without interrupting the active run": "Hỏi câu hỏi phụ mà không làm gián đoạn tác vụ",
+  "Review active target scope and authorization boundaries": "Xem lại phạm vi mục tiêu và ranh giới ủy quyền",
+  "Draft a structured security finding summary from this chat": "Soạn tóm tắt phát hiện bảo mật có cấu trúc từ cuộc trò chuyện",
+  "Recap key observations, evidence, and next steps": "Tóm tắt quan sát chính, bằng chứng và bước tiếp theo",
+  "Download this conversation transcript as Markdown": "Tải bản ghi cuộc trò chuyện dạng Markdown",
+  "Download this conversation transcript as JSON": "Tải bản ghi cuộc trò chuyện dạng JSON"
 }
