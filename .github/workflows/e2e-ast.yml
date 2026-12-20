@@ -1,0 +1,120 @@
+name: E2E AST Benchmark
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "docker-compose.e2e-ast.yml"
+      - "scripts/verify-apex-ast.sh"
+      - "scripts/benchmark/**"
+      - ".github/workflows/e2e-ast.yml"
+      - "crates/apex-evidence-verify/**"
+      - "crates/apex-llmrec/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "docker-compose.e2e-ast.yml"
+      - "scripts/verify-apex-ast.sh"
+      - "scripts/benchmark/**"
+      - ".github/workflows/e2e-ast.yml"
+      - "crates/apex-evidence-verify/**"
+      - "crates/apex-llmrec/**"
+  workflow_dispatch:
+    inputs:
+      run_live_benchmark:
+        description: "Run live Docker Compose APEX <-> AST benchmark (requires AST image access)"
+        required: false
+        type: boolean
+        default: false
+      ast_image:
+        description: "AST container image reference"
+        required: false
+        type: string
+        default: "dek1billiontoken/ast:local"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-harness-validate:
+    name: E2E AST Harness Validation
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate verify-apex-ast.sh syntax
+        run: bash -n scripts/verify-apex-ast.sh
+
+      - name: Validate ground-truth JSON manifest
+        run: |
+          python3 - << 'EOF'
+          import json
+          with open("scripts/benchmark/ground_truth/ast-v1.json", "r", encoding="utf-8") as fh:
+              data = json.load(fh)
+          assert isinstance(data.get("corpus"), str) and data["corpus"], "corpus required"
+          assert isinstance(data.get("version"), str) and data["version"], "version required"
+          findings = data.get("findings")
+          assert isinstance(findings, list) and len(findings) >= 1, "at least one finding required"
+          for item in findings:
+              for key in ("id", "title", "cwe", "classes", "components", "severity"):
+                  assert key in item and item[key], f"missing {key} in finding"
+          print(f"Validated {len(findings)} AST ground-truth findings.")
+          EOF
+
+      - name: Validate E2E workflow and Compose overlay YAML
+        run: |
+          python3 -c "import yaml" 2>/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml)
+          python3 -c "import yaml; yaml.safe_load(open('.github/workflows/e2e-ast.yml')); yaml.safe_load(open('docker-compose.e2e-ast.yml'))"
+
+      - name: Validate merged Docker Compose E2E configuration
+        env:
+          POSTGRES_PASSWORD: ci-placeholder-password
+          APEX_RUNNER_TOKEN: ci-placeholder-runner-token
+          AST_IMAGE: dek1billiontoken/ast:local
+        run: docker compose -f docker-compose.yml -f docker-compose.e2e-ast.yml config -q
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run evidence verifier and LLM replay tests
+        run: cargo test -p apex-evidence-verify -p apex-llmrec
+
+  e2e-ast-live:
+    name: Live APEX <-> AST Benchmark
+    if: github.event_name == 'workflow_dispatch' && inputs.run_live_benchmark == true
+    needs: e2e-harness-validate
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: e2e-ast-ci-password
+      APEX_RUNNER_TOKEN: e2e-ast-ci-runner-token
+      AST_IMAGE: ${{ inputs.ast_image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start isolated APEX + AST stack
+        run: docker compose -f docker-compose.yml -f docker-compose.e2e-ast.yml up -d --build
+
+      - name: Run APEX <-> AST verification harness
+        run: bash scripts/verify-apex-ast.sh
+
+      - name: Tear down E2E stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.e2e-ast.yml down -v --remove-orphans
