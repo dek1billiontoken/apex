@@ -18,6 +18,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { openSSE } from "@/lib/api";
+import { apiFetch } from "@/lib/api-fetch";
+import type { SSEStream } from "@/lib/sse";
 import {
   buildLiteExportUrl,
   formatMicroUsd,
@@ -59,11 +62,11 @@ export default function LiteConsolePage() {
   const [budgetAlert, setBudgetAlert] = useState<string>("ok");
   const [llmSummary, setLlmSummary] = useState<string | null>(null);
 
-  const esRef = useRef<EventSource | null>(null);
+  const esRef = useRef<SSEStream | null>(null);
 
   const loadReady = useCallback(async () => {
     try {
-      const res = await fetch("/api/ready");
+      const res = await apiFetch("/api/ready");
       const data = (await res.json()) as LiteReadyResponse;
       setReady(data);
     } catch {
@@ -73,7 +76,7 @@ export default function LiteConsolePage() {
 
   const loadTasks = useCallback(async () => {
     try {
-      const res = await fetch("/api/tasks");
+      const res = await apiFetch("/api/tasks");
       if (!res.ok) return;
       const data = (await res.json()) as { tasks?: LiteTask[] };
       const list = Array.isArray(data.tasks) ? data.tasks : [];
@@ -90,7 +93,7 @@ export default function LiteConsolePage() {
       return;
     }
     try {
-      const res = await fetch(`/api/tasks/${taskId}/findings`);
+      const res = await apiFetch(`/api/tasks/${taskId}/findings`);
       if (!res.ok) return;
       const data = (await res.json()) as { findings?: LiteFinding[] };
       const list = Array.isArray(data.findings) ? data.findings : [];
@@ -116,7 +119,7 @@ export default function LiteConsolePage() {
       esRef.current = null;
     }
 
-    const es = new EventSource(`/api/tasks/${selectedTaskId}/events`);
+    const es = openSSE(`/api/tasks/${selectedTaskId}/events`);
     esRef.current = es;
     es.onopen = () => setSseConnected(true);
     es.onerror = () => setSseConnected(false);
@@ -153,7 +156,7 @@ export default function LiteConsolePage() {
     setBusy(true);
     setStatusMessage(null);
     try {
-      const createRes = await fetch("/api/tasks", {
+      const createRes = await apiFetch("/api/tasks", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: name.trim() || "lite-audit", goal: goal.trim() }),
@@ -169,13 +172,13 @@ export default function LiteConsolePage() {
         return;
       }
 
-      await fetch(`/api/tasks/${taskId}/scope`, {
+      await apiFetch(`/api/tasks/${taskId}/scope`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: "url", value: target.trim(), note: "lite-console" }),
       });
 
-      const runRes = await fetch(`/api/tasks/${taskId}/run`, { method: "POST" });
+      const runRes = await apiFetch(`/api/tasks/${taskId}/run`, { method: "POST" });
       if (!runRes.ok && runRes.status !== 202) {
         setStatusMessage(`Created task #${taskId}, but failed to start runner (HTTP ${runRes.status})`);
       } else {
@@ -195,7 +198,7 @@ export default function LiteConsolePage() {
     setBusy(true);
     setStatusMessage(null);
     try {
-      const res = await fetch(`/api/tasks/${selectedTaskId}/import/reddog`, {
+      const res = await apiFetch(`/api/tasks/${selectedTaskId}/import/reddog`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: reddogText,
@@ -393,7 +396,7 @@ export default function LiteConsolePage() {
                   variant="outline"
                   disabled={busy}
                   onClick={async () => {
-                    await fetch(`/api/tasks/${selectedTaskId}/run`, { method: "POST" });
+                    await apiFetch(`/api/tasks/${selectedTaskId}/run`, { method: "POST" });
                     setStatusMessage(`Triggered verification run for task #${selectedTaskId}.`);
                   }}
                 >
