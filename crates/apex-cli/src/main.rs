@@ -1,5 +1,6 @@
 #[allow(dead_code)]
 mod events;
+mod run;
 mod scan;
 
 use serde::Serialize;
@@ -367,6 +368,9 @@ async fn main() -> ExitCode {
     run_exec_shim_if_requested(&raw_args);
     if raw_args.get(1).map(|s| s.as_str()) == Some("scan") {
         return scan::run_cli(&raw_args[1..]).await;
+    }
+    if raw_args.get(1).map(|s| s.as_str()) == Some("run") {
+        return run::run_cli(&raw_args[1..]).await;
     }
     seal_process_env();
 
