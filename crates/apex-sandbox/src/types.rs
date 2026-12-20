@@ -17,6 +17,9 @@ pub const ENV_RUNNER_BACKEND: &str = "APEX_RUNNER_BACKEND";
 
 pub const BACKEND_DOCKER: &str = "docker";
 pub const BACKEND_KUBERNETES: &str = "kubernetes";
+pub const BACKEND_BWRAP: &str = "bwrap";
+pub const ENV_SANDBOX_BACKEND: &str = "APEX_SANDBOX_BACKEND";
+pub const ENV_BWRAP_BIN: &str = "APEX_BWRAP_BIN";
 
 pub const DEFAULT_RUNNER_URL: &str = "http://apex-runner:8789";
 pub const DEFAULT_RUNNER_ADDR: &str = ":8789";
