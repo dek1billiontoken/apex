@@ -3381,5 +3381,14 @@
   "… {count} errors in total": "… toplam {count} hata",
   "…{count} in total": "…toplam {count}",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ Seç · Enter Onayla · Esc Kapat",
-  "✕ Failed": "✕ Başarısız"
+  "✕ Failed": "✕ Başarısız",
+  "Export Markdown (.md)": "Markdown olarak dışa aktar (.md)",
+  "Export JSON (.json)": "JSON olarak dışa aktar (.json)",
+  "Open APEX Lite": "APEX Lite'ı aç",
+  "View findings": "Bulguları görüntüle",
+  "Exported conversation as Markdown": "Konuşma Markdown olarak dışa aktarıldı",
+  "Exported conversation as JSON": "Konuşma JSON olarak dışa aktarıldı",
+  "Search chats...": "Sohbetlerde ara...",
+  "Search conversations": "Konuşmaları ara",
+  "Show running only": "Yalnızca çalışanları göster"
 }

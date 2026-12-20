@@ -3381,5 +3381,14 @@
   "… {count} errors in total": "…共 {count} 个错误",
   "…{count} in total": "…共 {count} 项",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ 选择 · Enter 确认 · Esc 关闭",
-  "✕ Failed": "✕ 失败"
+  "✕ Failed": "✕ 失败",
+  "Export Markdown (.md)": "导出为 Markdown (.md)",
+  "Export JSON (.json)": "导出为 JSON (.json)",
+  "Open APEX Lite": "打开 APEX Lite",
+  "View findings": "查看漏洞发现",
+  "Exported conversation as Markdown": "已将对话导出为 Markdown",
+  "Exported conversation as JSON": "已将对话导出为 JSON",
+  "Search chats...": "搜索对话...",
+  "Search conversations": "搜索会话",
+  "Show running only": "仅显示运行中"
 }

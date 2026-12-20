@@ -3381,5 +3381,14 @@
   "… {count} errors in total": "… รวม {count} ข้อผิดพลาด",
   "…{count} in total": "…รวม {count} รายการ",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ เลือก · Enter ยืนยัน · Esc ปิด",
-  "✕ Failed": "✕ ล้มเหลว"
+  "✕ Failed": "✕ ล้มเหลว",
+  "Export Markdown (.md)": "ส่งออกเป็น Markdown (.md)",
+  "Export JSON (.json)": "ส่งออกเป็น JSON (.json)",
+  "Open APEX Lite": "เปิด APEX Lite",
+  "View findings": "ดูรายการช่องโหว่",
+  "Exported conversation as Markdown": "ส่งออกแชทเป็น Markdown แล้ว",
+  "Exported conversation as JSON": "ส่งออกแชทเป็น JSON แล้ว",
+  "Search chats...": "ค้นหาแชท...",
+  "Search conversations": "ค้นหาการสนทนา",
+  "Show running only": "แสดงเฉพาะที่กำลังทำงาน"
 }

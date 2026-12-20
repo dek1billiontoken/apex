@@ -3381,5 +3381,14 @@
   "… {count} errors in total": "… tổng cộng {count} lỗi",
   "…{count} in total": "…tổng cộng {count} mục",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ Chọn · Enter Xác nhận · Esc Đóng",
-  "✕ Failed": "✕ Thất bại"
+  "✕ Failed": "✕ Thất bại",
+  "Export Markdown (.md)": "Xuất Markdown (.md)",
+  "Export JSON (.json)": "Xuất JSON (.json)",
+  "Open APEX Lite": "Mở APEX Lite",
+  "View findings": "Xem phát hiện",
+  "Exported conversation as Markdown": "Đã xuất cuộc trò chuyện dưới dạng Markdown",
+  "Exported conversation as JSON": "Đã xuất cuộc trò chuyện dưới dạng JSON",
+  "Search chats...": "Tìm cuộc trò chuyện...",
+  "Search conversations": "Tìm kiếm hội thoại",
+  "Show running only": "Chỉ hiển thị đang chạy"
 }
