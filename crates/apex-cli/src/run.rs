@@ -8,6 +8,7 @@ use reqwest::Client;
 use serde_json::{json, Value};
 
 use crate::events::{CliEvent, HeadlessRenderer};
+use crate::tui::TuiDashboard;
 
 pub const EXIT_OK: u8 = 0;
 pub const EXIT_ERROR: u8 = 1;
@@ -25,6 +26,7 @@ pub struct RunArgs {
     pub exit_on_severity: String,
     pub timeout_secs: u64,
     pub turbo: bool,
+    pub tui: bool,
 }
 
 fn severity_rank(s: &str) -> u8 {
@@ -53,6 +55,7 @@ pub fn parse_run_args(args: &[String]) -> Result<Option<RunArgs>, String> {
     let mut exit_on_severity = "high".to_string();
     let mut timeout_secs: u64 = 1800;
     let mut turbo = false;
+    let mut tui = false;
 
     let mut i = 1; // args[0] == "run"
     while i < args.len() {
@@ -102,6 +105,7 @@ pub fn parse_run_args(args: &[String]) -> Result<Option<RunArgs>, String> {
                     .map_err(|_| format!("invalid --timeout: {raw}"))?;
             }
             "--turbo" => turbo = true,
+            "--tui" => tui = true,
             other if other.starts_with('-') => {
                 return Err(format!("unknown flag: {other}"));
             }
@@ -138,6 +142,7 @@ pub fn parse_run_args(args: &[String]) -> Result<Option<RunArgs>, String> {
         exit_on_severity,
         timeout_secs,
         turbo,
+        tui,
     }))
 }
 
@@ -154,13 +159,26 @@ fn print_help() {
          \x20 --quiet                     Suppress non-terminal output\n\
          \x20 --exit-on-severity <LEVEL>  critical|high|medium|low|none (default: high)\n\
          \x20 --timeout <SECS>            Max wait seconds (default: 1800)\n\
-         \x20 --turbo                     Enable audited Turbo mode\n"
+         \x20 --turbo                     Enable audited Turbo mode\n\
+         \x20 --tui                       Render live ANSI terminal dashboard\n"
     );
 }
 
-fn emit(renderer: HeadlessRenderer, ev: &CliEvent) {
-    if let Some(line) = renderer.format_line(ev) {
-        println!("{line}");
+struct RunEmitter {
+    renderer: HeadlessRenderer,
+    tui: Option<TuiDashboard>,
+}
+
+impl RunEmitter {
+    fn emit(&mut self, ev: &CliEvent) {
+        if let Some(ref mut dash) = self.tui {
+            dash.apply(ev);
+            print!("\x1b[2J\x1b[H{}", dash.render_frame());
+            return;
+        }
+        if let Some(line) = self.renderer.format_line(ev) {
+            println!("{line}");
+        }
     }
 }
 
@@ -174,9 +192,16 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         }
     };
 
-    let renderer = HeadlessRenderer {
-        json_events: parsed.json_events,
-        quiet: parsed.quiet,
+    let mut emitter = RunEmitter {
+        renderer: HeadlessRenderer {
+            json_events: parsed.json_events,
+            quiet: parsed.quiet,
+        },
+        tui: if parsed.tui && !parsed.json_events && !parsed.quiet {
+            Some(TuiDashboard::default())
+        } else {
+            None
+        },
     };
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
@@ -197,9 +222,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         Ok(resp) if resp.status().is_success() => match resp.json().await {
             Ok(v) => v,
             Err(e) => {
-                emit(
-                    renderer,
-                    &CliEvent::Error {
+                emitter.emit(&CliEvent::Error {
                         message: format!("invalid create-task JSON: {e}"),
                         retryable: false,
                         ts: String::new(),
@@ -209,9 +232,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
             }
         },
         Ok(resp) => {
-            emit(
-                renderer,
-                &CliEvent::Error {
+            emitter.emit(&CliEvent::Error {
                     message: format!("create-task HTTP {}", resp.status()),
                     retryable: false,
                     ts: String::new(),
@@ -220,9 +241,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_ERROR);
         }
         Err(e) => {
-            emit(
-                renderer,
-                &CliEvent::Error {
+            emitter.emit(&CliEvent::Error {
                     message: format!("failed to reach APEX server: {e}"),
                     retryable: true,
                     ts: String::new(),
@@ -251,9 +270,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         let _ = sreq.send().await;
     }
 
-    emit(
-        renderer,
-        &CliEvent::SessionStarted {
+    emitter.emit(&CliEvent::SessionStarted {
             task_id,
             scope: parsed.scope.clone(),
             mode: "remote".to_string(),
@@ -277,9 +294,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
                     .to_string();
                 if st != final_status {
                     final_status = st.clone();
-                    emit(
-                        renderer,
-                        &CliEvent::Status {
+                    emitter.emit(&CliEvent::Status {
                             task_id,
                             state: st.clone(),
                             detail: None,
@@ -328,9 +343,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         EXIT_ERROR
     };
 
-    emit(
-        renderer,
-        &CliEvent::Done {
+    emitter.emit(&CliEvent::Done {
             task_id,
             status: final_status,
             findings_count: findings.len(),
@@ -371,5 +384,27 @@ mod tests {
         assert!(parsed.json_events);
         assert_eq!(parsed.exit_on_severity, "medium");
         assert_eq!(parsed.goal, "test lab");
+    }
+}
+
+#[cfg(test)]
+mod tui_flag_tests {
+    use super::*;
+
+    #[test]
+    fn parse_run_args_accepts_tui_flag() {
+        let args: Vec<String> = vec![
+            "run",
+            "--scope",
+            "https://staging.example",
+            "--authorized",
+            "--tui",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let parsed = parse_run_args(&args).expect("parse ok").expect("some");
+        assert!(parsed.tui);
+        assert!(parsed.authorized);
     }
 }
