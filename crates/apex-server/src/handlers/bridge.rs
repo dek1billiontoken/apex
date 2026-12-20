@@ -2,7 +2,6 @@
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -39,7 +38,7 @@ pub async fn import_reddog_report(
     Path(task_id): Path<i64>,
     Query(q): Query<ReddogImportQuery>,
     body: Bytes,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<Json<Value>> {
     if task_id <= 0 {
         return Err(ApiError::bad_request("invalid task id"));
     }
@@ -64,8 +63,8 @@ pub async fn import_reddog_report(
     };
     let plan = build_import_plan(&findings, &opts);
 
-    Ok(ok_json(json!({
+    ok_json(json!({
         "task_id": task_id,
         "plan": plan,
-    })))
+    }))
 }
