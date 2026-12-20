@@ -9,6 +9,7 @@ use crate::chatbridge_api;
 use crate::chatupload;
 use crate::conversations;
 use crate::handlers::{
+    chatbridge_webhooks,
     agents, assets, bridge, chat, coverage_frontier, exploration, intercept, llm, memory, security,
     settings, source_surface, tasks, traffic, workspace,
 };
