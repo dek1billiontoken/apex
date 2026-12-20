@@ -418,6 +418,17 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         _ => "remote".to_string(),
     };
 
+    // Trigger autonomous execution on servers exposing `/api/tasks/{id}/run`
+    // (such as Embedded Lite Mode). Non-2xx responses like 404/405 are ignored
+    // for Full Mode servers that auto-start tasks on creation.
+    if task_id > 0 {
+        let mut rreq = client.post(format!("{base}/api/tasks/{task_id}/run"));
+        if let Some(tok) = &parsed.token {
+            rreq = rreq.bearer_auth(tok);
+        }
+        let _ = rreq.send().await;
+    }
+
     emitter.emit(&CliEvent::SessionStarted {
             task_id,
             scope: parsed.scope.clone(),
