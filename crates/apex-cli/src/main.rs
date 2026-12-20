@@ -51,6 +51,8 @@ Subcommands:
 Flags:
   -addr string
         HTTP listen address (default \"127.0.0.1:8787\")
+  -lite
+        run in Embedded Lite Mode backed by SQLite (zero PostgreSQL required; env APEX_MODE=lite)
   -data string
         runtime data directory: traffic index, task files, transcripts (default: data/ next to the executable)
   -proxy string
@@ -108,6 +110,7 @@ pub struct CliArgs {
     pub shared_browser: bool,
     pub shared_browser_lock_timeout: Duration,
     pub dev_no_isolation: bool,
+    pub lite: bool,
     pub rotate_secrets: bool,
     pub rotate_old_secret_file: String,
     pub rotate_new_secret_file: String,
@@ -132,6 +135,7 @@ impl Default for CliArgs {
                 DEFAULT_SHARED_BROWSER_LOCK_TIMEOUT,
             ),
             dev_no_isolation: false,
+            lite: false,
             rotate_secrets: false,
             rotate_old_secret_file: String::new(),
             rotate_new_secret_file: String::new(),
@@ -238,6 +242,9 @@ pub fn parse_args(args: &[String]) -> Result<CliArgs, String> {
             }
             "-export-egress-guard-tasks" | "--export-egress-guard-tasks" => {
                 cfg.export_egress_guard_tasks = take_val(&mut i, flag, inline)?;
+            }
+            "-lite" | "--lite" => {
+                cfg.lite = parse_bool_flag(inline, flag)?;
             }
             "-version" | "--version" | "-v" => {
                 cfg.show_version = parse_bool_flag(inline, flag)?;
@@ -410,6 +417,10 @@ async fn main() -> ExitCode {
     set_build_info(VERSION, option_env!("APEX_BUILD_COMMIT").unwrap_or(""));
     print_banner(&cfg.addr);
     start_log_capture();
+
+    if cfg.lite || apex_config::runtime_mode() == apex_config::Mode::Lite {
+        return run_lite_server(&cfg).await;
+    }
 
     let cfg_path = abs_path(apex_config::path());
     let cfg_found = cfg_path.exists();
@@ -633,6 +644,64 @@ async fn main() -> ExitCode {
     if serve_res.is_err() || drain_res.is_err() {
         return ExitCode::from(1);
     }
+    ExitCode::SUCCESS
+}
+
+async fn run_lite_server(cfg: &CliArgs) -> ExitCode {
+    let sqlite_path = apex_config::sqlite_path(&cfg.data_dir);
+    let sqlite_display = sqlite_path.display().to_string();
+    let db = if sqlite_path.as_os_str() == ":memory:" {
+        apex_db::sqlite::SqliteDB::open_in_memory()
+    } else {
+        apex_db::sqlite::SqliteDB::open(&sqlite_path)
+    };
+    let db = match db {
+        Ok(d) => d,
+        Err(e) => {
+            error!(path = %sqlite_display, err = %e, "[lite] failed to open SQLite database");
+            return ExitCode::from(1);
+        }
+    };
+
+    let sandbox_backend = env::var("APEX_SANDBOX_BACKEND")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "bwrap".to_string());
+
+    let state = Arc::new(apex_server::lite_server::LiteServerState::new(
+        db,
+        sqlite_display.clone(),
+        sandbox_backend.clone(),
+    ));
+    let app = apex_server::lite_server::build_router(state);
+
+    let bind_addr = normalize_listen_addr(&cfg.addr);
+    let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            error!(addr = %bind_addr, err = %e, "[lite] bind HTTP listener failed");
+            return ExitCode::from(1);
+        }
+    };
+
+    info!(
+        version = VERSION,
+        mode = "lite",
+        addr = %cfg.addr,
+        sqlite = %sqlite_display,
+        sandbox_backend = %sandbox_backend,
+        "APEX Embedded Lite Mode listening (zero PostgreSQL)"
+    );
+
+    if let Err(e) = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+    {
+        error!(err = %e, "[lite] http serve failed");
+        return ExitCode::from(1);
+    }
+    info!("[lite] shut down cleanly");
     ExitCode::SUCCESS
 }
 
@@ -956,6 +1025,16 @@ mod tests {
                 "normalized addr {norm:?} from {raw:?} should parse as SocketAddr"
             );
         }
+    }
+
+    #[test]
+    fn parse_args_lite_flag() {
+        let cfg = parse_args(&s(&["apex", "--lite", "-addr", ":8787"])).expect("--lite");
+        assert!(cfg.lite);
+        assert_eq!(cfg.addr, "0.0.0.0:8787");
+
+        let cfg_off = parse_args(&s(&["apex", "-lite=false"])).expect("-lite=false");
+        assert!(!cfg_off.lite);
     }
 
     #[test]

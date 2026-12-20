@@ -65,7 +65,7 @@ pub struct SqliteDB {
     conn: Arc<Mutex<Connection>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LiteTask {
     pub id: i64,
     pub name: String,
@@ -73,7 +73,7 @@ pub struct LiteTask {
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LiteFinding {
     pub id: i64,
     pub task_id: i64,
@@ -226,6 +226,64 @@ impl SqliteDB {
              FROM findings WHERE task_id = ?1 ORDER BY id ASC",
         )?;
         let iter = stmt.query_map(params![task_id], |r| {
+            Ok(LiteFinding {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                name: r.get(2)?,
+                severity: r.get(3)?,
+                verification_status: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in iter {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_tasks(&self) -> rusqlite::Result<Vec<LiteTask>> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt =
+            guard.prepare("SELECT id, name, goal, status FROM tasks ORDER BY id DESC")?;
+        let iter = stmt.query_map([], |r| {
+            Ok(LiteTask {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                goal: r.get(2)?,
+                status: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in iter {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_task(&self, task_id: i64) -> rusqlite::Result<Option<LiteTask>> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt =
+            guard.prepare("SELECT id, name, goal, status FROM tasks WHERE id = ?1")?;
+        let mut rows = stmt.query(params![task_id])?;
+        if let Some(r) = rows.next()? {
+            Ok(Some(LiteTask {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                goal: r.get(2)?,
+                status: r.get(3)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn list_all_findings(&self) -> rusqlite::Result<Vec<LiteFinding>> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = guard.prepare(
+            "SELECT id, task_id, name, severity, verification_status
+             FROM findings ORDER BY id ASC",
+        )?;
+        let iter = stmt.query_map([], |r| {
             Ok(LiteFinding {
                 id: r.get(0)?,
                 task_id: r.get(1)?,

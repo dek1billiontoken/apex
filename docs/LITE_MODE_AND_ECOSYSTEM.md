@@ -7,8 +7,16 @@ This guide covers the capabilities added across the 6 engineering tracks in APEX
 Run APEX locally with embedded SQLite (`WAL`, `busy_timeout=5000`, `foreign_keys=ON`) and Bubblewrap (`bwrap`) sandboxing:
 
 ```bash
+# Option A: One-command launcher
 ./scripts/run-lite.sh
+
+# Option B: Direct CLI boot (zero PostgreSQL)
+apex --lite -addr 127.0.0.1:8787
+# or
+APEX_MODE=lite apex -addr 127.0.0.1:8787
 ```
+
+Lite Mode boots `apex_server::lite_server` directly over `SqliteDB` and exposes `/api/ready`, `/api/tasks`, `/api/tasks/{id}/scope`, `/api/tasks/{id}/findings`, `/api/tasks/{id}/import/reddog`, `/api/exploration/findings`, and `/api/exploration/findings/export` (supporting `json`, `csv`, `md-single`, `sarif`, `sarif-evidence`, `redguard-json`, `defectdojo`, and `jira`).
 
 Environment variables:
 - `APEX_MODE=lite` (default: `full`)
