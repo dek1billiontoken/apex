@@ -1,3 +1,4 @@
+pub mod sqlite;
 pub mod activity_outbox;
 pub mod asset_dsl;
 pub mod asset_intercept;

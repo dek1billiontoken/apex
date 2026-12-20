@@ -10,6 +10,7 @@ path = "src/lib.rs"
 [dependencies]
 apex-config = { path = "../apex-config" }
 apex-llmpolicy = { path = "../apex-llmpolicy" }
+rusqlite.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 serde.workspace = true
