@@ -2,13 +2,16 @@
   "name": "apex-mcp-rea",
   "private": true,
   "version": "1.0.0",
-  "dependencies": { "rea-agents": "6.8.0" },
+  "dependencies": {
+    "rea-agents": "6.8.0"
+  },
   "overrides": {
     "cross-spawn": "^7.1.2",
     "glob": "^14.0.6",
     "isomorphic-git": "^1.38.8",
     "minimatch": "^11.0.8",
     "ws": "^8.23.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.6",
+    "semver": "7.8.6"
   }
 }

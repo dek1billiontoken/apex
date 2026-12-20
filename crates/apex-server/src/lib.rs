@@ -49,6 +49,7 @@ pub mod handlers;
 pub mod intercept_db;
 pub mod isolation;
 pub mod killswitch;
+pub mod lite_runner;
 pub mod lite_server;
 pub mod login_limit;
 pub mod logsink;
