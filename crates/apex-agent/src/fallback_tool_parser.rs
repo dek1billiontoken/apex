@@ -303,3 +303,21 @@ fn collect_xml_spans(s: &str, untrusted: &[(usize, usize)], out: &mut Vec<Candid
         }
     }
 }
+
+impl FallbackParseResult {
+    /// Number of malformed or allowlist-rejected tool call attempts in this turn
+    /// (suitable for feeding into `apex_llmpool::RoleRouteContext::parse_error_count`).
+    pub fn parse_error_count(&self) -> u32 {
+        self.rejected.len().min(u32::MAX as usize) as u32
+    }
+
+    /// Returns `true` when rejected tool-call attempts meet or exceed a non-zero escalation threshold.
+    pub fn should_escalate(&self, threshold: u32) -> bool {
+        threshold > 0 && self.parse_error_count() >= threshold
+    }
+
+    /// Number of valid, allowlist-approved tool calls extracted in this turn.
+    pub fn accepted_count(&self) -> usize {
+        self.calls.len()
+    }
+}
