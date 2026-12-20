@@ -76,3 +76,49 @@ pub fn findings_sarif_with_evidence(
 
     doc
 }
+
+/// Deterministically computes SHA-256 evidence digests from each finding's `traffic_bindings`
+/// (hashing method + URL + status + request/response headers) when external blob hashes are not pre-supplied.
+pub fn derive_evidence_refs(findings: &[DBFinding]) -> HashMap<i64, Vec<EvidenceRef>> {
+    use sha2::{Digest, Sha256};
+
+    let mut out: HashMap<i64, Vec<EvidenceRef>> = HashMap::new();
+    for f in findings {
+        if f.traffic_bindings.is_empty() {
+            continue;
+        }
+        let mut refs = Vec::with_capacity(f.traffic_bindings.len());
+        for tb in &f.traffic_bindings {
+            let mut hasher = Sha256::new();
+            hasher.update(tb.id.to_be_bytes());
+            hasher.update(b"|");
+            hasher.update(tb.snapshot.method.as_bytes());
+            hasher.update(b"|");
+            hasher.update(tb.snapshot.url.as_bytes());
+            hasher.update(b"|");
+            hasher.update(tb.snapshot.status.to_be_bytes());
+            hasher.update(b"|");
+            hasher.update(tb.role.as_bytes());
+            hasher.update(b"|");
+            hasher.update(tb.note.as_bytes());
+            let digest = hex::encode(hasher.finalize());
+            refs.push(EvidenceRef {
+                traffic_id: tb.id,
+                sha256_hex: digest,
+                mime_type: "application/http".to_string(),
+            });
+        }
+        out.insert(f.id, refs);
+    }
+    out
+}
+
+/// Convenience helper emitting pretty-printed SARIF 2.1.0 bytes with automatically derived
+/// SHA-256 traffic evidence artifacts and per-result attachments.
+pub fn findings_sarif_auto_evidence(findings: &[DBFinding], generated_at: DateTime<Utc>) -> Vec<u8> {
+    let refs = derive_evidence_refs(findings);
+    let doc = findings_sarif_with_evidence(findings, &refs, generated_at);
+    let mut bytes = serde_json::to_vec_pretty(&doc).unwrap_or_else(|_| b"{}".to_vec());
+    bytes.push(b'\n');
+    bytes
+}

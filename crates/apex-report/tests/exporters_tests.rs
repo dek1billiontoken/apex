@@ -69,3 +69,31 @@ fn defectdojo_and_jira_exporters_map_fields_cleanly() {
         .iter()
         .any(|v| v == "apex-fp:7"));
 }
+
+#[test]
+fn sarif_auto_evidence_derives_deterministic_sha256_from_traffic_bindings() {
+    let mut f = sample_finding();
+    f.traffic_bindings.clear();
+    f.traffic_bindings.push(apex_support::db::TrafficBinding {
+        id: 901,
+        role: "poc".to_string(),
+        note: "SQLi cookie proof".to_string(),
+        snapshot: apex_support::db::TrafficSnapshot {
+            method: "GET".to_string(),
+            url: "https://target.example/api/cookie-lookup".to_string(),
+            status: 200,
+        },
+    });
+    let bytes1 = apex_report::evidence_sarif::findings_sarif_auto_evidence(&[f.clone()], Utc::now());
+    let bytes2 = apex_report::evidence_sarif::findings_sarif_auto_evidence(&[f], Utc::now());
+    let v1: serde_json::Value = serde_json::from_slice(&bytes1).expect("valid sarif json");
+    let v2: serde_json::Value = serde_json::from_slice(&bytes2).expect("valid sarif json");
+    let h1 = v1["runs"][0]["artifacts"][0]["hashes"]["sha-256"].as_str().unwrap();
+    let h2 = v2["runs"][0]["artifacts"][0]["hashes"]["sha-256"].as_str().unwrap();
+    assert_eq!(h1.len(), 64);
+    assert_eq!(h1, h2);
+    assert_eq!(
+        v1["runs"][0]["results"][0]["attachments"][0]["artifactLocation"]["uri"],
+        "evidence://traffic/901"
+    );
+}
