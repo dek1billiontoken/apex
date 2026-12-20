@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::{json, Value};
 
-use crate::events::{CliEvent, HeadlessRenderer};
+use crate::events::{CliEvent, HeadlessRenderer, SseDecoder, SseFrame};
 use crate::tui::TuiDashboard;
 
 pub const EXIT_OK: u8 = 0;
@@ -27,6 +27,126 @@ pub struct RunArgs {
     pub timeout_secs: u64,
     pub turbo: bool,
     pub tui: bool,
+}
+
+pub fn is_terminal_status(state: &str) -> bool {
+    matches!(
+        state.trim().to_ascii_lowercase().as_str(),
+        "done" | "completed" | "failed" | "stopped" | "cancelled"
+    )
+}
+
+/// Converts a decoded SSE frame from `/api/tasks/{id}/events` into a normalized [`CliEvent`].
+pub fn decode_sse_frame_to_cli_event(frame: &SseFrame, fallback_task_id: i64) -> Option<CliEvent> {
+    let raw = frame.data.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let ev_type = frame
+        .event
+        .as_deref()
+        .or_else(|| v.get("type").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let ts = v
+        .get("ts")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let tid = v
+        .get("task_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(fallback_task_id);
+
+    match ev_type.as_str() {
+        "snapshot" | "status" => {
+            let state = v
+                .get("state")
+                .or_else(|| v.get("status"))
+                .and_then(Value::as_str)?
+                .to_string();
+            let detail = v.get("detail").and_then(Value::as_str).map(String::from);
+            Some(CliEvent::Status {
+                task_id: tid,
+                state,
+                detail,
+                ts,
+            })
+        }
+        "finding" => {
+            let id = v.get("id").and_then(Value::as_i64).unwrap_or(0);
+            let severity = v
+                .get("severity")
+                .and_then(Value::as_str)
+                .unwrap_or("info")
+                .to_string();
+            let title = v
+                .get("name")
+                .or_else(|| v.get("title"))
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled finding")
+                .to_string();
+            let asset = v.get("asset").and_then(Value::as_str).map(String::from);
+            let cvss = v.get("cvss").and_then(Value::as_f64);
+            Some(CliEvent::Finding {
+                id,
+                severity,
+                title,
+                asset,
+                cvss,
+                ts,
+            })
+        }
+        "tool_call" | "tool" => {
+            let seq = v.get("seq").and_then(Value::as_i64).unwrap_or(0);
+            let tool = v
+                .get("tool")
+                .and_then(Value::as_str)
+                .unwrap_or("tool")
+                .to_string();
+            let args_preview = v
+                .get("args_preview")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let agent = v.get("agent").and_then(Value::as_str).map(String::from);
+            Some(CliEvent::ToolCall {
+                seq,
+                tool,
+                args_preview,
+                agent,
+                ts,
+            })
+        }
+        "scope_added" => {
+            let value = v.get("value").and_then(Value::as_str).unwrap_or("");
+            Some(CliEvent::Activity {
+                seq: 0,
+                task_id: tid,
+                agent: Some("lite".to_string()),
+                text: format!("scope added: {value}"),
+                data: v,
+                ts,
+            })
+        }
+        "reddog_imported" => {
+            let count = v
+                .get("findings_imported")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            Some(CliEvent::Activity {
+                seq: 0,
+                task_id: tid,
+                agent: Some("bridge".to_string()),
+                text: format!("imported {count} reddog findings"),
+                data: v,
+                ts,
+            })
+        }
+        _ => None,
+    }
 }
 
 pub fn extract_task_status(v: &Value) -> String {
@@ -308,7 +428,48 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
 
     let deadline = Instant::now() + Duration::from_secs(parsed.timeout_secs);
     let mut final_status = "running".to_string();
-    while Instant::now() < deadline {
+
+    // Prefer real-time SSE streaming from `/api/tasks/{id}/events` when available,
+    // and fall back cleanly to polling if SSE is unsupported or closes early.
+    let sse_client = Client::builder().build().unwrap_or_else(|_| Client::new());
+    let mut sreq = sse_client
+        .get(format!("{base}/api/tasks/{task_id}/events"))
+        .header("accept", "text/event-stream");
+    if let Some(tok) = &parsed.token {
+        sreq = sreq.bearer_auth(tok);
+    }
+    if let Ok(Ok(mut resp)) =
+        tokio::time::timeout(Duration::from_secs(5), sreq.send()).await
+    {
+        if resp.status().is_success() {
+            let mut decoder = SseDecoder::default();
+            let tokio_deadline = tokio::time::Instant::from_std(deadline);
+            while Instant::now() < deadline && !is_terminal_status(&final_status) {
+                match tokio::time::timeout_at(tokio_deadline, resp.chunk()).await {
+                    Ok(Ok(Some(bytes))) => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        for frame in decoder.push(&text) {
+                            if let Some(ev) = decode_sse_frame_to_cli_event(&frame, task_id) {
+                                if let CliEvent::Status { ref state, .. } = ev {
+                                    if *state == final_status {
+                                        continue;
+                                    }
+                                    final_status = state.clone();
+                                }
+                                emitter.emit(&ev);
+                                if is_terminal_status(&final_status) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    while Instant::now() < deadline && !is_terminal_status(&final_status) {
         let mut greq = client.get(format!("{base}/api/tasks/{task_id}"));
         if let Some(tok) = &parsed.token {
             greq = greq.bearer_auth(tok);
@@ -326,7 +487,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
                         },
                     );
                 }
-                if matches!(st.as_str(), "done" | "completed" | "failed" | "stopped" | "cancelled") {
+                if is_terminal_status(&st) {
                     break;
                 }
             }
@@ -446,5 +607,43 @@ mod tui_flag_tests {
         assert_eq!(arr.len(), 1);
         let wrapped = extract_findings_vec(&json!({"findings": [{"severity": "critical"}, {"severity": "low"}]}));
         assert_eq!(wrapped.len(), 2);
+    }
+
+    #[test]
+    fn decode_sse_frame_maps_snapshot_status_finding_and_terminal() {
+        let snap = SseFrame {
+            event: Some("snapshot".into()),
+            id: None,
+            data: r#"{"type":"snapshot","task_id":7,"state":"running","findings_count":0,"ts":"2026-01-01T00:00:00Z"}"#.into(),
+        };
+        let ev = decode_sse_frame_to_cli_event(&snap, 1).expect("snapshot event");
+        assert!(matches!(ev, CliEvent::Status { task_id: 7, ref state, .. } if state == "running"));
+
+        let finding = SseFrame {
+            event: Some("finding".into()),
+            id: None,
+            data: r#"{"type":"finding","task_id":7,"id":12,"name":"XSS in /search","severity":"high","ts":"2026-01-01T00:00:05Z"}"#.into(),
+        };
+        let fev = decode_sse_frame_to_cli_event(&finding, 7).expect("finding event");
+        assert!(matches!(fev, CliEvent::Finding { id: 12, ref severity, ref title, .. } if severity == "high" && title == "XSS in /search"));
+
+        let done = SseFrame {
+            event: Some("status".into()),
+            id: None,
+            data: r#"{"type":"status","task_id":7,"state":"completed"}"#.into(),
+        };
+        let dev = decode_sse_frame_to_cli_event(&done, 7).expect("status event");
+        if let CliEvent::Status { state, .. } = dev {
+            assert!(is_terminal_status(&state));
+        } else {
+            panic!("expected status event");
+        }
+
+        let invalid = SseFrame {
+            event: Some("finding".into()),
+            id: None,
+            data: "not-json".into(),
+        };
+        assert!(decode_sse_frame_to_cli_event(&invalid, 7).is_none());
     }
 }

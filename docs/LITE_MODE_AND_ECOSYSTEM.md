@@ -37,6 +37,7 @@ apex run \
   --exit-on-severity high
 ```
 - Exit codes: `0` (below threshold), `1` (runtime/config error), `2` (severity threshold breached).
+- Real-time SSE streaming from `GET /api/tasks/{id}/events` feeds live `status`, `finding`, `scope_added`, and `tool_call` events directly into `--tui` and `--json-events` (with automatic fallback to polling if SSE is unavailable).
 - Normalized `CliEvent` JSONL stream and `TuiDashboard` renderer live in `crates/apex-cli/src/{events.rs,tui.rs}`.
 
 ### Export & Red↔Blue Import (`apex export`, `apex import-reddog`)
