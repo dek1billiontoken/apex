@@ -92,6 +92,36 @@ impl SqliteDB {
         Self::init_conn(conn)
     }
 
+    /// Environment variable overriding the Lite Mode SQLite file path.
+    pub const ENV_SQLITE_PATH: &'static str = "APEX_SQLITE_PATH";
+    /// Default SQLite database path when `APEX_SQLITE_PATH` is unset.
+    pub const DEFAULT_SQLITE_PATH: &'static str = "data/apex-lite.db";
+
+    /// Resolves the Lite Mode SQLite path from `APEX_SQLITE_PATH` (or default `data/apex-lite.db`).
+    pub fn resolve_path_from_env() -> std::path::PathBuf {
+        match std::env::var(Self::ENV_SQLITE_PATH) {
+            Ok(v) if !v.trim().is_empty() => std::path::PathBuf::from(v.trim()),
+            _ => std::path::PathBuf::from(Self::DEFAULT_SQLITE_PATH),
+        }
+    }
+
+    /// Opens the Lite Mode SQLite database using `APEX_SQLITE_PATH` (supports `:memory:`).
+    pub fn open_from_env() -> rusqlite::Result<Self> {
+        let path = Self::resolve_path_from_env();
+        if path.as_os_str() == ":memory:" {
+            Self::open_in_memory()
+        } else {
+            Self::open(&path)
+        }
+    }
+
+    /// Executes a lightweight `SELECT 1` liveness probe and returns `Ok(true)` if healthy.
+    pub fn health_check(&self) -> rusqlite::Result<bool> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        let one: i64 = conn.query_row("SELECT 1", [], |row| row.get(0))?;
+        Ok(one == 1)
+    }
+
     /// Opens an in-memory SQLite Lite database (useful for tests and ephemeral CLI runs).
     pub fn open_in_memory() -> rusqlite::Result<Self> {
         let conn = Connection::open_in_memory()?;
