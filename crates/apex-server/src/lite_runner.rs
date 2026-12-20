@@ -213,12 +213,65 @@ pub async fn run_lite_task(st: Arc<LiteServerState>, task_id: i64) {
         }
     }
 
+    // Step 3: Verify any queued network targets imported from reddog SAST reports
+    let reddog_targets = st
+        .queued_reddog_targets
+        .lock()
+        .await
+        .remove(&task_id)
+        .unwrap_or_default();
+    let mut reddog_verified = 0usize;
+    for raw_target in reddog_targets.into_iter().take(25) {
+        let Some(url) = normalize_scope_url(&raw_target) else {
+            continue;
+        };
+        // Only probe targets that match an operator-approved scope prefix
+        let in_scope = scopes.iter().any(|s| {
+            normalize_scope_url(&s.value)
+                .map(|base| url.starts_with(&base))
+                .unwrap_or(false)
+        });
+        if !in_scope {
+            continue;
+        }
+        st.publish(json!({
+            "type": "tool_call",
+            "task_id": task_id,
+            "seq": seq,
+            "tool": "reddog_verify",
+            "args_preview": url,
+            "agent": "lite-runner",
+            "ts": chrono::Utc::now().to_rfc3339(),
+        }));
+        seq += 1;
+        if let Ok(resp) = client.get(&url).send().await {
+            reddog_verified += 1;
+            let status = resp.status();
+            if status.is_success() {
+                record_finding(
+                    &st,
+                    task_id,
+                    &format!("Reddog Target Reachable ({}) at {url}", status.as_u16()),
+                    "info",
+                    "verified",
+                    &format!(
+                        "Non-destructive HTTP GET verification confirmed {url} responds with HTTP {}.",
+                        status.as_u16()
+                    ),
+                    &url,
+                );
+            }
+        }
+    }
+
     let _ = st.db.update_task_status(task_id, "completed");
     st.publish(json!({
         "type": "status",
         "task_id": task_id,
         "state": "completed",
-        "detail": format!("lite autonomous runner finished ({targets_scanned} target(s) scanned)"),
+        "detail": format!(
+            "lite autonomous runner finished ({targets_scanned} target(s) scanned, {reddog_verified} reddog target(s) verified)"
+        ),
         "ts": chrono::Utc::now().to_rfc3339(),
     }));
 }

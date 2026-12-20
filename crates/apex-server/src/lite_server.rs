@@ -43,6 +43,7 @@ pub struct LiteServerState {
     pub sandbox_backend: String,
     pub events: broadcast::Sender<Value>,
     pub active_runs: Arc<Mutex<HashSet<i64>>>,
+    pub queued_reddog_targets: Arc<Mutex<HashMap<i64, Vec<String>>>>,
 }
 
 impl LiteServerState {
@@ -54,6 +55,7 @@ impl LiteServerState {
             sandbox_backend: sandbox_backend.into(),
             events,
             active_runs: Arc::new(Mutex::new(HashSet::new())),
+            queued_reddog_targets: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -537,15 +539,56 @@ async fn import_reddog(
         min_severity: q.min_severity.unwrap_or_else(|| "low".to_string()),
     };
     let plan = build_import_plan(&findings, &opts);
+    let mut persisted_findings = 0usize;
+    let mut queued_urls = Vec::new();
+    for target in &plan.targets {
+        let cve_suffix = if target.cve.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", target.cve.join(", "))
+        };
+        let summary = format!(
+            "Imported from reddog ({}): {} ({}){}",
+            target.scanner, target.normalized_location, target.location_kind, cve_suffix
+        );
+        if st
+            .db
+            .insert_finding(
+                task_id,
+                &target.title,
+                &target.severity,
+                "unverified",
+                &summary,
+            )
+            .is_ok()
+        {
+            persisted_findings += 1;
+        }
+        if target.location_kind == "network" && !target.normalized_location.is_empty() {
+            queued_urls.push(target.normalized_location.clone());
+        }
+    }
+    if !queued_urls.is_empty() {
+        st.queued_reddog_targets
+            .lock()
+            .await
+            .entry(task_id)
+            .or_default()
+            .extend(queued_urls.clone());
+    }
     st.publish(json!({
         "type": "reddog_imported",
         "task_id": task_id,
         "findings_imported": findings.len(),
+        "persisted_findings": persisted_findings,
+        "queued_network_targets": queued_urls.len(),
         "ts": chrono::Utc::now().to_rfc3339(),
     }));
 
     ok_json(json!({
         "task_id": task_id,
+        "persisted_findings": persisted_findings,
+        "queued_network_targets": queued_urls.len(),
         "plan": plan,
     }))
 }
