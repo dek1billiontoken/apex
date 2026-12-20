@@ -55,6 +55,7 @@ pub(crate) struct TaskContainers {
     pub proxy_id: String,
     pub net_name: String,
     pub scope_hash: String,
+    #[allow(dead_code)]
     pub cleanup_mu: Mutex<()>,
 }
 
