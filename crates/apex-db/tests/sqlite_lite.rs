@@ -26,3 +26,17 @@ fn sqlite_lite_store_roundtrip_and_reopen_idempotency() {
     assert_eq!(findings[0].name, "SQLi in /login");
     assert_eq!(findings[0].severity, "critical");
 }
+
+#[test]
+fn sqlite_lite_health_check_and_file_open() {
+    let tmp = std::env::temp_dir().join(format!(
+        "apex-lite-health-{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp);
+    let db = SqliteDB::open(&tmp).expect("open file sqlite");
+    assert!(db.health_check().expect("health check"));
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(format!("{}-wal", tmp.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", tmp.display()));
+}
