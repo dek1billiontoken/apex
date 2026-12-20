@@ -764,6 +764,11 @@ pub async fn findings_export(
             &format!("findings-{stamp}.sarif.json"),
             apex_report::findings_sarif(&report_rows(&fs), now),
         ),
+        "sarif-evidence" => download_response(
+            "application/sarif+json; charset=utf-8",
+            &format!("findings-evidence-{stamp}.sarif.json"),
+            apex_report::evidence_sarif::findings_sarif_auto_evidence(&report_rows(&fs), now),
+        ),
         "redguard-json" => {
             let report = apex_report::redguard_bundle::build_redguard_report(
                 &report_rows(&fs),
