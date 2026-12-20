@@ -160,13 +160,13 @@ impl DB {
 
     pub async fn list_tools(&self) -> Result<Vec<Tool>> {
         let sql = format!("SELECT {TOOL_COLS} FROM tools ORDER BY key");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_tool).collect()
     }
 
     pub async fn get_tool(&self, key: &str) -> Result<Option<Tool>> {
         let sql = format!("SELECT {TOOL_COLS} FROM tools WHERE key=$1");
-        let row = sqlx::query(&sql).bind(key).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(key).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_tool).transpose()
     }
 
@@ -222,7 +222,7 @@ impl DB {
 
     pub async fn list_custom_tools(&self) -> Result<Vec<Tool>> {
         let sql = format!("SELECT {TOOL_COLS} FROM tools WHERE system=false ORDER BY key");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_tool).collect()
     }
 

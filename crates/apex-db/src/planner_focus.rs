@@ -11,7 +11,7 @@ impl<'a> ExplorationStore<'a> {
         let sql = format!(
             "SELECT {NODE_COLS} FROM exploration_nodes WHERE exploration_id=$1 AND kind='goal' ORDER BY (state='open') DESC,id DESC LIMIT $2"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(limit)
             .fetch_all(&self.db.pool)
@@ -48,7 +48,7 @@ impl<'a> ExplorationStore<'a> {
  AND ($2='' OR payload::text ILIKE '%'||$2||'%')";
 
         let count_sql = format!("SELECT count(*) FROM exploration_nodes WHERE {where_clause}");
-        let total: i64 = sqlx::query_scalar(&count_sql)
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql.as_str()))
             .bind(self.exp_id)
             .bind(q)
             .fetch_one(&self.db.pool)
@@ -57,7 +57,7 @@ impl<'a> ExplorationStore<'a> {
         let data_sql = format!(
             "SELECT {NODE_COLS} FROM exploration_nodes WHERE {where_clause} AND ($3<=0 OR id<$3) ORDER BY id DESC LIMIT $4"
         );
-        let rows = sqlx::query(&data_sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()))
             .bind(self.exp_id)
             .bind(q)
             .bind(before)

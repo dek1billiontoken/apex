@@ -52,7 +52,7 @@ impl<'a> ExplorationStore<'a> {
              WHERE exploration_id=$1 AND kind='intent' AND state='open' AND {INTENT_READY_SQL}
              ORDER BY priority DESC,id ASC LIMIT $2"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(limit)
             .fetch_all(&self.db.pool)
@@ -65,7 +65,7 @@ impl<'a> ExplorationStore<'a> {
             "SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1
              AND kind='intent' AND state='open' AND {INTENT_READY_SQL}"
         );
-        let n: i64 = sqlx::query_scalar(&sql)
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .fetch_one(&self.db.pool)
             .await?;
@@ -78,7 +78,7 @@ impl<'a> ExplorationStore<'a> {
              WHERE exploration_id=$1 AND kind='intent'
              AND (state='running' OR (state='open' AND {INTENT_READY_SQL})))"
         );
-        let exists: bool = sqlx::query_scalar(&sql)
+        let exists: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .fetch_one(&self.db.pool)
             .await?;

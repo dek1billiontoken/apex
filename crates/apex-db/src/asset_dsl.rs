@@ -553,7 +553,7 @@ impl<'a> AssetStore<'a> {
             where_clause.push_str(&format!(" AND company_id = ${}", args.len()));
         }
         let q = format!("SELECT count(*) FROM assets WHERE {where_clause}");
-        let row = bind_dsl_args(sqlx::query(&q), &args)
+        let row = bind_dsl_args(sqlx::query(sqlx::AssertSqlSafe(q.as_str())), &args)
             .fetch_one(&self.db.pool)
             .await?;
         let n: i64 = sqlx::Row::try_get(&row, 0)?;
@@ -604,7 +604,7 @@ impl<'a> AssetStore<'a> {
             args.len() - 1,
             args.len()
         );
-        let rows = bind_dsl_args(sqlx::query(&q), &args)
+        let rows = bind_dsl_args(sqlx::query(sqlx::AssertSqlSafe(q.as_str())), &args)
             .fetch_all(&self.db.pool)
             .await?;
         let mut assets = scan_assets(&rows)?;
@@ -644,7 +644,7 @@ impl<'a> AssetStore<'a> {
             args.len() - 1,
             args.len()
         );
-        let rows = bind_dsl_args(sqlx::query(&q), &args)
+        let rows = bind_dsl_args(sqlx::query(sqlx::AssertSqlSafe(q.as_str())), &args)
             .fetch_all(&self.db.pool)
             .await?;
         let mut assets = scan_assets(&rows)?;
@@ -666,7 +666,7 @@ impl<'a> AssetStore<'a> {
                AND id IN (SELECT id FROM target)
              ORDER BY last_seen DESC, id DESC"
         );
-        let rows = sqlx::query(&q)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(task_id)
             .bind(ids)
             .fetch_all(&self.db.pool)

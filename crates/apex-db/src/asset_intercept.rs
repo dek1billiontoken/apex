@@ -51,7 +51,7 @@ impl DB {
         let q = format!(
             "SELECT {ASSET_INTERCEPT_RULE_COLS} FROM asset_intercept_rules ORDER BY builtin DESC, id DESC"
         );
-        let rows = sqlx::query(&q).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).fetch_all(&self.pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
             out.push(scan_asset_intercept_rule(row)?);
@@ -72,7 +72,7 @@ impl DB {
              VALUES ($1, $2, $3, $4, false)
              RETURNING {ASSET_INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(enabled)
             .bind(kind)
             .bind(pattern)
@@ -97,7 +97,7 @@ impl DB {
               WHERE id=$1
               RETURNING {ASSET_INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(id)
             .bind(enabled)
             .bind(kind)

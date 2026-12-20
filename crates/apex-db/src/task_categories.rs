@@ -86,7 +86,7 @@ GROUP BY category.id
 ORDER BY category.name, category.id",
             TASK_CATEGORY_COLS
         );
-        let rows = sqlx::query(&q).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_task_category).collect()
     }
 
@@ -98,7 +98,7 @@ WHERE category.id=$1
 GROUP BY category.id",
             TASK_CATEGORY_COLS
         );
-        let row = sqlx::query(&q).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(id).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_task_category).transpose()
     }
 
@@ -248,7 +248,7 @@ WHERE category.id=$1
 GROUP BY category.id",
                 TASK_CATEGORY_COLS
             );
-            let row = sqlx::query(&q).bind(cat_id).fetch_one(&mut *tx).await?;
+            let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(cat_id).fetch_one(&mut *tx).await?;
             Some(scan_task_category(&row)?)
         } else {
             None

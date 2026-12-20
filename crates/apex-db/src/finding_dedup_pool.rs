@@ -47,7 +47,7 @@ impl<'a> ExplorationStore<'a> {
             ors.join(" OR ")
         );
 
-        let mut q = sqlx::query(&sql).bind(exclude_task);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(exclude_task);
         for c in &containments {
             q = q.bind(c.as_str());
         }

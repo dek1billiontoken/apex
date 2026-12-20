@@ -366,7 +366,7 @@ impl DB {
                 c.value_expr(),
                 c.row_filter()
             );
-            let row = sqlx::query(&sql).fetch_optional(&mut *conn).await?;
+            let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_optional(&mut *conn).await?;
             if let Some(row) = row {
                 let v: String = row.try_get(0)?;
                 box_inst
@@ -409,7 +409,7 @@ impl DB {
                 c.col,
                 c.row_filter()
             );
-            let rows = sqlx::query(&select_sql).fetch_all(&mut *tx).await?;
+            let rows = sqlx::query(sqlx::AssertSqlSafe(select_sql.as_str())).fetch_all(&mut *tx).await?;
             let mut updates: Vec<(String, String, String)> = Vec::new();
             for row in rows {
                 let id: String = row.try_get(0)?;
@@ -447,7 +447,7 @@ impl DB {
                     c.id_col(),
                     c.col
                 );
-                let res = sqlx::query(&update_sql)
+                let res = sqlx::query(sqlx::AssertSqlSafe(update_sql.as_str()))
                     .bind(&new_val)
                     .bind(&id)
                     .bind(&old_raw)
@@ -523,7 +523,7 @@ async fn load_secret_key(conn: &mut PgConnection, key_dir: &Path) -> Result<Vec<
         })
         .collect();
     let count_sql = format!("SELECT ({})::bigint", parts.join("+"));
-    let n: i64 = sqlx::query_scalar(&count_sql).fetch_one(&mut *conn).await?;
+    let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql.as_str())).fetch_one(&mut *conn).await?;
     if n > 0 {
         return Err(DbError::Other(format!(
             "the database holds {n} encrypted secret(s) but no key is available: set {SECRET_KEY_ENV} or restore {} (refusing to generate a new key over encrypted data)",
@@ -560,7 +560,7 @@ async fn backfill_secrets(conn: &mut PgConnection, box_inst: &SecretBox) -> Resu
             c.col,
             c.row_filter()
         );
-        let rows = sqlx::query(&select_sql).fetch_all(&mut *conn).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(select_sql.as_str())).fetch_all(&mut *conn).await?;
         let mut todo = Vec::new();
         for row in rows {
             let id: String = row.try_get(0)?;
@@ -583,7 +583,7 @@ async fn backfill_secrets(conn: &mut PgConnection, box_inst: &SecretBox) -> Resu
                 c.id_col(),
                 c.col
             );
-            let res = sqlx::query(&update_sql)
+            let res = sqlx::query(sqlx::AssertSqlSafe(update_sql.as_str()))
                 .bind(&nv)
                 .bind(&id)
                 .bind(&old)

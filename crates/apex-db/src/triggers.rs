@@ -87,7 +87,7 @@ impl DB {
             "INSERT INTO agent_triggers(agent_key, enabled, interval_sec, on_finding, on_goal_met, on_task_timeout, on_tool_call, on_task_create, interval_message, finding_message, goal_message, task_timeout_message, tool_call_message, task_create_message, tool_names)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING {TRIGGER_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&t.agent_key)
             .bind(t.enabled)
             .bind(t.interval_sec)
@@ -149,7 +149,7 @@ impl DB {
         let sql = format!(
             "SELECT {TRIGGER_COLS} FROM agent_triggers WHERE agent_key=$1 ORDER BY id"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(agent_key)
             .fetch_all(&self.pool)
             .await?;
@@ -158,7 +158,7 @@ impl DB {
 
     pub async fn list_enabled_triggers(&self) -> Result<Vec<AgentTrigger>> {
         let sql = format!("SELECT {TRIGGER_COLS} FROM agent_triggers WHERE enabled ORDER BY id");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_trigger).collect()
     }
 

@@ -129,7 +129,7 @@ impl DB {
         let existing_sql = format!(
             "SELECT {RETEST_COLS} FROM finding_retests WHERE finding_id=$1 AND status IN ('pending','running')"
         );
-        if let Some(existing) = sqlx::query(&existing_sql)
+        if let Some(existing) = sqlx::query(sqlx::AssertSqlSafe(existing_sql.as_str()))
             .bind(finding_id)
             .fetch_optional(&mut *tx)
             .await?
@@ -145,7 +145,7 @@ impl DB {
             "INSERT INTO conversations(agent_key,title,target_gate) VALUES ($1,$2,
              COALESCE((SELECT t.target_gate FROM findings f JOIN tasks t ON t.id=f.task_id WHERE f.id=$3), false)) RETURNING {CONV_COLS}"
         );
-        let conv_row = sqlx::query(&conv_sql)
+        let conv_row = sqlx::query(sqlx::AssertSqlSafe(conv_sql.as_str()))
             .bind(FINDING_RETEST_AGENT_KEY)
             .bind(format!("Retest #{finding_id} · {title}"))
             .bind(finding_id)
@@ -156,7 +156,7 @@ impl DB {
         let retest_sql = format!(
             "INSERT INTO finding_retests(finding_id,conversation_id,notes,snapshot) VALUES ($1,$2,$3,$4) RETURNING {RETEST_COLS}"
         );
-        let retest_row = sqlx::query(&retest_sql)
+        let retest_row = sqlx::query(sqlx::AssertSqlSafe(retest_sql.as_str()))
             .bind(finding_id)
             .bind(conv.id)
             .bind(notes.trim())
@@ -184,7 +184,7 @@ impl DB {
         let sql = format!(
             "SELECT {RETEST_COLS} FROM finding_retests WHERE finding_id=$1 ORDER BY id DESC"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(finding_id)
             .fetch_all(&self.pool)
             .await?;
@@ -196,7 +196,7 @@ impl DB {
         conversation_id: i64,
     ) -> Result<Option<FindingRetest>> {
         let sql = format!("SELECT {RETEST_COLS} FROM finding_retests WHERE conversation_id=$1");
-        let Some(row) = sqlx::query(&sql)
+        let Some(row) = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(conversation_id)
             .fetch_optional(&self.pool)
             .await?

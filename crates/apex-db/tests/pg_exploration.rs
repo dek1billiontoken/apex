@@ -252,7 +252,7 @@ async fn intent_pause_resume_and_cancel_cleanup() {
     let count = |q: &'static str, a: i64, b: Option<i64>| {
         let pool = d.pool.clone();
         async move {
-            let mut qq = sqlx::query_scalar::<_, i64>(q).bind(a);
+            let mut qq = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(q)).bind(a);
             if let Some(b) = b {
                 qq = qq.bind(b);
             }

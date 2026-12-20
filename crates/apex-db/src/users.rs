@@ -172,7 +172,7 @@ impl DB {
              VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6)
              RETURNING {USER_COLS}"
         );
-        let res = sqlx::query(&sql)
+        let res = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&username)
             .bind(&n.display_name)
             .bind(&n.email)
@@ -192,13 +192,13 @@ impl DB {
 
     pub async fn get_user_by_id(&self, id: i64) -> Result<Option<User>> {
         let sql = format!("SELECT {USER_COLS} FROM users WHERE id=$1");
-        let row = sqlx::query(&sql).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_user).transpose()
     }
 
     pub async fn get_user_by_username(&self, username: &str) -> Result<Option<User>> {
         let sql = format!("SELECT {USER_COLS} FROM users WHERE lower(username)=lower($1)");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(username.trim())
             .fetch_optional(&self.pool)
             .await?;
@@ -287,7 +287,7 @@ impl DB {
             "SELECT {USER_COLS} FROM users
              WHERE id = (SELECT user_id FROM user_identities WHERE provider_id=$1 AND subject=$2)"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(provider_id)
             .bind(subject)
             .fetch_optional(&self.pool)
@@ -406,7 +406,7 @@ impl DB {
     }
     pub async fn list_users(&self) -> Result<Vec<User>> {
         let sql = format!("SELECT {USER_COLS} FROM users ORDER BY is_break_glass DESC, id ASC");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for r in &rows {
             out.push(scan_user(r)?);
@@ -435,7 +435,7 @@ impl DB {
         let sql = format!(
             "UPDATE users SET role = $2, updated_at = now() WHERE id = $1 RETURNING {USER_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .bind(&role)
             .fetch_optional(&mut *tx)

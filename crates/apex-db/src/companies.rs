@@ -155,7 +155,7 @@ async fn insert_scope_rule_tx(
                  VALUES ($1, 'domain', $2, $3, $4, $5)
                  ON CONFLICT ON CONSTRAINT uq_sv2_domain {on_conflict}"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(company_id)
                 .bind(&rule.domain)
                 .bind(&rule.raw)
@@ -170,7 +170,7 @@ async fn insert_scope_rule_tx(
                  VALUES ($1, $2, $3::cidr, $4, $5, $6)
                  ON CONFLICT ON CONSTRAINT uq_sv2_net {on_conflict}"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(company_id)
                 .bind(&rule.kind)
                 .bind(&rule.net)
@@ -186,7 +186,7 @@ async fn insert_scope_rule_tx(
                  VALUES ($1, $2, $3, $4, $5, $6)
                  ON CONFLICT (company_id, kind, value) WHERE kind IN ('icp','keyword') {on_conflict}"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(company_id)
                 .bind(&rule.kind)
                 .bind(&rule.value)

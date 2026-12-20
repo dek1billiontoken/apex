@@ -236,19 +236,19 @@ pub(crate) async fn lock_llm_profile_for_reference(
 impl DB {
     pub async fn list_profiles(&self) -> Result<Vec<LLMProfile>> {
         let sql = format!("SELECT {PROFILE_COLS} FROM llm_profiles ORDER BY id");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(|r| scan_profile(r, false)).collect()
     }
 
     pub async fn active_profile(&self) -> Result<Option<LLMProfile>> {
         let sql = format!("SELECT {PROFILE_COLS_KEY} FROM llm_profiles WHERE is_default LIMIT 1");
-        let row = sqlx::query(&sql).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_optional(&self.pool).await?;
         row.as_ref().map(|r| scan_profile(r, true)).transpose()
     }
 
     pub async fn profile_by_id(&self, id: i64) -> Result<Option<LLMProfile>> {
         let sql = format!("SELECT {PROFILE_COLS_KEY} FROM llm_profiles WHERE id=$1");
-        let row = sqlx::query(&sql).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_optional(&self.pool).await?;
         row.as_ref().map(|r| scan_profile(r, true)).transpose()
     }
 
@@ -258,7 +258,7 @@ impl DB {
              WHERE (COALESCE(api_key,'') <> '' OR format='ollama') AND (is_default OR NOT pool_exclude)
              ORDER BY is_default DESC, priority DESC, id ASC"
         );
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(|r| scan_profile(r, true)).collect()
     }
 
@@ -601,13 +601,13 @@ impl DB {
 
     pub async fn list_agents(&self) -> Result<Vec<Agent>> {
         let sql = format!("SELECT {AGENT_COLS} FROM agents ORDER BY id");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_agent).collect()
     }
 
     pub async fn get_agent_by_key(&self, key: &str) -> Result<Option<Agent>> {
         let sql = format!("SELECT {AGENT_COLS} FROM agents WHERE key=$1");
-        let row = sqlx::query(&sql).bind(key).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(key).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_agent).transpose()
     }
 
@@ -653,7 +653,7 @@ impl DB {
              VALUES ($1, $2, NULLIF($3,''), 'assistant', false, true)
              RETURNING {AGENT_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(key)
             .bind(name)
             .bind(description)

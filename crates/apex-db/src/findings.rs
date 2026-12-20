@@ -418,7 +418,7 @@ impl DB {
              ORDER BY f.created_at DESC
              LIMIT $1"
         );
-        let rows = sqlx::query(&sql).bind(limit).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(limit).fetch_all(&self.pool).await?;
         rows.iter().map(|r| scan_finding_row(r, false)).collect()
     }
 
@@ -440,7 +440,7 @@ impl DB {
         let count_sql = format!(
             "SELECT COUNT(*) FROM findings f LEFT JOIN tasks t ON f.task_id=t.id{where_clause}"
         );
-        let mut cq = sqlx::query_scalar::<_, i64>(&count_sql);
+        let mut cq = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql.as_str()));
         for arg in &args {
             cq = match arg {
                 SqlArg::Text(s) => cq.bind(s.as_str()),
@@ -463,7 +463,7 @@ impl DB {
             args.len() + 1,
             args.len() + 2
         );
-        let mut dq = sqlx::query(&data_sql);
+        let mut dq = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()));
         for arg in &args {
             dq = arg.bind_to(dq);
         }
@@ -495,7 +495,7 @@ impl DB {
             f.order_by(),
             args.len() + 1
         );
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for arg in &args {
             q = arg.bind_to(q);
         }
@@ -525,7 +525,7 @@ impl DB {
         let count_sql = format!(
             "SELECT COUNT(*), COALESCE(SUM(finding_count),0)::bigint FROM (SELECT COUNT(*) AS finding_count{grouped}) grouped_findings"
         );
-        let mut cq = sqlx::query(&count_sql);
+        let mut cq = sqlx::query(sqlx::AssertSqlSafe(count_sql.as_str()));
         for arg in &args {
             cq = arg.bind_to(cq);
         }
@@ -559,7 +559,7 @@ impl DB {
             args.len() + 1,
             args.len() + 2
         );
-        let mut dq = sqlx::query(&sql);
+        let mut dq = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for arg in &args {
             dq = arg.bind_to(dq);
         }
@@ -596,14 +596,14 @@ impl DB {
             let sql = format!(
                 "SELECT {cols} FROM findings f LEFT JOIN tasks t ON f.task_id = t.id WHERE f.id = ANY($1::bigint[]) {order}"
             );
-            sqlx::query(&sql).bind(ids).fetch_all(&self.pool).await?
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(ids).fetch_all(&self.pool).await?
         } else {
             let scoped = self.apply_asset_scope(f).await?;
             let (where_clause, args) = scoped.where_clause();
             let sql = format!(
                 "SELECT {cols} FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause} {order}"
             );
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
             for arg in &args {
                 q = arg.bind_to(q);
             }
@@ -644,7 +644,7 @@ impl DB {
                 COUNT(*) FILTER (WHERE f.severity = 'medium'),
                 COUNT(*) FILTER (WHERE f.severity = 'low'){from}{where_clause}"
         );
-        let mut aq = sqlx::query(&agg_sql);
+        let mut aq = sqlx::query(sqlx::AssertSqlSafe(agg_sql.as_str()));
         for arg in &args {
             aq = arg.bind_to(aq);
         }
@@ -661,7 +661,7 @@ impl DB {
         let vc_sql = format!(
             "SELECT DISTINCT f.vulnclass{from}{and}f.vulnclass <> '' ORDER BY f.vulnclass"
         );
-        let mut vq = sqlx::query_scalar::<_, String>(&vc_sql);
+        let mut vq = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(vc_sql.as_str()));
         for arg in &args {
             vq = match arg {
                 SqlArg::Text(s) => vq.bind(s.as_str()),
@@ -676,7 +676,7 @@ impl DB {
              GROUP BY f.task_id, t.name, t.description
              ORDER BY MAX(f.created_at) DESC"
         );
-        let mut tq = sqlx::query(&task_sql);
+        let mut tq = sqlx::query(sqlx::AssertSqlSafe(task_sql.as_str()));
         for arg in &args {
             tq = arg.bind_to(tq);
         }
@@ -723,7 +723,7 @@ impl DB {
              LEFT JOIN tasks t ON f.task_id = t.id
              WHERE f.id = $1"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -832,7 +832,7 @@ impl DB {
         val: &str,
     ) -> Result<u64> {
         let sql = format!("UPDATE findings SET {col}=$1 WHERE id=$2 RETURNING node_id");
-        let row: Option<Option<i64>> = sqlx::query_scalar(&sql)
+        let row: Option<Option<i64>> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(val)
             .bind(id)
             .fetch_optional(&self.pool)
@@ -844,7 +844,7 @@ impl DB {
             let node_sql = format!(
                 "UPDATE exploration_nodes SET payload = jsonb_set(payload, '{{{json_key}}}', to_jsonb($1::text)) WHERE id = $2"
             );
-            let _ = sqlx::query(&node_sql)
+            let _ = sqlx::query(sqlx::AssertSqlSafe(node_sql.as_str()))
                 .bind(val)
                 .bind(nid)
                 .execute(&self.pool)
@@ -879,7 +879,7 @@ impl DB {
             "SELECT node_id, id, COALESCE(status,'pending'), asset_ids::text, {FINDING_TRAFFIC_COUNT_COL}
              FROM findings WHERE task_id=$1 AND node_id IS NOT NULL"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(task_id)
             .fetch_all(&self.pool)
             .await?;
@@ -914,7 +914,7 @@ impl DB {
                     evidence_version, report_evidence_version, COALESCE(report,'')
              FROM findings WHERE task_id=$1 AND node_id IS NOT NULL"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(task_id)
             .fetch_all(&self.pool)
             .await?;

@@ -166,7 +166,7 @@ async fn ensure_database(dsn: &str) -> Result<()> {
         .unwrap_or(false);
     if !exists {
         let sql = create_database_sql(&db_name);
-        if let Err(e) = sqlx::raw_sql(&sql).execute(&admin).await {
+        if let Err(e) = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str())).execute(&admin).await {
             return Err(DbError::Other(format!("create database {db_name:?}: {e}")));
         }
     }

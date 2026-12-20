@@ -391,7 +391,7 @@ WHERE id=$1 AND deleted_at IS NULL
 RETURNING {}",
         TASK_COLS
     );
-    let row = sqlx::query(&q)
+    let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
         .bind(id)
         .bind(patch.name.is_some())
         .bind(&patch.name)
@@ -583,7 +583,7 @@ RETURNING id, status, paused, created_at",
 ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, id DESC",
             TASK_COLS
         );
-        let rows = sqlx::query(&q).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).fetch_all(&self.pool).await?;
         let mut out: Vec<Task> = rows.iter().map(scan_task).collect::<Result<_>>()?;
         self.hydrate_tasks_context(&mut out).await?;
         Ok(out)
@@ -638,7 +638,7 @@ VALUES ($1, 'system', 'target_gate_changed', $2, $3)",
             "SELECT {} FROM tasks WHERE id=$1 AND deleted_at IS NULL",
             TASK_COLS
         );
-        let row = sqlx::query(&q).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(id).fetch_optional(&self.pool).await?;
         let Some(row) = row else {
             return Ok(None);
         };

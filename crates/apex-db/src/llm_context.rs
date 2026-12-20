@@ -253,7 +253,7 @@ impl DB {
              GROUP BY w, m
              ORDER BY SUM(input_tokens) DESC, w ASC, m ASC"
         );
-        let mut gq = sqlx::query(&group_sql);
+        let mut gq = sqlx::query(sqlx::AssertSqlSafe(group_sql.as_str()));
         for a in &args {
             gq = match a {
                 CtxArg::I32(v) => gq.bind(*v),
@@ -310,7 +310,7 @@ impl DB {
              LIMIT ${limit_idx}",
             task_conds.join(" AND ")
         );
-        let mut tq = sqlx::query(&task_sql);
+        let mut tq = sqlx::query(sqlx::AssertSqlSafe(task_sql.as_str()));
         for a in &args {
             tq = match a {
                 CtxArg::I32(v) => tq.bind(*v),

@@ -147,9 +147,9 @@ impl Fixture {
         if let Ok(mut u) = url::Url::parse(&admin_url) {
             u.set_path("/postgres");
             if let Ok(pool) = sqlx::PgPool::connect(u.as_str()).await {
-                let _ = sqlx::query(&format!(
+                let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
                     "DROP DATABASE IF EXISTS \"{db_name}\" WITH (FORCE)"
-                ))
+                )))
                 .execute(&pool)
                 .await;
             }

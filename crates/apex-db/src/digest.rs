@@ -102,7 +102,7 @@ impl<'a> ExplorationStore<'a> {
             "SELECT {NODE_COLS} FROM exploration_nodes
              WHERE exploration_id=$1 AND kind=$2 AND state=$3 ORDER BY id"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(KIND_DIGEST)
             .bind(STATE_DIGEST_ACTIVE)
