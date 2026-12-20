@@ -1,4 +1,5 @@
 #[allow(dead_code)]
+mod bridge;
 mod events;
 mod run;
 mod scan;
@@ -371,6 +372,12 @@ async fn main() -> ExitCode {
     }
     if raw_args.get(1).map(|s| s.as_str()) == Some("run") {
         return run::run_cli(&raw_args[1..]).await;
+    }
+    if raw_args.get(1).map(|s| s.as_str()) == Some("export") {
+        return bridge::run_export_cli(&raw_args[1..]).await;
+    }
+    if raw_args.get(1).map(|s| s.as_str()) == Some("import-reddog") {
+        return bridge::run_import_reddog_cli(&raw_args[1..]).await;
     }
     seal_process_env();
 
