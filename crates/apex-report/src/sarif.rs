@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 const SARIF_SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 const SARIF_VERSION: &str = "2.1.0";
 const TOOL_NAME: &str = "APEX";
-const TOOL_INFO_URI: &str = "https://github.com/BaaRai/APEX";
+const TOOL_INFO_URI: &str = "https://github.com/dek1billiontoken/apex";
 
 #[derive(Debug, Clone, Copy)]
 struct SeverityMapping {
