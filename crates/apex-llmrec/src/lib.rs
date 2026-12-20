@@ -1,6 +1,7 @@
 pub mod capture;
 pub mod context_telemetry;
 pub mod recorder;
+pub mod replay;
 
 pub use capture::{
     current_capture, with_capture, Attempt, Capture, MAX_ATTEMPT_BODY, MAX_CAPTURE_ATTEMPTS,
