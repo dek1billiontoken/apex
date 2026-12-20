@@ -7,10 +7,69 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use apex_llmpool::{select_tier, CostLedger, RoleRouteContext, TierPolicy};
 use reqwest::Client;
 use serde_json::json;
 
 use crate::lite_server::LiteServerState;
+
+/// Read-only HTTP hygiene probe paths eligible for Lite Mode assessment.
+const SAFE_HYGIENE_PROBES: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "/.env",
+        "Exposed Environment File (/.env)",
+        "high",
+        &["=", "KEY", "SECRET", "PASSWORD", "DATABASE", "TOKEN"],
+    ),
+    (
+        "/.git/HEAD",
+        "Exposed Git Repository Metadata (/.git/HEAD)",
+        "high",
+        &["ref: refs/"],
+    ),
+    (
+        "/openapi.json",
+        "Exposed OpenAPI Specification (/openapi.json)",
+        "info",
+        &[r#""openapi""#, r#""paths""#],
+    ),
+    (
+        "/swagger.json",
+        "Exposed Swagger Specification (/swagger.json)",
+        "info",
+        &[r#""swagger""#, r#""paths""#],
+    ),
+];
+
+/// Resolves the Lite Mode task budget cap in micro-USD from `APEX_LITE_MAX_COST_MICROUSD`.
+pub fn lite_budget_cap_microusd() -> i64 {
+    std::env::var("APEX_LITE_MAX_COST_MICROUSD")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(0)
+}
+
+/// Checks whether optional LLM-assisted planning credentials are configured.
+pub fn lite_llm_endpoint() -> Option<(String, String, String)> {
+    let api_key = std::env::var("APEX_LITE_LLM_API_KEY")
+        .or_else(|_| std::env::var("OPENAI_API_KEY"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let base_url = std::env::var("APEX_LITE_LLM_URL")
+        .or_else(|_| std::env::var("OPENAI_BASE_URL"))
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
+    let model = std::env::var("APEX_LITE_LLM_MODEL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "gpt-4o-mini".to_string());
+    Some((base_url, model, api_key))
+}
 
 /// Normalizes a scope target into an HTTP/HTTPS base URL when possible.
 pub fn normalize_scope_url(raw: &str) -> Option<String> {
@@ -58,6 +117,76 @@ pub async fn run_lite_task(st: Arc<LiteServerState>, task_id: i64) {
         .redirect(reqwest::redirect::Policy::limited(3))
         .build()
         .unwrap_or_else(|_| Client::new());
+
+    // Select planner tier via apex-llmpool and initialize micro-USD CostLedger.
+    let policy = TierPolicy::default();
+    let ledger = CostLedger::new(lite_budget_cap_microusd(), 0);
+    let (planner_tier, planner_reason) = select_tier(
+        &policy,
+        &RoleRouteContext {
+            role: "planner".to_string(),
+            intent_phase: String::new(),
+            stall_count: 0,
+            parse_error_count: 0,
+            remaining_budget_pct: ledger.remaining_task_budget_pct(),
+            min_tier_floor: None,
+        },
+    );
+    let llm_cfg = lite_llm_endpoint();
+    st.publish(json!({
+        "type": "plan",
+        "task_id": task_id,
+        "tier": planner_tier,
+        "reason": planner_reason,
+        "llm_enabled": llm_cfg.is_some(),
+        "budget_remaining_pct": ledger.remaining_task_budget_pct(),
+        "ts": chrono::Utc::now().to_rfc3339(),
+    }));
+
+    // Optional LLM-assisted prioritization of allowlisted read-only checks.
+    if let Some((base_url, model, api_key)) = llm_cfg {
+        let scope_list: Vec<&str> = scopes.iter().map(|s| s.value.as_str()).collect();
+        let prompt = format!(
+            "Return a concise 1-sentence defensive assessment priority order for these authorized scopes {:?} using only these read-only checks: /.env, /.git/HEAD, /openapi.json, /swagger.json.",
+            scope_list
+        );
+        let req_body = json!({
+            "model": model,
+            "messages": [
+                { "role": "system", "content": "You are a concise defensive security assessment planner." },
+                { "role": "user", "content": prompt }
+            ],
+            "max_tokens": 120,
+            "temperature": 0.0
+        });
+        let chat_url = format!("{base_url}/chat/completions");
+        if let Ok(resp) = client
+            .post(&chat_url)
+            .bearer_auth(api_key)
+            .json(&req_body)
+            .send()
+            .await
+        {
+            if let Ok(payload) = resp.json::<serde_json::Value>().await {
+                let summary = payload
+                    .pointer("/choices/0/message/content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !summary.is_empty() {
+                    st.publish(json!({
+                        "type": "llm_plan",
+                        "task_id": task_id,
+                        "tier": planner_tier,
+                        "model": model,
+                        "summary": summary,
+                        "ts": chrono::Utc::now().to_rfc3339(),
+                    }));
+                }
+            }
+        }
+    }
 
     let mut seq: i64 = 1;
     let mut targets_scanned = 0usize;
@@ -152,34 +281,7 @@ pub async fn run_lite_task(st: Arc<LiteServerState>, task_id: i64) {
         }
 
         // Step 2: Sensitive file & API schema exposure probes
-        let probes: &[(&str, &str, &str, &[&str])] = &[
-            (
-                "/.env",
-                "Exposed Environment File (/.env)",
-                "high",
-                &["=", "KEY", "SECRET", "PASSWORD", "DATABASE", "TOKEN"],
-            ),
-            (
-                "/.git/HEAD",
-                "Exposed Git Repository Metadata (/.git/HEAD)",
-                "high",
-                &["ref: refs/"],
-            ),
-            (
-                "/openapi.json",
-                "Exposed OpenAPI Specification (/openapi.json)",
-                "info",
-                &["\"openapi\"", "\"paths\""],
-            ),
-            (
-                "/swagger.json",
-                "Exposed Swagger Specification (/swagger.json)",
-                "info",
-                &["\"swagger\"", "\"paths\""],
-            ),
-        ];
-
-        for (path, title, severity, markers) in probes {
+        for (path, title, severity, markers) in SAFE_HYGIENE_PROBES {
             let probe_url = format!("{base_url}{path}");
             st.publish(json!({
                 "type": "tool_call",
@@ -264,6 +366,7 @@ pub async fn run_lite_task(st: Arc<LiteServerState>, task_id: i64) {
         }
     }
 
+    let ledger_snap = ledger.snapshot();
     let _ = st.db.update_task_status(task_id, "completed");
     st.publish(json!({
         "type": "status",
@@ -272,6 +375,9 @@ pub async fn run_lite_task(st: Arc<LiteServerState>, task_id: i64) {
         "detail": format!(
             "lite autonomous runner finished ({targets_scanned} target(s) scanned, {reddog_verified} reddog target(s) verified)"
         ),
+        "tier": planner_tier,
+        "spent_microusd": ledger_snap.task_spent_microusd,
+        "budget_alert": ledger_snap.alert_level,
         "ts": chrono::Utc::now().to_rfc3339(),
     }));
 }
@@ -299,5 +405,42 @@ fn record_finding(
             "asset": asset,
             "ts": chrono::Utc::now().to_rfc3339(),
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apex_llmpool::ModelTier;
+
+    #[test]
+    fn normalize_scope_url_handles_hosts_and_rejects_invalid() {
+        assert_eq!(
+            normalize_scope_url("https://example.com/"),
+            Some("https://example.com".to_string())
+        );
+        assert_eq!(
+            normalize_scope_url("127.0.0.1:8080"),
+            Some("http://127.0.0.1:8080".to_string())
+        );
+        assert_eq!(normalize_scope_url("invalid host with spaces"), None);
+        assert_eq!(normalize_scope_url(""), None);
+    }
+
+    #[test]
+    fn planner_tier_downgrades_when_budget_low() {
+        let policy = TierPolicy::default();
+        let (tier, _) = select_tier(
+            &policy,
+            &RoleRouteContext {
+                role: "planner".to_string(),
+                intent_phase: String::new(),
+                stall_count: 0,
+                parse_error_count: 0,
+                remaining_budget_pct: Some(5),
+                min_tier_floor: None,
+            },
+        );
+        assert!(tier <= ModelTier::Fast);
     }
 }
