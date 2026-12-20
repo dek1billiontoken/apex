@@ -16,7 +16,7 @@ apex --lite -addr 127.0.0.1:8787
 APEX_MODE=lite apex -addr 127.0.0.1:8787
 ```
 
-Lite Mode boots `apex_server::lite_server` directly over `SqliteDB` and exposes `/api/ready`, `/api/tasks`, `/api/tasks/{id}/scope`, `/api/tasks/{id}/findings`, `/api/tasks/{id}/import/reddog`, `/api/exploration/findings`, and `/api/exploration/findings/export` (supporting `json`, `csv`, `md-single`, `sarif`, `sarif-evidence`, `redguard-json`, `defectdojo`, and `jira`).
+Lite Mode boots `apex_server::lite_server` directly over `SqliteDB` and exposes `/api/ready`, `/api/tasks`, `/api/tasks/{id}`, `/api/tasks/{id}/status`, `/api/tasks/{id}/scope` (`GET`/`POST`), `/api/tasks/{id}/findings` (`GET`/`POST`), `/api/tasks/{id}/events` (live SSE stream), `/api/tasks/{id}/import/reddog`, `/api/exploration/findings`, and `/api/exploration/findings/export` (supporting `json`, `csv`, `md-single`, `sarif`, `sarif-evidence`, `redguard-json`, `defectdojo`, and `jira`). `apex run --tui` and `apex run --json-events` auto-detect Lite Mode via `/api/ready`.
 
 Environment variables:
 - `APEX_MODE=lite` (default: `full`)

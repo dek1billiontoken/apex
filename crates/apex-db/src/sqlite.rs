@@ -74,6 +74,15 @@ pub struct LiteTask {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LiteScope {
+    pub id: i64,
+    pub task_id: i64,
+    pub kind: String,
+    pub value: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LiteFinding {
     pub id: i64,
     pub task_id: i64,
@@ -297,5 +306,35 @@ impl SqliteDB {
             out.push(item?);
         }
         Ok(out)
+    }
+
+    pub fn list_scopes(&self, task_id: i64) -> rusqlite::Result<Vec<LiteScope>> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = guard.prepare(
+            "SELECT id, task_id, kind, value, note FROM task_scope WHERE task_id = ?1 ORDER BY id ASC",
+        )?;
+        let iter = stmt.query_map(params![task_id], |r| {
+            Ok(LiteScope {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                kind: r.get(2)?,
+                value: r.get(3)?,
+                note: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in iter {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_task_status(&self, task_id: i64, status: &str) -> rusqlite::Result<bool> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let changed = guard.execute(
+            "UPDATE tasks SET status = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?2",
+            params![status, task_id],
+        )?;
+        Ok(changed > 0)
     }
 }

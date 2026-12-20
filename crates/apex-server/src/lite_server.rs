@@ -1,19 +1,23 @@
 //! Embedded Lite Mode HTTP server (`APEX_MODE=lite` / `apex --lite`).
 //!
-//! Serves core task, scope, finding, Red↔Blue ingest, and multi-format export
-//! APIs directly over [`apex_db::sqlite::SqliteDB`] without requiring an
-//! external PostgreSQL server.
+//! Serves core task, scope, finding, live SSE event stream, Red↔Blue ingest,
+//! and multi-format export APIs directly over [`apex_db::sqlite::SqliteDB`]
+//! without requiring an external PostgreSQL server.
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::Arc;
+use tokio::sync::broadcast;
 
 use apex_agent::reddog_ingest::{build_import_plan, parse_reddog_input, ReddogImportOptions};
 use apex_db::sqlite::{LiteFinding, SqliteDB};
@@ -22,20 +26,37 @@ use apex_support::db::DBFinding;
 use crate::error::{ok_json, ApiError, ApiResult};
 use crate::handlers::bridge::{ReddogImportQuery, MAX_REDDOG_IMPORT_BYTES};
 
+const ALLOWED_LITE_STATUSES: &[&str] = &[
+    "pending",
+    "running",
+    "done",
+    "completed",
+    "failed",
+    "stopped",
+    "cancelled",
+];
+
 #[derive(Clone)]
 pub struct LiteServerState {
     pub db: SqliteDB,
     pub sqlite_path: String,
     pub sandbox_backend: String,
+    pub events: broadcast::Sender<Value>,
 }
 
 impl LiteServerState {
     pub fn new(db: SqliteDB, sqlite_path: impl Into<String>, sandbox_backend: impl Into<String>) -> Self {
+        let (events, _) = broadcast::channel(256);
         Self {
             db,
             sqlite_path: sqlite_path.into(),
             sandbox_backend: sandbox_backend.into(),
+            events,
         }
+    }
+
+    fn publish(&self, event: Value) {
+        let _ = self.events.send(event);
     }
 }
 
@@ -46,8 +67,10 @@ pub fn build_router(state: Arc<LiteServerState>) -> Router {
         .route("/api/health", get(lite_ready))
         .route("/api/tasks", get(list_tasks).post(create_task))
         .route("/api/tasks/{id}", get(get_task))
-        .route("/api/tasks/{id}/scope", post(add_scope))
+        .route("/api/tasks/{id}/status", post(update_task_status))
+        .route("/api/tasks/{id}/scope", get(list_scopes).post(add_scope))
         .route("/api/tasks/{id}/findings", get(list_task_findings).post(create_finding))
+        .route("/api/tasks/{id}/events", get(stream_task_events))
         .route("/api/tasks/{id}/import/reddog", post(import_reddog))
         .route("/api/exploration/findings", get(list_all_findings))
         .route("/api/exploration/findings/export", get(export_findings))
@@ -128,8 +151,15 @@ async fn create_task(
         .db
         .create_task(&name, &goal)
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    st.publish(json!({
+        "type": "status",
+        "task_id": task.id,
+        "state": task.status,
+        "ts": chrono::Utc::now().to_rfc3339(),
+    }));
     ok_json(json!({
         "id": task.id,
+        "status": task.status,
         "task": task,
     }))
 }
@@ -148,7 +178,74 @@ async fn get_task(
     else {
         return Err(ApiError::not_found(format!("task {task_id} not found")));
     };
-    ok_json(json!({ "task": task }))
+    ok_json(json!({
+        "id": task.id,
+        "name": task.name,
+        "goal": task.goal,
+        "status": task.status,
+        "task": task,
+    }))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct UpdateStatusRequest {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+async fn update_task_status(
+    State(st): State<Arc<LiteServerState>>,
+    Path(task_id): Path<i64>,
+    Json(req): Json<UpdateStatusRequest>,
+) -> ApiResult<Json<Value>> {
+    if task_id <= 0 {
+        return Err(ApiError::bad_request("invalid task id"));
+    }
+    let status = req.status.trim().to_ascii_lowercase();
+    if !ALLOWED_LITE_STATUSES.contains(&status.as_str()) {
+        return Err(ApiError::bad_request(format!(
+            "unsupported status {:?}; expected one of: {}",
+            status,
+            ALLOWED_LITE_STATUSES.join(", ")
+        )));
+    }
+    let updated = st
+        .db
+        .update_task_status(task_id, &status)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    if !updated {
+        return Err(ApiError::not_found(format!("task {task_id} not found")));
+    }
+    st.publish(json!({
+        "type": "status",
+        "task_id": task_id,
+        "state": status,
+        "detail": req.detail,
+        "ts": chrono::Utc::now().to_rfc3339(),
+    }));
+    ok_json(json!({
+        "id": task_id,
+        "status": status,
+    }))
+}
+
+async fn list_scopes(
+    State(st): State<Arc<LiteServerState>>,
+    Path(task_id): Path<i64>,
+) -> ApiResult<Json<Value>> {
+    if task_id <= 0 {
+        return Err(ApiError::bad_request("invalid task id"));
+    }
+    let scopes = st
+        .db
+        .list_scopes(task_id)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    ok_json(json!({
+        "task_id": task_id,
+        "scopes": scopes,
+    }))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -190,6 +287,14 @@ async fn add_scope(
         .db
         .add_scope(task_id, &kind, value, req.note.trim())
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    st.publish(json!({
+        "type": "scope_added",
+        "task_id": task_id,
+        "scope_id": id,
+        "kind": kind,
+        "value": value,
+        "ts": chrono::Utc::now().to_rfc3339(),
+    }));
     ok_json(json!({
         "id": id,
         "task_id": task_id,
@@ -261,29 +366,104 @@ async fn create_finding(
         .db
         .insert_finding(task_id, name, &severity, &verification_status, req.summary.trim())
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    st.publish(json!({
+        "type": "finding",
+        "task_id": task_id,
+        "id": finding.id,
+        "name": finding.name,
+        "severity": finding.severity,
+        "verification_status": finding.verification_status,
+        "ts": chrono::Utc::now().to_rfc3339(),
+    }));
     ok_json(json!({ "finding": finding }))
+}
+
+async fn stream_task_events(
+    State(st): State<Arc<LiteServerState>>,
+    Path(task_id): Path<i64>,
+) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    if task_id <= 0 {
+        return Err(ApiError::bad_request("invalid task id"));
+    }
+    let Some(task) = st
+        .db
+        .get_task(task_id)
+        .map_err(|e| ApiError::internal(e.to_string()))?
+    else {
+        return Err(ApiError::not_found(format!("task {task_id} not found")));
+    };
+    let findings_count = st
+        .db
+        .list_findings(task_id)
+        .map(|f| f.len())
+        .unwrap_or(0);
+    let snapshot_json = serde_json::to_string(&json!({
+        "type": "snapshot",
+        "task_id": task.id,
+        "state": task.status,
+        "findings_count": findings_count,
+        "ts": chrono::Utc::now().to_rfc3339(),
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+
+    let rx = st.events.subscribe();
+    let initial = stream::once(async move {
+        Ok::<Event, Infallible>(Event::default().event("snapshot").data(snapshot_json))
+    });
+    let live = stream::unfold(rx, move |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    if ev.get("task_id").and_then(Value::as_i64) == Some(task_id) {
+                        let kind = ev
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("event")
+                            .to_string();
+                        let data = serde_json::to_string(&ev).unwrap_or_else(|_| "{}".to_string());
+                        return Some((
+                            Ok::<Event, Infallible>(Event::default().event(kind).data(data)),
+                            rx,
+                        ));
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    Ok(Sse::new(initial.chain(live)).keep_alive(KeepAlive::default()))
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct FindingsQuery {
     #[serde(default)]
     task_id: Option<i64>,
+    #[serde(default)]
+    task: Option<i64>,
+}
+
+impl FindingsQuery {
+    fn resolved_task_id(&self) -> Option<i64> {
+        self.task_id.or(self.task).filter(|&id| id > 0)
+    }
 }
 
 async fn list_all_findings(
     State(st): State<Arc<LiteServerState>>,
     Query(q): Query<FindingsQuery>,
 ) -> ApiResult<Json<Value>> {
-    let findings = match q.task_id {
-        Some(tid) if tid > 0 => st.db.list_findings(tid),
-        _ => st.db.list_all_findings(),
+    let findings = match q.resolved_task_id() {
+        Some(tid) => st.db.list_findings(tid),
+        None => st.db.list_all_findings(),
     }
     .map_err(|e| ApiError::internal(e.to_string()))?;
     ok_json(json!({ "findings": findings }))
 }
 
 async fn import_reddog(
-    State(_st): State<Arc<LiteServerState>>,
+    State(st): State<Arc<LiteServerState>>,
     Path(task_id): Path<i64>,
     Query(q): Query<ReddogImportQuery>,
     body: Bytes,
@@ -311,6 +491,12 @@ async fn import_reddog(
         min_severity: q.min_severity.unwrap_or_else(|| "low".to_string()),
     };
     let plan = build_import_plan(&findings, &opts);
+    st.publish(json!({
+        "type": "reddog_imported",
+        "task_id": task_id,
+        "findings_imported": findings.len(),
+        "ts": chrono::Utc::now().to_rfc3339(),
+    }));
 
     ok_json(json!({
         "task_id": task_id,
@@ -324,6 +510,14 @@ struct ExportQuery {
     format: String,
     #[serde(default)]
     task_id: Option<i64>,
+    #[serde(default)]
+    task: Option<i64>,
+}
+
+impl ExportQuery {
+    fn resolved_task_id(&self) -> Option<i64> {
+        self.task_id.or(self.task).filter(|&id| id > 0)
+    }
 }
 
 fn lite_to_db_finding(f: &LiteFinding, now: chrono::DateTime<chrono::Utc>) -> DBFinding {
@@ -370,9 +564,9 @@ async fn export_findings(
     State(st): State<Arc<LiteServerState>>,
     Query(q): Query<ExportQuery>,
 ) -> ApiResult<Response> {
-    let lite_rows = match q.task_id {
-        Some(tid) if tid > 0 => st.db.list_findings(tid),
-        _ => st.db.list_all_findings(),
+    let lite_rows = match q.resolved_task_id() {
+        Some(tid) => st.db.list_findings(tid),
+        None => st.db.list_all_findings(),
     }
     .map_err(|e| ApiError::internal(e.to_string()))?;
 
@@ -471,10 +665,10 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    fn test_app() -> Router {
+    fn test_app() -> (Router, Arc<LiteServerState>) {
         let db = SqliteDB::open_in_memory().expect("in-memory sqlite");
         let state = Arc::new(LiteServerState::new(db, ":memory:", "bwrap"));
-        build_router(state)
+        (build_router(state.clone()), state)
     }
 
     async fn json_body(res: Response) -> Value {
@@ -484,7 +678,7 @@ mod tests {
 
     #[tokio::test]
     async fn lite_ready_returns_sqlite_mode() {
-        let app = test_app();
+        let (app, _) = test_app();
         let res = app
             .oneshot(Request::builder().uri("/api/ready").body(Body::empty()).unwrap())
             .await
@@ -498,8 +692,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lite_tasks_scope_findings_and_exports_roundtrip() {
-        let app = test_app();
+    async fn lite_tasks_scope_status_findings_and_exports_roundtrip() {
+        let (app, _) = test_app();
 
         // 1. Create task
         let create_res = app
@@ -519,7 +713,7 @@ mod tests {
         let task_id = created["id"].as_i64().unwrap();
         assert!(task_id > 0);
 
-        // 2. Add scope
+        // 2. Add and list scope
         let scope_res = app
             .clone()
             .oneshot(
@@ -533,6 +727,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(scope_res.status(), StatusCode::OK);
+
+        let list_scope_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/tasks/{task_id}/scope"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_scope_res.status(), StatusCode::OK);
+        let scopes_body = json_body(list_scope_res).await;
+        assert_eq!(scopes_body["scopes"].as_array().unwrap().len(), 1);
 
         // 3. Insert finding
         let finding_res = app
@@ -551,13 +759,58 @@ mod tests {
             .unwrap();
         assert_eq!(finding_res.status(), StatusCode::OK);
 
-        // 4. Export sarif-evidence, defectdojo, jira, redguard-json
+        // 4. Query findings using ?task= (apex run compatibility)
+        let query_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/exploration/findings?task={task_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(query_res.status(), StatusCode::OK);
+        let qbody = json_body(query_res).await;
+        assert_eq!(qbody["findings"].as_array().unwrap().len(), 1);
+
+        // 5. Update status and verify top-level status in GET /api/tasks/{id}
+        let st_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/tasks/{task_id}/status"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"status":"completed"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(st_res.status(), StatusCode::OK);
+
+        let get_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/tasks/{task_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::OK);
+        let task_body = json_body(get_res).await;
+        assert_eq!(task_body["status"], "completed");
+        assert_eq!(task_body["task"]["status"], "completed");
+
+        // 6. Export sarif-evidence, defectdojo, jira, redguard-json
         for fmt in ["sarif-evidence", "defectdojo", "jira", "redguard-json", "csv", "json"] {
             let exp = app
                 .clone()
                 .oneshot(
                     Request::builder()
-                        .uri(format!("/api/exploration/findings/export?format={fmt}&task_id={task_id}"))
+                        .uri(format!("/api/exploration/findings/export?format={fmt}&task={task_id}"))
                         .body(Body::empty())
                         .unwrap(),
                 )
@@ -568,8 +821,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lite_sse_events_emits_initial_snapshot() {
+        let (app, st) = test_app();
+        let task = st.db.create_task("SSE Task", "Stream live events").unwrap();
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/tasks/{}/events", task.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(ct.starts_with("text/event-stream"), "unexpected content-type: {ct}");
+
+        let mut body = res.into_body();
+        let first_frame = body
+            .frame()
+            .await
+            .expect("first sse frame")
+            .expect("frame ok")
+            .into_data()
+            .expect("data frame");
+        let text = String::from_utf8_lossy(&first_frame);
+        assert!(text.contains("event: snapshot"), "missing snapshot event: {text}");
+        assert!(text.contains("\"findings_count\":0"), "missing findings_count: {text}");
+    }
+
+    #[tokio::test]
     async fn lite_import_reddog_returns_prioritized_plan() {
-        let app = test_app();
+        let (app, _) = test_app();
         let payload = r#"{
             "findings": [
                 {
