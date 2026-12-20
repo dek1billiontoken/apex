@@ -29,6 +29,24 @@ pub struct RunArgs {
     pub tui: bool,
 }
 
+pub fn extract_task_status(v: &Value) -> String {
+    v.get("status")
+        .and_then(Value::as_str)
+        .or_else(|| v.get("task").and_then(|t| t.get("status")).and_then(Value::as_str))
+        .unwrap_or("running")
+        .to_string()
+}
+
+pub fn extract_findings_vec(v: &Value) -> Vec<Value> {
+    if let Some(arr) = v.as_array() {
+        return arr.clone();
+    }
+    if let Some(arr) = v.get("findings").and_then(Value::as_array) {
+        return arr.clone();
+    }
+    Vec::new()
+}
+
 fn severity_rank(s: &str) -> u8 {
     match s.trim().to_ascii_lowercase().as_str() {
         "critical" => 4,
@@ -270,10 +288,20 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         let _ = sreq.send().await;
     }
 
+    let detected_mode = match client.get(format!("{base}/api/ready")).send().await {
+        Ok(resp) if resp.status().is_success() => resp
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("mode").and_then(Value::as_str).map(String::from))
+            .unwrap_or_else(|| "remote".to_string()),
+        _ => "remote".to_string(),
+    };
+
     emitter.emit(&CliEvent::SessionStarted {
             task_id,
             scope: parsed.scope.clone(),
-            mode: "remote".to_string(),
+            mode: detected_mode,
             ts: String::new(),
         },
     );
@@ -287,11 +315,7 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         }
         if let Ok(resp) = greq.send().await {
             if let Ok(v) = resp.json::<Value>().await {
-                let st = v
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("running")
-                    .to_string();
+                let st = extract_task_status(&v);
                 if st != final_status {
                     final_status = st.clone();
                     emitter.emit(&CliEvent::Status {
@@ -315,7 +339,11 @@ pub async fn run_cli(args: &[String]) -> ExitCode {
         freq = freq.bearer_auth(tok);
     }
     let findings: Vec<Value> = match freq.send().await {
-        Ok(resp) => resp.json::<Vec<Value>>().await.unwrap_or_default(),
+        Ok(resp) => resp
+            .json::<Value>()
+            .await
+            .map(|v| extract_findings_vec(&v))
+            .unwrap_or_default(),
         Err(_) => Vec::new(),
     };
 
@@ -406,5 +434,17 @@ mod tui_flag_tests {
         let parsed = parse_run_args(&args).expect("parse ok").expect("some");
         assert!(parsed.tui);
         assert!(parsed.authorized);
+    }
+
+    #[test]
+    fn extract_helpers_support_both_full_and_lite_shapes() {
+        assert_eq!(extract_task_status(&json!({"status": "completed"})), "completed");
+        assert_eq!(extract_task_status(&json!({"task": {"status": "done"}})), "done");
+        assert_eq!(extract_task_status(&json!({})), "running");
+
+        let arr = extract_findings_vec(&json!([{"severity": "high"}]));
+        assert_eq!(arr.len(), 1);
+        let wrapped = extract_findings_vec(&json!({"findings": [{"severity": "critical"}, {"severity": "low"}]}));
+        assert_eq!(wrapped.len(), 2);
     }
 }
