@@ -1432,6 +1432,18 @@ export default function FindingsPage() {
                 <label htmlFor="export-format-sarif" className="flex items-center gap-2 text-sm">
                   <RadioGroupItem id="export-format-sarif" value="sarif" /> {t("SARIF 2.1.0 (.sarif)")}
                 </label>
+                <label htmlFor="export-format-sarif-evidence" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-sarif-evidence" value="sarif-evidence" /> SARIF 2.1.0 + SHA-256 (.sarif.json)
+                </label>
+                <label htmlFor="export-format-redguard-json" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-redguard-json" value="redguard-json" /> RedGuard JSON (.json)
+                </label>
+                <label htmlFor="export-format-defectdojo" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-defectdojo" value="defectdojo" /> DefectDojo v2 (.json)
+                </label>
+                <label htmlFor="export-format-jira" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-jira" value="jira" /> Jira v3 ADF (.json)
+                </label>
               </RadioGroup>
             </div>
           </div>
