@@ -1,3 +1,4 @@
+pub mod bwrap;
 pub mod client;
 pub mod docker;
 pub mod docker_mcp;

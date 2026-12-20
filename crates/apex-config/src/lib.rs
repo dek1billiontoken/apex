@@ -96,8 +96,70 @@ impl Database {
 }
 
 /// Config is the on-disk config file shape.
+pub const ENV_APEX_MODE: &str = "APEX_MODE";
+pub const ENV_APEX_SQLITE_PATH: &str = "APEX_SQLITE_PATH";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Full,
+    Lite,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxConfig {
+    #[serde(default)]
+    pub backend: String,
+    #[serde(default)]
+    pub bwrap_bin: String,
+    #[serde(default)]
+    pub workspace_root: String,
+    #[serde(default)]
+    pub audit_root: String,
+}
+
+/// Resolves the runtime mode (`APEX_MODE` env var > `config.json` `mode` > `Mode::Full`).
+pub fn runtime_mode() -> Mode {
+    if let Ok(raw) = env::var(ENV_APEX_MODE) {
+        if raw.trim().eq_ignore_ascii_case("lite") {
+            return Mode::Lite;
+        }
+        if raw.trim().eq_ignore_ascii_case("full") {
+            return Mode::Full;
+        }
+    }
+    if let Ok(cfg) = load() {
+        return cfg.mode;
+    }
+    Mode::Full
+}
+
+/// Resolves the SQLite database path for Lite Mode (`APEX_SQLITE_PATH` > `config.json` > `<data_dir>/apex.db`).
+pub fn sqlite_path(data_dir: &Path) -> PathBuf {
+    if let Ok(raw) = env::var(ENV_APEX_SQLITE_PATH) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    if let Ok(cfg) = load() {
+        let trimmed = cfg.sqlite_path.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    data_dir.join("apex.db")
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub sqlite_path: String,
+    #[serde(default)]
+    pub sandbox: SandboxConfig,
     #[serde(default)]
     pub database: Database,
     #[serde(default)]
