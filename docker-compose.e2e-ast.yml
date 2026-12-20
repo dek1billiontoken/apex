@@ -1,0 +1,42 @@
+# Isolated E2E benchmark overlay pairing APEX with the Attack Surface Testbed (AST).
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.e2e-ast.yml up -d --build
+#
+# Security note: APEX_SANDBOX=off is set ONLY inside this isolated E2E overlay so
+# local RFC 1918 container targets on e2e-ast-net are reachable without weakening
+# production APEX_NEVER_CIDRS defaults.
+
+services:
+  apex:
+    environment:
+      APEX_SANDBOX: "off"
+      APEX_LLM_PRIVATE_ENDPOINTS: "${APEX_LLM_PRIVATE_ENDPOINTS:-mock-llm:8080,host.docker.internal:11434}"
+      APEX_TASK_BUDGET_TOKENS: "${APEX_TASK_BUDGET_TOKENS:-200000}"
+      APEX_TASK_BUDGET_TURNS: "${APEX_TASK_BUDGET_TURNS:-80}"
+    networks:
+      - default
+      - runner-net
+      - e2e-ast-net
+
+  ast:
+    image: "${AST_IMAGE:-dek1billiontoken/ast:local}"
+    restart: "no"
+    environment:
+      AST_BIND: "0.0.0.0:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - e2e-ast-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  e2e-ast-net:
+    driver: bridge
+    internal: true
