@@ -1,3 +1,6 @@
+pub mod defectdojo;
+pub mod evidence_sarif;
+pub mod jira;
 pub mod findings;
 pub mod quality;
 pub mod redguard_bundle;
