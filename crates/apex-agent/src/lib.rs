@@ -26,6 +26,7 @@ pub mod fact_input;
 pub mod fact_input_legacy;
 pub mod fact_scope;
 pub mod failloop;
+pub mod fallback_tool_parser;
 pub mod filetools;
 pub mod filetools_identity;
 pub mod finding_fingerprint;
