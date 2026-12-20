@@ -70,6 +70,9 @@ jobs:
           print(f"Validated {len(findings)} AST ground-truth findings.")
           EOF
 
+      - name: Run AST benchmark scorer unit tests
+        run: python3 -m unittest discover -s scripts/benchmark -p 'test_score_ast.py' -v
+
       - name: Validate E2E workflow and Compose overlay YAML
         run: |
           python3 -c "import yaml" 2>/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml)
