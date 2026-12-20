@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod assets;
 pub mod bridge;
+pub mod chatbridge_webhooks;
 pub mod chat;
 pub mod coverage_frontier;
 pub mod exploration;
