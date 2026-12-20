@@ -25,11 +25,7 @@ fn canonical_intercept_domain_inner(s: &str) -> (String, bool) {
     if d.is_empty() {
         return (String::new(), false);
     }
-    let config = idna::Config::default()
-        .use_std3_ascii_rules(true)
-        .verify_dns_length(true)
-        .check_hyphens(true);
-    if let Ok(ascii) = config.to_ascii(&d) {
+    if let Ok(ascii) = idna::domain_to_ascii_strict(&d) {
         if !ascii.is_empty() {
             return (ascii, true);
         }
