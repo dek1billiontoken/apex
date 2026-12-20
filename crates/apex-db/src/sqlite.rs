@@ -1,0 +1,213 @@
+//! Embedded SQLite store for APEX Lite Mode (`APEX_MODE=lite`).
+//!
+//! Configures WAL journaling, `busy_timeout=5000`, `foreign_keys=ON`, and
+//! `synchronous=NORMAL`, and bootstraps the core Lite Mode tables without
+//! requiring an external PostgreSQL server.
+
+use rusqlite::{params, Connection};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+pub const SQLITE_CORE_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    checksum TEXT NOT NULL,
+    applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    goal TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    target_gate INTEGER NOT NULL DEFAULT 1,
+    turbo INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS task_scope (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    vuln_class TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT 'info',
+    status TEXT NOT NULL DEFAULT 'open',
+    verification_status TEXT NOT NULL DEFAULT 'unverified',
+    summary TEXT NOT NULL DEFAULT '',
+    evidence TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_scope_task_id ON task_scope(task_id);
+CREATE INDEX IF NOT EXISTS idx_findings_task_id ON findings(task_id);
+"#;
+
+#[derive(Clone, Debug)]
+pub struct SqliteDB {
+    conn: Arc<Mutex<Connection>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiteTask {
+    pub id: i64,
+    pub name: String,
+    pub goal: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiteFinding {
+    pub id: i64,
+    pub task_id: i64,
+    pub name: String,
+    pub severity: String,
+    pub verification_status: String,
+}
+
+impl SqliteDB {
+    /// Opens (or creates) a SQLite Lite database at `path`, applies PRAGMAs, and initializes schema.
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        Self::init_conn(conn)
+    }
+
+    /// Opens an in-memory SQLite Lite database (useful for tests and ephemeral CLI runs).
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::init_conn(conn)
+    }
+
+    fn init_conn(conn: Connection) -> rusqlite::Result<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;",
+        )?;
+        conn.execute_batch(SQLITE_CORE_SCHEMA)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    pub fn ping(&self) -> rusqlite::Result<()> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let one: i64 = guard.query_row("SELECT 1", [], |r| r.get(0))?;
+        debug_assert_eq!(one, 1);
+        Ok(())
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        guard.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = guard.prepare("SELECT value FROM settings WHERE key = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row.get(0)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn create_task(&self, name: &str, goal: &str) -> rusqlite::Result<LiteTask> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        guard.execute(
+            "INSERT INTO tasks (name, goal, status) VALUES (?1, ?2, 'running')",
+            params![name, goal],
+        )?;
+        let id = guard.last_insert_rowid();
+        Ok(LiteTask {
+            id,
+            name: name.to_string(),
+            goal: goal.to_string(),
+            status: "running".to_string(),
+        })
+    }
+
+    pub fn add_scope(&self, task_id: i64, kind: &str, value: &str, note: &str) -> rusqlite::Result<i64> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        guard.execute(
+            "INSERT INTO task_scope (task_id, kind, value, note) VALUES (?1, ?2, ?3, ?4)",
+            params![task_id, kind, value, note],
+        )?;
+        Ok(guard.last_insert_rowid())
+    }
+
+    pub fn insert_finding(
+        &self,
+        task_id: i64,
+        name: &str,
+        severity: &str,
+        verification_status: &str,
+        summary: &str,
+    ) -> rusqlite::Result<LiteFinding> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        guard.execute(
+            "INSERT INTO findings (task_id, name, severity, verification_status, summary)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![task_id, name, severity, verification_status, summary],
+        )?;
+        let id = guard.last_insert_rowid();
+        Ok(LiteFinding {
+            id,
+            task_id,
+            name: name.to_string(),
+            severity: severity.to_string(),
+            verification_status: verification_status.to_string(),
+        })
+    }
+
+    pub fn list_findings(&self, task_id: i64) -> rusqlite::Result<Vec<LiteFinding>> {
+        let guard = self.conn.lock().expect("sqlite mutex poisoned");
+        let mut stmt = guard.prepare(
+            "SELECT id, task_id, name, severity, verification_status
+             FROM findings WHERE task_id = ?1 ORDER BY id ASC",
+        )?;
+        let iter = stmt.query_map(params![task_id], |r| {
+            Ok(LiteFinding {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                name: r.get(2)?,
+                severity: r.get(3)?,
+                verification_status: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in iter {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+}
