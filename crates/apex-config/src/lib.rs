@@ -168,6 +168,46 @@ pub struct Config {
     pub task_user_agents: TaskUserAgents,
 }
 
+impl Config {
+    /// Validates mode-specific configuration invariants and returns non-fatal warnings.
+    pub fn validate_for_mode(&self) -> Result<Vec<String>, String> {
+        let mut warnings = Vec::new();
+        let backend = self.sandbox.backend.trim().to_ascii_lowercase();
+        if !backend.is_empty() && !matches!(backend.as_str(), "docker" | "bwrap" | "local" | "auto") {
+            return Err(format!(
+                "unsupported sandbox.backend {:?}; expected docker, bwrap, local, or auto",
+                self.sandbox.backend
+            ));
+        }
+
+        match self.mode {
+            Mode::Lite => {
+                if !self.database.dsn.trim().is_empty() || !self.database.host.trim().is_empty() {
+                    warnings.push(
+                        "database.dsn/host is configured while mode=lite; SQLite will be used instead"
+                            .to_string(),
+                    );
+                }
+                if backend == "docker" {
+                    warnings.push(
+                        "sandbox.backend=docker in mode=lite; consider bwrap for zero-Docker operation"
+                            .to_string(),
+                    );
+                }
+            }
+            Mode::Full => {
+                if !self.sqlite_path.trim().is_empty() {
+                    warnings.push(
+                        "sqlite_path is set while mode=full; PostgreSQL database config takes precedence"
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        Ok(warnings)
+    }
+}
+
 /// BaseDir is the directory that anchors all runtime artifacts (config.json and
 /// the data/ store).
 pub fn base_dir() -> PathBuf {
@@ -1128,5 +1168,44 @@ mod tests {
                 .to_string()
                 .contains("assessment_identification was replaced by task_user_agents"));
         }
+    }
+}
+
+#[cfg(test)]
+mod lite_validation_tests {
+    use super::*;
+
+    #[test]
+    fn validate_for_mode_accepts_clean_lite_and_warns_on_pg_override() {
+        let mut cfg = Config {
+            mode: Mode::Lite,
+            sqlite_path: "data/apex-lite.db".to_string(),
+            sandbox: SandboxConfig {
+                backend: "bwrap".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let warnings = cfg.validate_for_mode().expect("valid lite config");
+        assert!(warnings.is_empty());
+
+        cfg.database.dsn = "postgres://localhost/apex".to_string();
+        let warnings = cfg.validate_for_mode().expect("valid with warning");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("SQLite"));
+    }
+
+    #[test]
+    fn validate_for_mode_rejects_unknown_sandbox_backend() {
+        let cfg = Config {
+            mode: Mode::Lite,
+            sandbox: SandboxConfig {
+                backend: "podman-unknown".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let err = cfg.validate_for_mode().unwrap_err();
+        assert!(err.contains("unsupported sandbox.backend"));
     }
 }
