@@ -301,7 +301,7 @@ impl DB {
             "SELECT COALESCE(f.severity,''), f.created_at, COALESCE(f.asset_ids::text,'[]')
 FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
         );
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for arg in &args {
             q = arg.bind_to(q);
         }
@@ -406,7 +406,7 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
         let sql = format!(
             "SELECT {FINDING_ASSET_SELECT_COLS} FROM assets a WHERE a.id = ANY($1::bigint[])"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&id_list)
             .fetch_all(&self.pool)
             .await?;
@@ -464,7 +464,7 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id{where_clause}"
             if arg.is_empty() {
                 continue;
             }
-            let rows = sqlx::query(&sql).bind(arg).fetch_all(&self.pool).await?;
+            let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(arg).fetch_all(&self.pool).await?;
             for a in scan_asset_rows(&rows)? {
                 if let std::collections::hash_map::Entry::Vacant(e) = by_id.entry(a.id) {
                     e.insert(a);

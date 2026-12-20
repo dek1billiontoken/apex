@@ -83,7 +83,7 @@ async fn open_adopts_existing_tables_without_schema_migrations() {
     let s = apex_db::require_scratch_pg!();
     let d = DB::open_with_migrations(&s.dsn, &[]).await.unwrap();
     d.ensure_llm_records_table().await.unwrap();
-    sqlx::raw_sql(embedded_migration_sql(apex_db::migrate::LLM_USAGE_MIGRATION).unwrap())
+    sqlx::raw_sql(sqlx::AssertSqlSafe(embedded_migration_sql(apex_db::migrate::LLM_USAGE_MIGRATION).unwrap()))
         .execute(&d.pool)
         .await
         .unwrap();
@@ -93,7 +93,7 @@ async fn open_adopts_existing_tables_without_schema_migrations() {
         "INSERT INTO llm_usage(model, status) VALUES ('legacy', 'ok')",
         "DROP TABLE schema_migrations",
     ] {
-        sqlx::query(q)
+        sqlx::query(sqlx::AssertSqlSafe(q))
             .execute(&d.pool)
             .await
             .unwrap_or_else(|e| panic!("{q}: {e}"));
@@ -294,7 +294,7 @@ async fn lesson_withdrawn_migration_keeps_existing_evidence() {
          UNION ALL
          SELECT id,'retest',202,'legacy' FROM rsi_lessons WHERE dedupe_key='legacy-lesson'",
     ] {
-        sqlx::raw_sql(q)
+        sqlx::raw_sql(sqlx::AssertSqlSafe(q))
             .execute(&d.pool)
             .await
             .unwrap_or_else(|e| panic!("{q}: {e}"));

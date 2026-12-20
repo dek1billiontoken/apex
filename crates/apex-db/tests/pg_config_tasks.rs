@@ -274,7 +274,7 @@ async fn chat_bridge_chat_type_backfill() {
 
     let sql = embedded_migration_sql("0020_chat_bridge_chat_type_backfill.sql").unwrap();
     for _ in 0..2 {
-        sqlx::raw_sql(sql).execute(&d.pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&d.pool).await.unwrap();
     }
     for (kind, chat, _, want) in rows {
         let got: String = sqlx::query_scalar(

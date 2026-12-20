@@ -170,13 +170,13 @@ impl DB {
         let sql = format!(
             "SELECT {TAMPER_HOOK_COLS} FROM traffic_tamper_hooks ORDER BY priority, id"
         );
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_tamper_hook).collect()
     }
 
     pub async fn get_traffic_tamper_hook(&self, id: i64) -> Result<TrafficTamperHook> {
         let sql = format!("SELECT {TAMPER_HOOK_COLS} FROM traffic_tamper_hooks WHERE id=$1");
-        let row = sqlx::query(&sql).bind(id).fetch_one(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_one(&self.pool).await?;
         scan_tamper_hook(&row)
     }
 
@@ -208,7 +208,7 @@ impl DB {
              VALUES ($1, false, $2, $3, $4::jsonb, $5, $6, 1, $7)
              RETURNING {TAMPER_HOOK_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&h.name)
             .bind(&h.phase)
             .bind(h.priority)
@@ -238,7 +238,7 @@ impl DB {
             .await?;
 
         let get_sql = format!("SELECT {TAMPER_HOOK_COLS} FROM traffic_tamper_hooks WHERE id=$1");
-        let row = sqlx::query(&get_sql).bind(id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(get_sql.as_str())).bind(id).fetch_one(&mut *tx).await?;
         let stored = scan_tamper_hook(&row)?;
         let stored_enabled = stored.enabled;
         let stored_version = stored.version;
@@ -257,7 +257,7 @@ impl DB {
              WHERE id=$1
              RETURNING {TAMPER_HOOK_COLS}"
         );
-        let upd_row = sqlx::query(&upd_sql)
+        let upd_row = sqlx::query(sqlx::AssertSqlSafe(upd_sql.as_str()))
             .bind(id)
             .bind(&next.name)
             .bind(next.enabled)
@@ -314,7 +314,7 @@ impl DB {
         let sql = format!(
             "SELECT {TAMPER_HOOK_VER_COLS} FROM traffic_tamper_hook_versions WHERE hook_id=$1 ORDER BY version DESC"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(hook_id)
             .fetch_all(&self.pool)
             .await?;
@@ -332,13 +332,13 @@ impl DB {
             .await?;
 
         let get_sql = format!("SELECT {TAMPER_HOOK_COLS} FROM traffic_tamper_hooks WHERE id=$1");
-        let stored = scan_tamper_hook(&sqlx::query(&get_sql).bind(hook_id).fetch_one(&mut *tx).await?)?;
+        let stored = scan_tamper_hook(&sqlx::query(sqlx::AssertSqlSafe(get_sql.as_str())).bind(hook_id).fetch_one(&mut *tx).await?)?;
 
         let ver_sql = format!(
             "SELECT {TAMPER_HOOK_VER_COLS} FROM traffic_tamper_hook_versions WHERE hook_id=$1 AND version=$2"
         );
         let rev = scan_tamper_hook_version(
-            &sqlx::query(&ver_sql)
+            &sqlx::query(sqlx::AssertSqlSafe(ver_sql.as_str()))
                 .bind(hook_id)
                 .bind(target_version)
                 .fetch_one(&mut *tx)
@@ -367,7 +367,7 @@ impl DB {
              WHERE id=$1
              RETURNING {TAMPER_HOOK_COLS}"
         );
-        let upd_row = sqlx::query(&upd_sql)
+        let upd_row = sqlx::query(sqlx::AssertSqlSafe(upd_sql.as_str()))
             .bind(hook_id)
             .bind(&next.name)
             .bind(&next.phase)

@@ -99,7 +99,7 @@ impl DB {
 
         for table in ["skill_usage", "tool_usage"] {
             let sql = format!("DELETE FROM {table} WHERE task_id=$1 OR exploration_id=$2");
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(task_id)
                 .bind(exp_id)
                 .execute(&mut *tx)
@@ -573,7 +573,7 @@ async fn row_exists(conn: &mut PgConnection, table: &str, id: i64) -> bool {
         return false;
     }
     let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=$1)");
-    sqlx::query_scalar::<_, bool>(&sql)
+    sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(id)
         .fetch_one(&mut *conn)
         .await
@@ -640,7 +640,7 @@ async fn insert_archive_rows(
     let sql = format!(
         "INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table},$1::json)"
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&encoded)
         .execute(&mut *conn)
         .await?;

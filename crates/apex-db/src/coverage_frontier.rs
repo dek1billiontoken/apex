@@ -550,7 +550,7 @@ impl<'a> AssetStore<'a> {
             "WITH {} SELECT id, label FROM target WHERE label <> '' ORDER BY id",
             cov_target_cte()
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(task_id)
             .bind(exp_id)
             .fetch_all(&self.db.pool)

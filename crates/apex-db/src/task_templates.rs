@@ -188,7 +188,7 @@ ON CONFLICT (nkey) DO NOTHING
 RETURNING {}",
             TASK_TEMPLATE_COLS
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(&inp.name)
             .bind(&nkey)
             .bind(&inp.description)
@@ -208,13 +208,13 @@ RETURNING {}",
             "SELECT {} FROM task_templates ORDER BY updated_at DESC, id DESC",
             TASK_TEMPLATE_COLS
         );
-        let rows = sqlx::query(&q).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_task_template).collect()
     }
 
     pub async fn get_task_template(&self, id: i64) -> Result<Option<TaskTemplate>> {
         let q = format!("SELECT {} FROM task_templates WHERE id=$1", TASK_TEMPLATE_COLS);
-        let row = sqlx::query(&q).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(id).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_task_template).transpose()
     }
 
@@ -255,7 +255,7 @@ WHERE id=$1
 RETURNING {}",
             TASK_TEMPLATE_COLS
         );
-        let res = sqlx::query(&q)
+        let res = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(id)
             .bind(patch.name.is_some())
             .bind(&patch.name)

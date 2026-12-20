@@ -203,8 +203,8 @@ async fn query_archive_rows_i64(
 ) -> Result<(Value, i64)> {
     let q = format!("SELECT row_to_json(row_data)::text FROM ({inner}) row_data");
     let rows: Vec<String> = match bind_b {
-        Some(b) => sqlx::query_scalar(&q).bind(bind_a).bind(b).fetch_all(exec).await?,
-        None => sqlx::query_scalar(&q).bind(bind_a).fetch_all(exec).await?,
+        Some(b) => sqlx::query_scalar(sqlx::AssertSqlSafe(q.as_str())).bind(bind_a).bind(b).fetch_all(exec).await?,
+        None => sqlx::query_scalar(sqlx::AssertSqlSafe(q.as_str())).bind(bind_a).fetch_all(exec).await?,
     };
     let count = rows.len() as i64;
     let mut vals = Vec::with_capacity(rows.len());
@@ -222,8 +222,8 @@ async fn query_archive_rows_str_i64(
 ) -> Result<(Value, i64)> {
     let q = format!("SELECT row_to_json(row_data)::text FROM ({inner}) row_data");
     let rows: Vec<String> = match bind_b {
-        Some(b) => sqlx::query_scalar(&q).bind(bind_a).bind(b).fetch_all(exec).await?,
-        None => sqlx::query_scalar(&q).bind(bind_a).fetch_all(exec).await?,
+        Some(b) => sqlx::query_scalar(sqlx::AssertSqlSafe(q.as_str())).bind(bind_a).bind(b).fetch_all(exec).await?,
+        None => sqlx::query_scalar(sqlx::AssertSqlSafe(q.as_str())).bind(bind_a).fetch_all(exec).await?,
     };
     let count = rows.len() as i64;
     let mut vals = Vec::with_capacity(rows.len());
@@ -240,7 +240,7 @@ async fn stream_archive_rows_str<W: Write>(
     bind_a: &str,
 ) -> Result<i64> {
     let q = format!("SELECT row_to_json(row_data)::text FROM ({inner}) row_data");
-    let rows: Vec<String> = sqlx::query_scalar(&q).bind(bind_a).fetch_all(exec).await?;
+    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(q.as_str())).bind(bind_a).fetch_all(exec).await?;
     let mut count = 0i64;
     for raw in rows {
         writer.write_all(raw.as_bytes())?;
@@ -298,7 +298,7 @@ AND NOT EXISTS (
 ) ORDER BY asset.id",
         archive_asset_ids_query()
     );
-    let exclusive_ids: Vec<i64> = sqlx::query_scalar(&q)
+    let exclusive_ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(q.as_str()))
         .bind(task_id)
         .bind(exp_id)
         .fetch_all(&mut **tx)
@@ -439,7 +439,7 @@ impl DB {
             "SELECT relation.source_task_id, MIN(child.id){ARCHIVE_BLOCKER_SCOPE}
 GROUP BY relation.source_task_id"
         );
-        let rows = sqlx::query(&q).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).fetch_all(&self.pool).await?;
         let mut out = HashMap::with_capacity(rows.len());
         for r in rows {
             out.insert(r.try_get(0)?, r.try_get(1)?);
@@ -452,7 +452,7 @@ GROUP BY relation.source_task_id"
             "SELECT MIN(child.id){ARCHIVE_BLOCKER_SCOPE}
 AND relation.source_task_id=$1"
         );
-        let dependent: Option<i64> = sqlx::query_scalar(&q)
+        let dependent: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(q.as_str()))
             .bind(task_id)
             .fetch_one(&self.pool)
             .await?;
@@ -461,13 +461,13 @@ AND relation.source_task_id=$1"
 
     pub async fn get_task_archive(&self, id: i64) -> Result<Option<TaskArchive>> {
         let q = format!("SELECT {TASK_ARCHIVE_COLS} FROM task_archives WHERE id=$1");
-        let row = sqlx::query(&q).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(id).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_task_archive).transpose()
     }
 
     pub async fn get_task_archive_by_task(&self, task_id: i64) -> Result<Option<TaskArchive>> {
         let q = format!("SELECT {TASK_ARCHIVE_COLS} FROM task_archives WHERE task_id=$1");
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(task_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -488,7 +488,7 @@ AND relation.source_task_id=$1"
         let where_clause = "WHERE ($1='' OR task_id::text ILIKE '%'||$1||'%' OR task_name ILIKE '%'||$1||'%' OR task_description ILIKE '%'||$1||'%')
 AND ($2='' OR state=$2)";
         let cnt_q = format!("SELECT count(*) FROM task_archives {where_clause}");
-        let total: i64 = sqlx::query_scalar(&cnt_q)
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(cnt_q.as_str()))
             .bind(search)
             .bind(state)
             .fetch_one(&self.pool)
@@ -497,7 +497,7 @@ AND ($2='' OR state=$2)";
             "SELECT {TASK_ARCHIVE_COLS} FROM task_archives {where_clause}
 ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $3 OFFSET $4"
         );
-        let rows = sqlx::query(&q)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(search)
             .bind(state)
             .bind(size)
@@ -605,7 +605,7 @@ VALUES ($1,$2,'queued',0,'','[]',$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
         .await?;
 
         let q = format!("SELECT {TASK_ARCHIVE_COLS} FROM task_archives WHERE task_id=$1");
-        let item_row = sqlx::query(&q).bind(task_id).fetch_one(&mut *tx).await?;
+        let item_row = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(task_id).fetch_one(&mut *tx).await?;
         let item = scan_task_archive(&item_row)?;
         if item.state != ARCHIVE_QUEUED && item.state != ARCHIVE_FAILED {
             return Err(DbError::TaskArchiveState);
@@ -620,7 +620,7 @@ VALUES ($1,$2,'queued',0,'','[]',$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
 SET state=$2, phase='queued', progress=0, error='', requested_at=now()
 WHERE id=$1 AND state IN ('ready','restore_failed') RETURNING {TASK_ARCHIVE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(id)
             .bind(RESTORE_QUEUED)
             .fetch_optional(&self.pool)
@@ -658,7 +658,7 @@ WHERE id<>$1 AND $2=ANY(source_task_ids) AND state NOT IN ('delete_queued','dele
 SET state=$2, phase='queued', progress=0, error='', requested_at=now()
 WHERE id=$1 RETURNING {TASK_ARCHIVE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(id)
             .bind(DELETE_QUEUED)
             .fetch_one(&mut *tx)
@@ -707,7 +707,7 @@ ORDER BY requested_at,id FOR UPDATE SKIP LOCKED LIMIT 1",
             "UPDATE task_archives
 SET state=$2,phase='starting',progress=1,error='' WHERE id=$1 RETURNING {TASK_ARCHIVE_COLS}"
         );
-        let claimed = sqlx::query(&q)
+        let claimed = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(id)
             .bind(active)
             .fetch_one(&mut *tx)

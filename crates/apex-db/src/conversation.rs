@@ -110,7 +110,7 @@ impl DB {
             "INSERT INTO conversations(agent_key, title, llm_profile_id, target_gate)
              VALUES ($1, $2, NULL, $3) RETURNING {CONV_COLS}"
         );
-        let row = sqlx::query(&insert_sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()))
             .bind(agent_key)
             .bind(title)
             .bind(target_gate)
@@ -123,7 +123,7 @@ impl DB {
             let upd_sql = format!(
                 "UPDATE conversations SET llm_profile_id=$2 WHERE id=$1 RETURNING {CONV_COLS}"
             );
-            let row = sqlx::query(&upd_sql)
+            let row = sqlx::query(sqlx::AssertSqlSafe(upd_sql.as_str()))
                 .bind(conv.id)
                 .bind(pid)
                 .fetch_one(&mut *tx)
@@ -164,13 +164,13 @@ impl DB {
             "SELECT {CONV_COLS} FROM conversations
              ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DESC, id DESC"
         );
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_conv).collect()
     }
 
     pub async fn get_conversation(&self, id: i64) -> Result<Option<Conversation>> {
         let sql = format!("SELECT {CONV_COLS} FROM conversations WHERE id=$1");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -194,7 +194,7 @@ impl DB {
              WHERE id=$1
              RETURNING {CONV_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .bind(patch.title.is_some())
             .bind(patch.title.as_deref().unwrap_or(""))

@@ -587,7 +587,7 @@ async fn upsert_source_route_tx(
          RETURNING {SOURCE_ROUTE_SELECT_COLS}"
     );
 
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&task_id)
         .bind(route.asset_id)
         .bind(&repo_name)
@@ -640,7 +640,7 @@ impl DB {
              ORDER BY file_path ASC, line_number ASC, id ASC
              LIMIT $2"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(task_id)
             .bind(lim)
             .fetch_all(&self.pool)
@@ -672,7 +672,7 @@ impl DB {
              WHERE id = $1
              RETURNING {SOURCE_ROUTE_SELECT_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(route_id)
             .bind(&deduped)
             .fetch_optional(&self.pool)

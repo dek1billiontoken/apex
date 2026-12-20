@@ -114,7 +114,7 @@ async fn load_deliveries_tx(
     ids: &[i64],
 ) -> Result<Vec<NotificationDelivery>> {
     let sql = format!("{JOINED_DELIVERY_QUERY} WHERE d.id = ANY($1::bigint[]) ORDER BY d.id");
-    let rows = sqlx::query(&sql).bind(ids).fetch_all(tx).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(ids).fetch_all(tx).await?;
     rows.iter().map(scan_notification_delivery).collect()
 }
 
@@ -379,7 +379,7 @@ impl DB {
         let count_sql = format!(
             "SELECT count(*) FROM notification_deliveries d JOIN notification_events e ON e.id = d.event_id{where_clause}"
         );
-        let mut cq = sqlx::query_scalar::<_, i64>(&count_sql);
+        let mut cq = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql.as_str()));
         for a in &args {
             cq = match a {
                 Arg::I64(v) => cq.bind(*v),
@@ -393,7 +393,7 @@ impl DB {
         let sql = format!(
             "{JOINED_DELIVERY_QUERY}{where_clause} ORDER BY d.id DESC LIMIT ${limit_idx} OFFSET ${offset_idx}"
         );
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for a in &args {
             q = match a {
                 Arg::I64(v) => q.bind(*v),

@@ -56,7 +56,7 @@ impl<'a> AssetStore<'a> {
         let q = format!(
             "SELECT {TASK_INTERCEPT_RULE_COLS} FROM task_intercept_rules WHERE task_id=$1 ORDER BY action, id"
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(task_id).fetch_all(&self.db.pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
             out.push(scan_task_intercept_rule(row)?);
@@ -97,7 +97,7 @@ impl<'a> AssetStore<'a> {
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              RETURNING {TASK_INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(task_id)
             .bind(enabled)
             .bind(normalize_rule_action(action))
@@ -128,7 +128,7 @@ impl<'a> AssetStore<'a> {
               WHERE task_id=$1 AND id=$2
               RETURNING {TASK_INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(task_id)
             .bind(id)
             .bind(enabled)
@@ -156,7 +156,7 @@ impl<'a> AssetStore<'a> {
              VALUES ($1,$2,$3,$4,$5,$6)
              RETURNING {TASK_INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(task_id)
             .bind(enabled)
             .bind(normalize_rule_action(action))
@@ -184,7 +184,7 @@ impl<'a> AssetStore<'a> {
               WHERE id=$1 AND task_id=$2
               RETURNING {TASK_INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(rule_id)
             .bind(task_id)
             .bind(enabled)

@@ -177,9 +177,9 @@ async fn traffic_tamper_hook_crud_sealed_and_versions() {
         ("traffic_tamper_hooks", "id=$1"),
         ("traffic_tamper_hook_versions", "hook_id=$1 AND version=1"),
     ] {
-        let (raw_src, raw_matchers): (String, String) = sqlx::query_as(&format!(
+        let (raw_src, raw_matchers): (String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT source, matchers::text FROM {table} WHERE {filter}"
-        ))
+        )))
         .bind(h.id)
         .fetch_one(&d.pool)
         .await
@@ -239,7 +239,7 @@ async fn llm_records_migrate_adds_raw_columns_to_old_table() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    sqlx::raw_sql(sql).execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *tx).await.unwrap();
     for col in ["raw_request", "raw_response"] {
         let n: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM information_schema.columns WHERE table_name='llm_records' AND column_name=$1",
@@ -250,7 +250,7 @@ async fn llm_records_migrate_adds_raw_columns_to_old_table() {
         .unwrap();
         assert_eq!(n, 1, "column {col} missing after migrate");
     }
-    sqlx::raw_sql(sql)
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
         .execute(&mut *tx)
         .await
         .expect("migration must be idempotent");

@@ -314,7 +314,7 @@ impl DB {
         let sql = format!(
             "SELECT {NOTIFICATION_CHANNEL_COLS} FROM notification_channels ORDER BY enabled DESC, id"
         );
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_notification_channel).collect()
     }
 
@@ -322,7 +322,7 @@ impl DB {
         let sql = format!(
             "SELECT {NOTIFICATION_CHANNEL_COLS} FROM notification_channels WHERE id=$1"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;

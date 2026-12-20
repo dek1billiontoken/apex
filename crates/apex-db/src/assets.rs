@@ -1131,7 +1131,7 @@ impl<'a> AssetStore<'a> {
         let q = format!(
             "{ASSET_SELECT_COLS} WHERE type = $1 ORDER BY last_seen DESC, id DESC LIMIT $2 OFFSET $3"
         );
-        let rows = sqlx::query(&q)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(typ)
             .bind(limit)
             .bind(offset)
@@ -1169,7 +1169,7 @@ impl<'a> AssetStore<'a> {
         if offset > 0 {
             q.push_str(&format!(" OFFSET ${idx}"));
         }
-        let mut query = sqlx::query(&q).bind(company_id);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(company_id);
         if !typ.is_empty() {
             query = query.bind(typ);
         }
@@ -1223,7 +1223,7 @@ impl<'a> AssetStore<'a> {
         if offset > 0 {
             q.push_str(&format!(" OFFSET ${idx}"));
         }
-        let mut query = sqlx::query(&q).bind(task_id);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(task_id);
         if !typ.is_empty() {
             query = query.bind(typ);
         }
@@ -1329,7 +1329,7 @@ impl<'a> AssetStore<'a> {
         let q = format!(
             "{ASSET_SELECT_COLS} WHERE id = ANY($1::bigint[]) ORDER BY last_seen DESC"
         );
-        let rows = sqlx::query(&q).bind(ids).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(ids).fetch_all(&self.db.pool).await?;
         scan_assets(&rows)
     }
 

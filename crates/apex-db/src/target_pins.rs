@@ -112,7 +112,7 @@ async fn query_target_pins<'e, E>(
 where
     E: Executor<'e, Database = Postgres>,
 {
-    let mut q = sqlx::query(query).bind(task_id).bind(conv_id);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(query)).bind(task_id).bind(conv_id);
     if let Some(h) = host {
         q = q.bind(h);
     }
@@ -260,7 +260,7 @@ async fn write_target_pin_tx(
     let ver_q = format!(
         "SELECT COALESCE(max(version),0)+1 FROM target_pins WHERE {TARGET_PIN_SCOPE} AND host=$3 AND port=$4"
     );
-    let version: i32 = sqlx::query_scalar(&ver_q)
+    let version: i32 = sqlx::query_scalar(sqlx::AssertSqlSafe(ver_q.as_str()))
         .bind(scope.task_id)
         .bind(scope.conversation_id)
         .bind(&t.host)
@@ -282,7 +282,7 @@ async fn write_target_pin_tx(
         "SELECT {TARGET_PIN_COLS} FROM target_pins
          WHERE {TARGET_PIN_SCOPE} AND host=$3 AND port=$4 AND status='active' FOR UPDATE"
     );
-    let prev_row = sqlx::query(&prev_q)
+    let prev_row = sqlx::query(sqlx::AssertSqlSafe(prev_q.as_str()))
         .bind(scope.task_id)
         .bind(scope.conversation_id)
         .bind(&t.host)
@@ -313,7 +313,7 @@ async fn write_target_pin_tx(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING {TARGET_PIN_COLS}"
     );
-    let row = sqlx::query(&ins_q)
+    let row = sqlx::query(sqlx::AssertSqlSafe(ins_q.as_str()))
         .bind(task_id)
         .bind(conv_id)
         .bind(&t.host)
@@ -379,7 +379,7 @@ impl DB {
             "UPDATE target_pins SET status='revoked', revoked_at=now(), revoked_reason=$4
              WHERE {TARGET_PIN_SCOPE} AND id=$3 AND status='active'"
         );
-        sqlx::query(&upd_q)
+        sqlx::query(sqlx::AssertSqlSafe(upd_q.as_str()))
             .bind(scope.task_id)
             .bind(scope.conversation_id)
             .bind(pin_id)
@@ -390,7 +390,7 @@ impl DB {
         let sel_q = format!(
             "SELECT {TARGET_PIN_COLS} FROM target_pins WHERE {TARGET_PIN_SCOPE} AND id=$3"
         );
-        let row = sqlx::query(&sel_q)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sel_q.as_str()))
             .bind(scope.task_id)
             .bind(scope.conversation_id)
             .bind(pin_id)

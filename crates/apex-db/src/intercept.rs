@@ -174,7 +174,7 @@ fn scan_approval_row(r: &sqlx::postgres::PgRow) -> Result<InterceptApprovalRow> 
 impl DB {
     pub async fn list_intercept_rules(&self) -> Result<Vec<InterceptRule>> {
         let sql = format!("SELECT {INTERCEPT_RULE_COLS} FROM intercept_rules ORDER BY priority DESC, id");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_intercept_rule).collect()
     }
 
@@ -232,7 +232,7 @@ impl DB {
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              RETURNING {INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(name)
             .bind(enabled)
             .bind(priority)
@@ -310,7 +310,7 @@ impl DB {
              WHERE id=$1
              RETURNING {INTERCEPT_RULE_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .bind(name)
             .bind(enabled)
@@ -467,13 +467,13 @@ impl DB {
         let sql = format!(
             "SELECT {INTERCEPT_PENDING_COLS} FROM intercept_pending WHERE status='pending' ORDER BY created_at DESC"
         );
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_intercept_pending).collect()
     }
 
     pub async fn get_intercept_pending(&self, id: i64) -> Result<Option<InterceptPending>> {
         let sql = format!("SELECT {INTERCEPT_PENDING_COLS} FROM intercept_pending WHERE id=$1");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -483,7 +483,7 @@ impl DB {
     pub async fn get_intercept_detail(&self, id: i64) -> Result<Option<InterceptApprovalDetail>> {
         let cols = approval_row_columns();
         let sql = format!("SELECT {cols}, ip.audit {APPROVAL_ROW_JOINS} WHERE ip.id=$1");
-        let Some(row) = sqlx::query(&sql)
+        let Some(row) = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?
@@ -504,7 +504,7 @@ impl DB {
     pub async fn list_all_intercepts(&self, limit: i64) -> Result<Vec<InterceptApprovalRow>> {
         let cols = approval_row_columns();
         let sql = format!("SELECT {cols} {APPROVAL_ROW_JOINS} ORDER BY ip.created_at DESC LIMIT $1");
-        let rows = sqlx::query(&sql).bind(limit).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(limit).fetch_all(&self.pool).await?;
         rows.iter().map(scan_approval_row).collect()
     }
 
@@ -522,7 +522,7 @@ impl DB {
         let sql = format!(
             "SELECT {cols} {APPROVAL_ROW_JOINS} WHERE ip.task_id=$1 ORDER BY ip.created_at DESC"
         );
-        let rows = sqlx::query(&sql).bind(task_id).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(task_id).fetch_all(&self.pool).await?;
         rows.iter().map(scan_approval_row).collect()
     }
 
@@ -574,7 +574,7 @@ impl DB {
         };
 
         let count_sql = format!("SELECT COUNT(*) FROM intercept_pending ip{where_clause}");
-        let mut cq = sqlx::query_scalar::<_, i64>(&count_sql);
+        let mut cq = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql.as_str()));
         for arg in &args {
             cq = match arg {
                 SqlArg::Text(s) => cq.bind(s.as_str()),
@@ -590,7 +590,7 @@ impl DB {
         let data_sql = format!(
             "SELECT {cols} {APPROVAL_ROW_JOINS}{where_clause} ORDER BY ip.created_at DESC, ip.id DESC LIMIT ${limit_idx} OFFSET ${offset_idx}"
         );
-        let mut dq = sqlx::query(&data_sql);
+        let mut dq = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()));
         for arg in &args {
             dq = arg.bind_to(dq);
         }

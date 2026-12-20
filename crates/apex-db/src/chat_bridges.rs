@@ -52,7 +52,7 @@ fn scan_chat_bridge(row: &PgRow) -> Result<ChatBridge> {
 impl DB {
     pub async fn chat_bridge_by_kind(&self, kind: &str) -> Result<ChatBridge> {
         let sql = format!("SELECT {CHAT_BRIDGE_COLS} FROM chat_bridges WHERE kind=$1");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(kind)
             .fetch_optional(&self.pool)
             .await?;
@@ -85,7 +85,7 @@ impl DB {
                  config_version=chat_bridges.config_version+1, updated_at=NOW()
              RETURNING {CHAT_BRIDGE_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&b.kind)
             .bind(b.enabled)
             .bind(&sealed)

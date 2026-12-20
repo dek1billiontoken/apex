@@ -120,7 +120,7 @@ impl DB {
              WHERE session_key=$1 AND client_id=$2
                AND generation=(SELECT generation FROM side_question_sessions WHERE session_key=$1)"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(key)
             .bind(client)
             .fetch_optional(&self.pool)
@@ -130,7 +130,7 @@ impl DB {
 
     pub async fn side_request(&self, id: &str) -> Result<Option<Exchange>> {
         let sql = format!("SELECT {SIDE_COLS} FROM side_question_requests WHERE id=$1");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_optional(&self.pool)
             .await?;
@@ -141,7 +141,7 @@ impl DB {
         let sql = format!(
             "SELECT {SIDE_COLS} FROM side_question_requests WHERE session_key=$1 AND status='running'"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(key)
             .fetch_optional(&self.pool)
             .await?;
@@ -159,7 +159,7 @@ impl DB {
              WHERE session_key=$1 AND ($2::bigint=0 OR ordinal<$2)
              ORDER BY ordinal DESC LIMIT $3"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(key)
             .bind(before)
             .bind(limit)
@@ -174,7 +174,7 @@ impl DB {
              WHERE session_key=$1 AND status='completed'
              ORDER BY ordinal DESC LIMIT 20"
         );
-        let rows = sqlx::query(&sql).bind(key).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(key).fetch_all(&self.pool).await?;
         let mut out: Vec<Exchange> = rows.iter().map(scan_side).collect::<Result<Vec<_>>>()?;
         out.reverse();
         Ok(out)
@@ -200,7 +200,7 @@ impl DB {
             "SELECT {SIDE_COLS} FROM side_question_requests
              WHERE session_key=$1 AND generation=$2 AND client_id=$3"
         );
-        if let Some(row) = sqlx::query(&existing_sql)
+        if let Some(row) = sqlx::query(sqlx::AssertSqlSafe(existing_sql.as_str()))
             .bind(&key)
             .bind(generation)
             .bind(client_id)
@@ -235,7 +235,7 @@ impl DB {
              VALUES($1,$2,$3,$4,$5,'running',$6,$7)
              RETURNING {SIDE_COLS}"
         );
-        let row = sqlx::query(&insert_sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()))
             .bind(uuid::Uuid::new_v4().to_string())
             .bind(&key)
             .bind(generation)
@@ -306,7 +306,7 @@ impl DB {
                AND status='completed' AND ordinal>$3 AND ordinal<$4
              ORDER BY ordinal LIMIT 20"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&e.session_key)
             .bind(e.generation)
             .bind(after)

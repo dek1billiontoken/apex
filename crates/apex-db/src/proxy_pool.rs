@@ -226,7 +226,7 @@ fn map_proxy_pool_err(e: sqlx::Error) -> DbError {
 impl DB {
     pub async fn list_proxy_pool(&self) -> Result<Vec<ProxyPoolEntry>> {
         let sql = format!("SELECT {PROXY_POOL_COLS} FROM proxy_pool ORDER BY id");
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_proxy_pool_entry).collect()
     }
 
@@ -258,7 +258,7 @@ impl DB {
              VALUES ($1, $2, $3, $4)
              RETURNING {PROXY_POOL_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&label)
             .bind(&sealed)
             .bind(&hash)
@@ -291,7 +291,7 @@ impl DB {
             .await?;
 
         let sel = format!("SELECT {PROXY_POOL_COLS} FROM proxy_pool WHERE id=$1");
-        let row = sqlx::query(&sel).bind(id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sel.as_str())).bind(id).fetch_one(&mut *tx).await?;
         let stored = scan_proxy_pool_entry(&row)?;
         if stored.active && edit.enabled == Some(false) {
             return Err(DbError::Conflict(
@@ -319,7 +319,7 @@ impl DB {
               WHERE id=$1
              RETURNING {PROXY_POOL_COLS}"
         );
-        let row = sqlx::query(&upd)
+        let row = sqlx::query(sqlx::AssertSqlSafe(upd.as_str()))
             .bind(id)
             .bind(label)
             .bind(sealed)
@@ -378,7 +378,7 @@ impl DB {
             .await?;
 
         let sel = format!("SELECT {PROXY_POOL_COLS} FROM proxy_pool WHERE id=$1");
-        let row = sqlx::query(&sel).bind(id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sel.as_str())).bind(id).fetch_one(&mut *tx).await?;
         let e = scan_proxy_pool_entry(&row)?;
         if !e.enabled {
             return Err(DbError::Conflict(
@@ -393,7 +393,7 @@ impl DB {
         let upd = format!(
             "UPDATE proxy_pool SET active=true WHERE id=$1 RETURNING {PROXY_POOL_COLS}"
         );
-        let row = sqlx::query(&upd).bind(id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(upd.as_str())).bind(id).fetch_one(&mut *tx).await?;
         let out = scan_proxy_pool_entry(&row)?;
         write_global_proxy(&mut tx, &out.address).await?;
         tx.commit().await?;
@@ -416,7 +416,7 @@ impl DB {
 
     pub async fn active_proxy_pool_entry(&self) -> Result<Option<ProxyPoolEntry>> {
         let sql = format!("SELECT {PROXY_POOL_COLS} FROM proxy_pool WHERE active");
-        let row = sqlx::query(&sql).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_optional(&self.pool).await?;
         row.as_ref().map(scan_proxy_pool_entry).transpose()
     }
 
@@ -433,7 +433,7 @@ impl DB {
     pub async fn get_proxy_pool_entry(&self, id: i64) -> Result<ProxyPoolEntry> {
         let _guard = PROXY_POOL_KEY_MU.read().await;
         let sql = format!("SELECT {PROXY_POOL_COLS} FROM proxy_pool WHERE id=$1");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .fetch_one(&self.pool)
             .await
@@ -456,7 +456,7 @@ impl DB {
               WHERE id=$1
              RETURNING {PROXY_POOL_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .bind(ok)
             .bind(egress_ip)

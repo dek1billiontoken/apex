@@ -185,7 +185,7 @@ pub async fn apply_migrations(
 async fn apply_migration(conn: &mut PgConnection, m: &Migration) -> Result<()> {
     use sqlx::Connection;
     let mut tx = conn.begin().await?;
-    sqlx::raw_sql(&m.sql).execute(&mut *tx).await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql.as_str())).execute(&mut *tx).await?;
     sqlx::query(
         "INSERT INTO schema_migrations(version, name, checksum) VALUES ($1, $2, $3)",
     )

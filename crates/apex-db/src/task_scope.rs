@@ -695,7 +695,7 @@ SELECT t.type, count(*) AS total,
 FROM target t GROUP BY t.type ORDER BY t.type",
             cov_target_cte()
         );
-        let rows = sqlx::query(&q)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
             .bind(task_id)
             .bind(exp_id)
             .fetch_all(&self.db.pool)
@@ -732,7 +732,7 @@ FROM assets a JOIN target t ON t.id = a.id
 ORDER BY a.id",
             crate::task_assets_context::context_coverage_cte()
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(task_id).fetch_all(&self.db.pool).await?;
 
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut root_by_domain: HashMap<String, String> = HashMap::new();
@@ -968,7 +968,7 @@ WHERE type='root_domain' AND domain=ANY($1::text[]) ORDER BY id",
                 "WITH {cte}
 SELECT count(*) FROM target t WHERE t.id NOT IN (SELECT asset_id FROM tested) AND t.type = $3"
             );
-            let total: i64 = sqlx::query_scalar(&cnt_q)
+            let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(cnt_q.as_str()))
                 .bind(task_id)
                 .bind(exp_id)
                 .bind(typ)
@@ -981,7 +981,7 @@ SELECT t.id, t.type, t.label FROM target t
 WHERE t.id NOT IN (SELECT asset_id FROM tested) AND t.type = $3
 ORDER BY t.id LIMIT $4 OFFSET $5"
             );
-            let rows = sqlx::query(&q)
+            let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
                 .bind(task_id)
                 .bind(exp_id)
                 .bind(typ)
@@ -995,7 +995,7 @@ ORDER BY t.id LIMIT $4 OFFSET $5"
                 "WITH {cte}
 SELECT count(*) FROM target t WHERE t.id NOT IN (SELECT asset_id FROM tested)"
             );
-            let total: i64 = sqlx::query_scalar(&cnt_q)
+            let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(cnt_q.as_str()))
                 .bind(task_id)
                 .bind(exp_id)
                 .fetch_one(&self.db.pool)
@@ -1007,7 +1007,7 @@ SELECT t.id, t.type, t.label FROM target t
 WHERE t.id NOT IN (SELECT asset_id FROM tested)
 ORDER BY t.id LIMIT $3 OFFSET $4"
             );
-            let rows = sqlx::query(&q)
+            let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
                 .bind(task_id)
                 .bind(exp_id)
                 .bind(limit)

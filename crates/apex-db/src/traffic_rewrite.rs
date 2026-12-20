@@ -75,7 +75,7 @@ impl DB {
         let sql = format!(
             "SELECT {TRAFFIC_REWRITE_RULE_COLS} FROM traffic_rewrite_rules ORDER BY priority, id"
         );
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).fetch_all(&self.pool).await?;
         rows.iter().map(scan_traffic_rewrite_rule).collect()
     }
 
@@ -83,7 +83,7 @@ impl DB {
         let sql = format!(
             "SELECT {TRAFFIC_REWRITE_RULE_COLS} FROM traffic_rewrite_rules WHERE id=$1"
         );
-        let row = sqlx::query(&sql).bind(id).fetch_one(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(id).fetch_one(&self.pool).await?;
         scan_traffic_rewrite_rule(&row)
     }
 
@@ -113,7 +113,7 @@ impl DB {
              VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)
              RETURNING {TRAFFIC_REWRITE_RULE_COLS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&r.name)
             .bind(r.enabled)
             .bind(&r.phase)
@@ -144,7 +144,7 @@ impl DB {
         let get_sql = format!(
             "SELECT {TRAFFIC_REWRITE_RULE_COLS} FROM traffic_rewrite_rules WHERE id=$1"
         );
-        let row = sqlx::query(&get_sql).bind(id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(get_sql.as_str())).bind(id).fetch_one(&mut *tx).await?;
         let stored = scan_traffic_rewrite_rule(&row)?;
         let stored_enabled = stored.enabled;
         let next = edit(stored)?;
@@ -159,7 +159,7 @@ impl DB {
              WHERE id=$1
              RETURNING {TRAFFIC_REWRITE_RULE_COLS}"
         );
-        let upd_row = sqlx::query(&upd_sql)
+        let upd_row = sqlx::query(sqlx::AssertSqlSafe(upd_sql.as_str()))
             .bind(id)
             .bind(&next.name)
             .bind(next.enabled)

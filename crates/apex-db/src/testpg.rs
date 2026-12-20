@@ -98,7 +98,7 @@ impl ScratchDb {
     async fn create(admin_url: &str) -> Result<ScratchDb> {
         let name = format!("apex_test_{}", uuid::Uuid::new_v4().simple());
         let admin = admin_pool(admin_url).await?;
-        sqlx::raw_sql(&create_database_sql(&name))
+        sqlx::raw_sql(sqlx::AssertSqlSafe(create_database_sql(&name)))
             .execute(&admin)
             .await?;
         admin.close().await;
@@ -170,7 +170,7 @@ impl TestDb {
     async fn create(admin_url: &str) -> Result<TestDb> {
         let name = format!("apex_test_{}", uuid::Uuid::new_v4().simple());
         let admin = admin_pool(admin_url).await?;
-        sqlx::raw_sql(&create_database_sql(&name))
+        sqlx::raw_sql(sqlx::AssertSqlSafe(create_database_sql(&name)))
             .execute(&admin)
             .await?;
         admin.close().await;
@@ -232,7 +232,7 @@ async fn drop_database(admin_url: &str, name: &str) {
         "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
         name.replace('"', "\"\"")
     );
-    let _ = sqlx::raw_sql(&sql).execute(&admin).await;
+    let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str())).execute(&admin).await;
     admin.close().await;
 }
 

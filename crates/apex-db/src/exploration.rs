@@ -407,7 +407,7 @@ impl DB {
 
     pub async fn task_list_metrics(&self, exp_id: i64) -> Result<TaskListMetrics> {
         let sql = format!("{TASK_LIST_METRICS_QUERY} AND task.exploration_id=$1");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(exp_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -981,7 +981,7 @@ impl<'a> ExplorationStore<'a> {
             "SELECT {NODE_COLS} FROM exploration_nodes
              WHERE exploration_id=$1 AND kind=$2 ORDER BY id DESC LIMIT $3"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(kind)
             .bind(limit)
@@ -1004,7 +1004,7 @@ impl<'a> ExplorationStore<'a> {
              WHERE exploration_id=$1 AND kind=$2 AND ($3 <= 0 OR id < $3)
              ORDER BY id DESC LIMIT $4"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(kind)
             .bind(before)
@@ -1046,7 +1046,7 @@ impl<'a> ExplorationStore<'a> {
                  WHERE exploration_id=$1 AND kind=$2 AND ($3 <= 0 OR id < $3)
                  ORDER BY id DESC LIMIT $4"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(self.exp_id)
                 .bind(kind)
                 .bind(before)
@@ -1060,7 +1060,7 @@ impl<'a> ExplorationStore<'a> {
                    AND payload->>'summary' ILIKE $4
                  ORDER BY id DESC LIMIT $5"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(self.exp_id)
                 .bind(kind)
                 .bind(before)
@@ -1121,7 +1121,7 @@ impl<'a> ExplorationStore<'a> {
         let sql = format!(
             "SELECT {NODE_COLS} FROM exploration_nodes WHERE id=$1 AND exploration_id=$2"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(id)
             .bind(self.exp_id)
             .fetch_optional(&self.db.pool)
@@ -1136,7 +1136,7 @@ impl<'a> ExplorationStore<'a> {
         let sql = format!(
             "SELECT {NODE_COLS} FROM exploration_nodes WHERE exploration_id=$1 ORDER BY id LIMIT $2"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(limit)
             .fetch_all(&self.db.pool)
@@ -1199,7 +1199,7 @@ impl<'a> ExplorationStore<'a> {
 
         let where_clause = format!(" WHERE {}", conds.join(" AND "));
         let count_sql = format!("SELECT COUNT(*) FROM exploration_nodes{where_clause}");
-        let mut count_q = sqlx::query_scalar::<_, i64>(&count_sql);
+        let mut count_q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql.as_str()));
         for a in &args {
             count_q = match a {
                 FilterArg::I64(v) => count_q.bind(*v),
@@ -1215,7 +1215,7 @@ impl<'a> ExplorationStore<'a> {
         let data_sql = format!(
             "SELECT {NODE_COLS} FROM exploration_nodes{where_clause} ORDER BY id {order} LIMIT ${limit_idx} OFFSET ${offset_idx}"
         );
-        let mut data_q = sqlx::query(&data_sql);
+        let mut data_q = sqlx::query(sqlx::AssertSqlSafe(data_sql.as_str()));
         for a in &args {
             data_q = match a {
                 FilterArg::I64(v) => data_q.bind(*v),
@@ -1235,7 +1235,7 @@ impl<'a> ExplorationStore<'a> {
             "SELECT {NODE_COLS} FROM exploration_nodes
              WHERE exploration_id=$1 AND id = ANY($2::bigint[]) ORDER BY id"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(ids)
             .fetch_all(&self.db.pool)
@@ -1320,7 +1320,7 @@ impl<'a> ExplorationStore<'a> {
             WHERE exploration_id = $1 AND id IN (SELECT id FROM anc)
             ORDER BY id"
         );
-        let node_rows = sqlx::query(&node_sql)
+        let node_rows = sqlx::query(sqlx::AssertSqlSafe(node_sql.as_str()))
             .bind(self.exp_id)
             .bind(node_id)
             .fetch_all(&self.db.pool)
@@ -1443,7 +1443,7 @@ impl<'a> ExplorationStore<'a> {
              WHERE exploration_id=$1 AND kind='intent' AND state='open'
              ORDER BY priority DESC, id ASC LIMIT $2"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(limit)
             .fetch_all(&self.db.pool)
@@ -1499,7 +1499,7 @@ impl<'a> ExplorationStore<'a> {
             "UPDATE exploration_nodes SET state='running', owner=$1, unclaim_token=$4, last_heartbeat_at=now()
              WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state='open' AND {INTENT_READY_SQL}"
         );
-        let res = sqlx::query(&sql)
+        let res = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(owner)
             .bind(id)
             .bind(self.exp_id)
@@ -1852,7 +1852,7 @@ impl<'a> ExplorationStore<'a> {
             let sql = format!(
                 "SELECT {cols} FROM activity WHERE exploration_id=$1 AND node_id=$2 AND id>$3 ORDER BY id LIMIT $4"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(self.exp_id)
                 .bind(nid)
                 .bind(since_id)
@@ -1863,7 +1863,7 @@ impl<'a> ExplorationStore<'a> {
             let sql = format!(
                 "SELECT {cols} FROM activity WHERE exploration_id=$1 AND id>$2 ORDER BY id LIMIT $3"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(self.exp_id)
                 .bind(since_id)
                 .bind(limit)
@@ -2147,7 +2147,7 @@ impl<'a> ExplorationStore<'a> {
             "SELECT {cols} FROM activity WHERE exploration_id=$1{cond} AND (${before_idx} <= 0 OR id < ${before_idx})
              ORDER BY id DESC LIMIT ${limit_idx}"
         );
-        let mut q = sqlx::query(&sql).bind(self.exp_id);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(self.exp_id);
         for a in cargs {
             q = match a {
                 FilterArg::I64(v) => q.bind(v),
@@ -2292,7 +2292,7 @@ impl<'a> ExplorationStore<'a> {
              WHERE exploration_id=$1 AND node_id=$2 AND kind NOT IN ('thinking','usage')
              ORDER BY id LIMIT $3"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(node_id)
             .bind(limit)
@@ -2343,7 +2343,7 @@ impl<'a> ExplorationStore<'a> {
                    AND (summary ILIKE $3 OR detail ILIKE $3)
                  ORDER BY id LIMIT $4"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(self.exp_id)
                 .bind(nid)
                 .bind(&like)
@@ -2357,7 +2357,7 @@ impl<'a> ExplorationStore<'a> {
                    AND (summary ILIKE $2 OR detail ILIKE $2)
                  ORDER BY id LIMIT $3"
             );
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(self.exp_id)
                 .bind(&like)
                 .bind(limit)
@@ -2481,7 +2481,7 @@ impl<'a> ExplorationStore<'a> {
                AND (summary ILIKE $3 OR detail ILIKE $3)
              ORDER BY id LIMIT $4"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(self.exp_id)
             .bind(exclude_node_id)
             .bind(&like)

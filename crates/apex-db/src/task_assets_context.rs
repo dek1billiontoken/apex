@@ -96,7 +96,7 @@ LEFT JOIN companies c ON c.id=ts.company_id
 ORDER BY CASE WHEN ts.task_id=$1 THEN 0 ELSE 1 END, ts.id",
             DIRECT_TASK_CONTEXT_CTE
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(task_id).fetch_all(&self.db.pool).await?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             let cid: i64 = r.try_get(3)?;
@@ -128,7 +128,7 @@ ORDER BY CASE WHEN ts.task_id=$1 THEN 0 ELSE 1 END, ts.id",
 SELECT count(*) FROM task_scope ts JOIN context_tasks ctx ON ctx.task_id=ts.task_id",
             DIRECT_TASK_CONTEXT_CTE
         );
-        if let Ok(cnt) = sqlx::query_scalar::<_, i64>(&scope_q)
+        if let Ok(cnt) = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(scope_q.as_str()))
             .bind(task_id)
             .fetch_one(&self.db.pool)
             .await
@@ -142,7 +142,7 @@ SELECT target.type, count(*) AS total,
 FROM target GROUP BY target.type ORDER BY target.type",
             context_coverage_cte()
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(task_id).fetch_all(&self.db.pool).await?;
         for r in rows {
             let bt = CoverageByType {
                 r#type: r.try_get(0)?,
@@ -175,7 +175,7 @@ FROM target GROUP BY target.type ORDER BY target.type",
                 "WITH {cte}
 SELECT count(*) FROM target WHERE target.id NOT IN (SELECT asset_id FROM tested) AND target.type = $2"
             );
-            let total: i64 = sqlx::query_scalar(&cnt_q)
+            let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(cnt_q.as_str()))
                 .bind(task_id)
                 .bind(typ)
                 .fetch_one(&self.db.pool)
@@ -186,7 +186,7 @@ SELECT target.id, target.type, target.label FROM target
 WHERE target.id NOT IN (SELECT asset_id FROM tested) AND target.type = $2
 ORDER BY target.id LIMIT $3 OFFSET $4"
             );
-            let rows = sqlx::query(&q)
+            let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
                 .bind(task_id)
                 .bind(typ)
                 .bind(limit)
@@ -199,7 +199,7 @@ ORDER BY target.id LIMIT $3 OFFSET $4"
                 "WITH {cte}
 SELECT count(*) FROM target WHERE target.id NOT IN (SELECT asset_id FROM tested)"
             );
-            let total: i64 = sqlx::query_scalar(&cnt_q)
+            let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(cnt_q.as_str()))
                 .bind(task_id)
                 .fetch_one(&self.db.pool)
                 .await?;
@@ -209,7 +209,7 @@ SELECT target.id, target.type, target.label FROM target
 WHERE target.id NOT IN (SELECT asset_id FROM tested)
 ORDER BY target.id LIMIT $2 OFFSET $3"
             );
-            let rows = sqlx::query(&q)
+            let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str()))
                 .bind(task_id)
                 .bind(limit)
                 .bind(offset)
@@ -260,7 +260,7 @@ SELECT COALESCE(a.domain,''), COALESCE(a.ip,''), COALESCE(a.url,'')
 FROM assets a JOIN context_assets ctx ON ctx.id=a.id",
             DIRECT_TASK_CONTEXT_CTE
         );
-        let rows = sqlx::query(&q).bind(task_id).fetch_all(&self.db.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(q.as_str())).bind(task_id).fetch_all(&self.db.pool).await?;
         let mut hosts = BTreeSet::new();
         let mut add = |host: &str| {
             let h = host.trim().to_lowercase();
