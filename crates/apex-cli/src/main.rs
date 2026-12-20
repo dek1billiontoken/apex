@@ -1,3 +1,5 @@
+#[allow(dead_code)]
+mod events;
 mod scan;
 
 use serde::Serialize;
