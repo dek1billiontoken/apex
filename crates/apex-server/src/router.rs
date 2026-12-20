@@ -9,7 +9,7 @@ use crate::chatbridge_api;
 use crate::chatupload;
 use crate::conversations;
 use crate::handlers::{
-    agents, assets, chat, coverage_frontier, exploration, intercept, llm, memory, security,
+    agents, assets, bridge, chat, coverage_frontier, exploration, intercept, llm, memory, security,
     settings, source_surface, tasks, traffic, workspace,
 };
 use crate::middleware::{cors_mw, no_store_mw, require_auth_mw, security_headers_mw};
@@ -363,6 +363,7 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     // White-Box Source Surface Correlation
     api = reg!(api, "/api/tasks/{id}/source-routes", get(source_surface::list_source_routes).post(source_surface::ingest_source_routes), Perm::Authenticated, "ANY /api/tasks/{id}/source-routes");
     api = reg!(api, "/api/tasks/{id}/source-surface-diff", get(source_surface::get_source_surface_diff), Perm::Authenticated, "GET /api/tasks/{id}/source-surface-diff");
+    api = reg!(api, "/api/tasks/{id}/import/reddog", post(bridge::import_reddog_report), Perm::Authenticated, "POST /api/tasks/{id}/import/reddog");
 
     let secured_api = api
         .layer(middleware::from_fn_with_state(srv.clone(), require_auth_mw))
