@@ -31,13 +31,13 @@ const SAFE_HYGIENE_PROBES: &[(&str, &str, &str, &[&str])] = &[
         "/openapi.json",
         "Exposed OpenAPI Specification (/openapi.json)",
         "info",
-        &[""openapi"", ""paths""],
+        &[r#""openapi""#, r#""paths""#],
     ),
     (
         "/swagger.json",
         "Exposed Swagger Specification (/swagger.json)",
         "info",
-        &[""swagger"", ""paths""],
+        &[r#""swagger""#, r#""paths""#],
     ),
 ];
 
