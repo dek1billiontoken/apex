@@ -889,7 +889,7 @@ export const api = {
   // exportFindings triggers the findings page export and downloads the file. scope=selected
   // sends ids (a finding_id list); scope=filtered sends the current filters (the FindingQuery filter fields); scope=all ignores filters.
   exportFindings: async (opts: {
-    format: "md-single" | "md-zip" | "csv" | "json" | "sarif";
+    format: "md-single" | "md-zip" | "csv" | "json" | "sarif" | "sarif-evidence" | "redguard-json" | "defectdojo" | "jira";
     scope: "filtered" | "all" | "selected";
     filters?: Omit<FindingQuery, "page" | "pageSize">;
     ids?: string[];
@@ -915,6 +915,31 @@ export const api = {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  },
+  importReddogReport: async (
+    taskId: string | number,
+    rawBody: string,
+    opts?: {
+      minSeverity?: string;
+      includeSuppressed?: boolean;
+      includeBaseline?: boolean;
+    },
+  ) => {
+    const p = new URLSearchParams();
+    if (opts?.minSeverity) p.set("min_severity", opts.minSeverity);
+    if (opts?.includeSuppressed) p.set("include_suppressed", "true");
+    if (opts?.includeBaseline) p.set("include_baseline", "true");
+    const qs = p.toString();
+    const r = await apiFetch(
+      `/tasks/${encodeURIComponent(String(taskId))}/import/reddog${qs ? `?${qs}` : ""}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: rawBody,
+      },
+    );
+    if (!r.ok) throw new Error(t("Import failed: {error}", { error: r.status }));
+    return r.json();
   },
   getFinding: (id: string, contextTaskId?: string) =>
     get<unknown>(
