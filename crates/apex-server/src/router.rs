@@ -9,6 +9,7 @@ use crate::chatbridge_api;
 use crate::chatupload;
 use crate::conversations;
 use crate::handlers::{
+    chatbridge_webhooks,
     agents, assets, bridge, chat, coverage_frontier, exploration, intercept, llm, memory, security,
     settings, source_surface, tasks, traffic, workspace,
 };
@@ -364,6 +365,11 @@ pub fn build_router(srv: Arc<Server>) -> (Router, RoutePerms) {
     api = reg!(api, "/api/tasks/{id}/source-routes", get(source_surface::list_source_routes).post(source_surface::ingest_source_routes), Perm::Authenticated, "ANY /api/tasks/{id}/source-routes");
     api = reg!(api, "/api/tasks/{id}/source-surface-diff", get(source_surface::get_source_surface_diff), Perm::Authenticated, "GET /api/tasks/{id}/source-surface-diff");
     api = reg!(api, "/api/tasks/{id}/import/reddog", post(bridge::import_reddog_report), Perm::Authenticated, "POST /api/tasks/{id}/import/reddog");
+
+    // Enterprise ChatBridge Interaction Webhooks (Slack / Discord / Teams)
+    api = reg!(api, "/api/chatbridge/slack/interactions", post(chatbridge_webhooks::slack_interactions), Perm::Authenticated, "POST /api/chatbridge/slack/interactions");
+    api = reg!(api, "/api/chatbridge/discord/interactions", post(chatbridge_webhooks::discord_interactions), Perm::Authenticated, "POST /api/chatbridge/discord/interactions");
+    api = reg!(api, "/api/chatbridge/teams/interactions", post(chatbridge_webhooks::teams_interactions), Perm::Authenticated, "POST /api/chatbridge/teams/interactions");
 
     let secured_api = api
         .layer(middleware::from_fn_with_state(srv.clone(), require_auth_mw))
