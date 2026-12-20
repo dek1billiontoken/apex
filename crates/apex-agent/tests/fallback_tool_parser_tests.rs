@@ -71,3 +71,19 @@ fn caps_max_calls_per_turn() {
         ParseRejectReason::ExceedsMaxCalls { max: 2 }
     );
 }
+
+#[test]
+fn fallback_parse_result_tracks_escalation_error_count() {
+    let allowed = HashSet::from(["http_fetch"]);
+    let prose = r#"
+<tool_call>{"name": "shell_exec", "arguments": {"cmd": "id"}}</tool_call>
+<tool_call>{not valid json}</tool_call>
+<tool_call>{"name": "http_fetch", "arguments": {"url": "https://target.example"}}</tool_call>
+"#;
+    let res = parse_fallback_tool_calls(prose, &allowed, 4);
+    assert_eq!(res.accepted_count(), 1);
+    assert_eq!(res.parse_error_count(), 2);
+    assert!(res.should_escalate(2));
+    assert!(!res.should_escalate(3));
+    assert!(!res.should_escalate(0));
+}
