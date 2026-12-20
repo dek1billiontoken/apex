@@ -3,6 +3,7 @@ pub mod config;
 pub mod outbound;
 pub mod router;
 pub mod telegram;
+pub mod webhook_verify;
 
 pub use bridge::{
     get_transport, kinds, normalize_allowed_chats, normalize_allowed_users, Button, Identity,

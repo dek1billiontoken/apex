@@ -1,3 +1,6 @@
+pub const EVENT_INTERCEPT_REQUEST: &str = "intercept_request";
+pub const EVENT_INTERCEPT_CRITICAL: &str = "intercept_critical";
+
 use serde::{Deserialize, Serialize};
 
 use crate::markdown::{DEFAULT_MAX_ASSETS_SHOWN, DEFAULT_MAX_SUMMARY_RUNES};
