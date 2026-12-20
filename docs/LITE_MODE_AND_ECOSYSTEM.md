@@ -25,7 +25,7 @@ apex run \
   --server http://127.0.0.1:8787 \
   --scope https://staging.example.com \
   --authorized \
-  --json-events \
+  --json-events \   # or --tui for live ANSI terminal dashboard
   --exit-on-severity high
 ```
 - Exit codes: `0` (below threshold), `1` (runtime/config error), `2` (severity threshold breached).
@@ -34,6 +34,7 @@ apex run \
 ### Export & Red↔Blue Import (`apex export`, `apex import-reddog`)
 ```bash
 # Export findings in SARIF 2.1.0, RedGuard JSON, DefectDojo v2, Jira v3 ADF, JSON, or CSV
+apex export --task-id 42 --format sarif-evidence --output findings-evidence.sarif.json
 apex export --task-id 42 --format sarif --output findings.sarif.json
 apex export --task-id 42 --format redguard-json --output redguard-bundle.json
 apex export --task-id 42 --format defectdojo --output defectdojo.json
@@ -47,7 +48,7 @@ apex import-reddog --task-id 42 --file reddog-report.json --min-severity medium
 
 - **Inbound SAST (`reddog` → `apex`)**: `POST /api/tasks/{id}/import/reddog` (8 MiB body guard) parses `reddog-report.json` or SARIF 2.1.0 and builds a prioritized, deduplicated grey-box verification plan (`crates/apex-agent/src/reddog_ingest.rs`).
 - **Outbound Findings (`apex` → `redguard` / DefectDojo / Jira / SARIF)**:
-  - `GET /api/exploration/findings/export?format=sarif|redguard-json|defectdojo|jira|json|csv|markdown`
+  - `GET /api/exploration/findings/export?format=sarif|sarif-evidence|redguard-json|defectdojo|jira|json|csv|markdown` (also available in the Web UI Findings export dialog)
   - Deterministic SHA-256 traffic evidence artifacts & attachments via `apex_report::evidence_sarif::findings_sarif_auto_evidence`.
 
 ## 4. LLM Model Tiering, Micro-USD Cost Control & Fallback Tool Parsing
@@ -57,9 +58,11 @@ apex import-reddog --task-id 42 --file reddog-report.json --min-severity medium
 - **Agent budget env vars** (`crates/apex-agent/src/budget.rs`):
   - `APEX_TASK_BUDGET_COST_MICROUSD`
   - `APEX_INTENT_BUDGET_COST_MICROUSD`
-- **Local-LLM fallback tool parser** (`crates/apex-agent/src/fallback_tool_parser.rs`): Recovers fenced JSON and `<tool_call>` XML invocations against the request allowlist.
+- **Local-LLM fallback tool parser** (`crates/apex-agent/src/fallback_tool_parser.rs`): Recovers fenced JSON and `<tool_call>` XML invocations against the request allowlist and exposes `parse_error_count()` / `should_escalate()` for automatic tier escalation.
 
 ## 5. Enterprise ChatBridge Webhooks (Slack, Discord, Microsoft Teams)
+
+All three routes are mounted as `Perm::Public` signature/SSRF-verified webhooks and apply approved/denied decisions directly to `srv.interceptor.decide(...)`.
 
 - `POST /api/chatbridge/slack/interactions`: Fail-closed `X-Slack-Signature` HMAC-SHA256 verification (`APEX_SLACK_SIGNING_SECRET`, ±300s replay window) + `block_actions` parser.
 - `POST /api/chatbridge/discord/interactions`: `PING` (`type: 1`) + `MESSAGE_COMPONENT` (`type: 3`) parser.

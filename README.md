@@ -134,6 +134,7 @@ Contribution rules (append-only migrations, i18n keys, release flow) are in [AGE
 | Safety | [Sandbox](docs/security/SANDBOX.th.md) · [Network access](docs/security/network-access.th.md) · [Turbo mode and Dreamer](docs/operations/turbo-and-dreamer.th.md) |
 | Traffic | [Evidence binding](docs/traffic/vulnerability-traffic-evidence.th.md) · [Surface and identity diff](docs/traffic/traffic-surface-and-identity-diff.th.md) · [HAR](docs/traffic/traffic-har.th.md) |
 | Integrations | [CI/CD and SARIF](docs/integrations/ci-cd-sarif.md) · [Ghidra](docs/integrations/ghidra.th.md) · [Chat bridge](docs/integrations/chat-bridge.th.md) |
+| Lite & Ecosystem | [Lite Mode, CLI, Red↔Blue Bridge, LLM Tiering & AST Benchmark](docs/LITE_MODE_AND_ECOSYSTEM.md) |
 | Archives | [Task archive storage](docs/operations/task-archive-storage.th.md) |
 
 The full index is in [docs/README.md](docs/README.md).
