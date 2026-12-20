@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use apex_sandbox::{
-    BACKEND_DOCKER, BACKEND_KUBERNETES, Backend, DEFAULT_AUDIT_ROOT, DEFAULT_EGRESS_NET,
+    BACKEND_BWRAP, BACKEND_DOCKER, BACKEND_KUBERNETES, Backend, ENV_BWRAP_BIN,
+    bwrap::{BwrapBackend, BwrapConfig}, DEFAULT_AUDIT_ROOT, DEFAULT_EGRESS_NET,
     DEFAULT_PROXY_IMAGE, DEFAULT_RUNNER_ADDR, DEFAULT_TASK_NET_PREFIX, DEFAULT_WORKER_IMAGE,
     DEFAULT_WORKSPACE_ROOT, DockerBackend, DockerConfig, ENV_AUDIT_ROOT, ENV_EGRESS_NET,
     ENV_PROXY_IMAGE, ENV_RUNNER_BACKEND, ENV_RUNNER_TOKEN, ENV_TASK_NET_PREFIX, ENV_WORKER_IMAGE,
@@ -101,8 +102,18 @@ async fn build_backend() -> Result<Arc<dyn Backend>> {
             );
             Ok(b)
         }
+        BACKEND_BWRAP => {
+            let bwrap_bin = env_or(ENV_BWRAP_BIN, "bwrap");
+            eprintln!("[runner] backend=bwrap bin={bwrap_bin} workspace_root={ws_root}");
+            Ok(Arc::new(BwrapBackend::new(BwrapConfig {
+                bwrap_bin: std::path::PathBuf::from(bwrap_bin),
+                workspace_root: std::path::PathBuf::from(ws_root),
+                audit_root: std::path::PathBuf::from(audit_root),
+                ..Default::default()
+            })))
+        }
         _ => bail!(
-            "invalid {ENV_RUNNER_BACKEND}={kind:?} (want {BACKEND_DOCKER:?} or {BACKEND_KUBERNETES:?})"
+            "invalid {ENV_RUNNER_BACKEND}={kind:?} (want {BACKEND_DOCKER:?}, {BACKEND_KUBERNETES:?}, or {BACKEND_BWRAP:?})"
         ),
     }
 }
