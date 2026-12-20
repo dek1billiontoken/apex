@@ -1,5 +1,6 @@
 "use client";
 
+import { t } from "@/i18n";
 import type { ChatSlashCommand } from "@/lib/chat-workspace";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +38,7 @@ export function SlashCommandMenu({
             }}
           >
             <span className="font-mono font-medium">{cmd.label}</span>
-            <span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{cmd.description}</span>
+            <span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]">{t(cmd.description)}</span>
           </button>
         ))}
       </div>

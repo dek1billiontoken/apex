@@ -3390,5 +3390,12 @@
   "Exported conversation as JSON": "已將對話匯出為 JSON",
   "Search chats...": "搜尋對話...",
   "Search conversations": "搜尋會話",
-  "Show running only": "僅顯示執行中"
+  "Show running only": "僅顯示執行中",
+  "Type a message, / for commands, @ to reference records": "輸入訊息，/ 使用命令，@ 引用記錄",
+  "Ask a side question without interrupting the active run": "提出旁路問題而不中斷目前執行",
+  "Review active target scope and authorization boundaries": "檢視目前目標範圍與授權邊界",
+  "Draft a structured security finding summary from this chat": "從目前對話整理結構化安全漏洞摘要",
+  "Recap key observations, evidence, and next steps": "總結關鍵發現、證據與下一步建議",
+  "Download this conversation transcript as Markdown": "將此對話紀錄下載為 Markdown",
+  "Download this conversation transcript as JSON": "將此對話紀錄下載為 JSON"
 }

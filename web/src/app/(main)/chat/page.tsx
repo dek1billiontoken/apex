@@ -171,6 +171,7 @@ function Composer({
   onRemoveAttachment,
   uploading,
   allowBtw,
+  enableSlash,
   onSlashAction,
 }: {
   value: string;
@@ -188,15 +189,17 @@ function Composer({
   onRemoveAttachment?: (path: string) => void;
   uploading?: boolean;
   allowBtw?: boolean;
+  enableSlash?: boolean;
   onSlashAction?: (action: "export-md" | "export-json") => void;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const atts = attachments ?? [];
   const [slashIndex, setSlashIndex] = React.useState(0);
-  const slashMatches = React.useMemo(
-    () => (allowBtw ? matchSlashCommands(value, Boolean(running)) : []),
-    [allowBtw, value, running],
-  );
+  const slashMatches = React.useMemo(() => {
+    if (!allowBtw && !enableSlash) return [];
+    const list = matchSlashCommands(value, Boolean(running));
+    return allowBtw ? list : list.filter((cmd) => !cmd.action && cmd.name !== "/btw");
+  }, [allowBtw, enableSlash, value, running]);
   React.useEffect(() => {
     setSlashIndex(0);
   }, [value]);
@@ -449,6 +452,11 @@ function DraftChat({
   const uploading = state.requests.upload.pending;
   const prevDefaultAgentKey = React.useRef<string | null>(defaultAgentKey);
 
+  React.useEffect(() => {
+    const saved = getLocalStorageValue(draftStorageKey(null));
+    if (saved) dispatch({ type: "inputChanged", input: saved });
+  }, []);
+
   // Default to the active agent filter (falling back to Auto) on load and
   // whenever the sidebar agent filter changes.
   React.useEffect(() => {
@@ -466,6 +474,7 @@ function DraftChat({
     try {
       const c = await api.createConversation(agentKey, "", llmProfileId);
       await api.sendConversationMessage(c.id, msg);
+      removeLocalStorageValue(draftStorageKey(null));
       onStarted(c);
     } catch (e) {
       toast.error(t("Send failed: {error}", { error: (e as Error).message }));
@@ -531,10 +540,16 @@ function DraftChat({
 
       <Composer
         value={input}
-        onChange={(value) => dispatch({ type: "inputChanged", input: value })}
+        onChange={(value) => {
+          dispatch({ type: "inputChanged", input: value });
+          const key = draftStorageKey(null);
+          if (value) setLocalStorageValue(key, value);
+          else removeLocalStorageValue(key);
+        }}
         onSend={send}
+        enableSlash
         disabled={sending || uploading || !agentKey}
-        placeholder={t("Type a message, @ to reference records, Enter to send")}
+        placeholder={t("Type a message, / for commands, @ to reference records")}
         leftSlot={agentPicker}
         onPickFiles={pickFiles}
         uploading={uploading}

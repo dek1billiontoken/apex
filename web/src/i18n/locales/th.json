@@ -3390,5 +3390,12 @@
   "Exported conversation as JSON": "ส่งออกแชทเป็น JSON แล้ว",
   "Search chats...": "ค้นหาแชท...",
   "Search conversations": "ค้นหาการสนทนา",
-  "Show running only": "แสดงเฉพาะที่กำลังทำงาน"
+  "Show running only": "แสดงเฉพาะที่กำลังทำงาน",
+  "Type a message, / for commands, @ to reference records": "พิมพ์ข้อความ, / เพื่อใช้คำสั่งลัด, @ เพื่ออ้างอิงข้อมูล",
+  "Ask a side question without interrupting the active run": "ถามคำถามแทรกโดยไม่ขัดจังหวะการทำงานที่กำลังรัน",
+  "Review active target scope and authorization boundaries": "สรุปขอบเขตเป้าหมายและสิทธิ์ที่ได้รับอนุญาต",
+  "Draft a structured security finding summary from this chat": "ร่างสรุปรายการช่องโหว่จากแชทนี้แบบมีโครงสร้าง",
+  "Recap key observations, evidence, and next steps": "สรุปข้อสังเกต หลักฐาน และขั้นตอนถัดไป",
+  "Download this conversation transcript as Markdown": "ดาวน์โหลดประวัติแชทนี้เป็นไฟล์ Markdown",
+  "Download this conversation transcript as JSON": "ดาวน์โหลดประวัติแชทนี้เป็นไฟล์ JSON"
 }

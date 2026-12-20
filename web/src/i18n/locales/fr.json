@@ -3390,5 +3390,12 @@
   "Exported conversation as JSON": "Conversation exportée en JSON",
   "Search chats...": "Rechercher des discussions...",
   "Search conversations": "Rechercher des conversations",
-  "Show running only": "Afficher uniquement en cours"
+  "Show running only": "Afficher uniquement en cours",
+  "Type a message, / for commands, @ to reference records": "Tapez un message, / pour les commandes, @ pour référencer",
+  "Ask a side question without interrupting the active run": "Poser une question annexe sans interrompre l'exécution",
+  "Review active target scope and authorization boundaries": "Vérifier la portée cible et les limites d'autorisation",
+  "Draft a structured security finding summary from this chat": "Rédiger un résumé structuré des constats de sécurité",
+  "Recap key observations, evidence, and next steps": "Résumer les observations, preuves et prochaines étapes",
+  "Download this conversation transcript as Markdown": "Télécharger la transcription en Markdown",
+  "Download this conversation transcript as JSON": "Télécharger la transcription en JSON"
 }
