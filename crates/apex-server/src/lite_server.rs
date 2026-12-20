@@ -14,10 +14,10 @@ use axum::{Json, Router};
 use futures::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::Arc;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Mutex};
 
 use apex_agent::reddog_ingest::{build_import_plan, parse_reddog_input, ReddogImportOptions};
 use apex_db::sqlite::{LiteFinding, SqliteDB};
@@ -42,6 +42,7 @@ pub struct LiteServerState {
     pub sqlite_path: String,
     pub sandbox_backend: String,
     pub events: broadcast::Sender<Value>,
+    pub active_runs: Arc<Mutex<HashSet<i64>>>,
 }
 
 impl LiteServerState {
@@ -52,10 +53,11 @@ impl LiteServerState {
             sqlite_path: sqlite_path.into(),
             sandbox_backend: sandbox_backend.into(),
             events,
+            active_runs: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
-    fn publish(&self, event: Value) {
+    pub(crate) fn publish(&self, event: Value) {
         let _ = self.events.send(event);
     }
 }
@@ -68,6 +70,7 @@ pub fn build_router(state: Arc<LiteServerState>) -> Router {
         .route("/api/tasks", get(list_tasks).post(create_task))
         .route("/api/tasks/{id}", get(get_task))
         .route("/api/tasks/{id}/status", post(update_task_status))
+        .route("/api/tasks/{id}/run", post(start_lite_run))
         .route("/api/tasks/{id}/scope", get(list_scopes).post(add_scope))
         .route("/api/tasks/{id}/findings", get(list_task_findings).post(create_finding))
         .route("/api/tasks/{id}/events", get(stream_task_events))
@@ -229,6 +232,49 @@ async fn update_task_status(
         "id": task_id,
         "status": status,
     }))
+}
+
+
+async fn start_lite_run(
+    State(st): State<Arc<LiteServerState>>,
+    Path(task_id): Path<i64>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if task_id <= 0 {
+        return Err(ApiError::bad_request("invalid task id"));
+    }
+    let exists = st
+        .db
+        .get_task(task_id)
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .is_some();
+    if !exists {
+        return Err(ApiError::not_found(format!("task {task_id} not found")));
+    }
+    let inserted = st.active_runs.lock().await.insert(task_id);
+    if !inserted {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "task_id": task_id,
+                "state": "running",
+                "started": false,
+                "detail": "lite runner already active for this task",
+            })),
+        ));
+    }
+    let runner_st = st.clone();
+    tokio::spawn(async move {
+        crate::lite_runner::run_lite_task(runner_st.clone(), task_id).await;
+        runner_st.active_runs.lock().await.remove(&task_id);
+    });
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "task_id": task_id,
+            "state": "running",
+            "started": true,
+        })),
+    ))
 }
 
 async fn list_scopes(
@@ -885,5 +931,40 @@ mod tests {
         let body = json_body(res).await;
         assert_eq!(body["task_id"], 1);
         assert!(body["plan"].is_object());
+    }
+
+    #[tokio::test]
+    async fn lite_run_endpoint_starts_runner_and_returns_202() {
+        let (app, _) = test_app();
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/tasks")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"lite-run-test","goal":"audit"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let created = json_body(res).await;
+        let task_id = created["task_id"].as_i64().unwrap();
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/tasks/{task_id}/run"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+        let body = json_body(res).await;
+        assert_eq!(body["task_id"], task_id);
+        assert_eq!(body["started"], true);
     }
 }
