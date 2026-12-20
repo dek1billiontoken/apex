@@ -841,3 +841,59 @@ mod tests {
         }
     }
 }
+
+
+/// Optional task/intent monetary cost cap in integer micro-USD (`1 USD = 1_000_000`).
+pub const ENV_TASK_BUDGET_COST_MICROUSD: &str = "APEX_TASK_BUDGET_COST_MICROUSD";
+pub const ENV_INTENT_BUDGET_COST_MICROUSD: &str = "APEX_INTENT_BUDGET_COST_MICROUSD";
+
+/// Reads optional micro-USD cost budget from environment (`0` or unset = `UNLIMITED`).
+pub fn cost_budget_from_env(var_name: &str) -> i64 {
+    env::var(var_name)
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .map(budget_cap)
+        .unwrap_or(UNLIMITED)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CostBudget {
+    pub task_microusd: i64,
+    pub intent_microusd: i64,
+}
+
+impl CostBudget {
+    pub fn from_env() -> Self {
+        Self {
+            task_microusd: cost_budget_from_env(ENV_TASK_BUDGET_COST_MICROUSD),
+            intent_microusd: cost_budget_from_env(ENV_INTENT_BUDGET_COST_MICROUSD),
+        }
+    }
+
+    pub fn is_exceeded(&self, task_spent: i64, intent_spent: i64) -> bool {
+        (self.task_microusd < UNLIMITED && task_spent >= self.task_microusd)
+            || (self.intent_microusd < UNLIMITED && intent_spent >= self.intent_microusd)
+    }
+}
+
+#[cfg(test)]
+mod cost_budget_tests {
+    use super::*;
+
+    #[test]
+    fn cost_budget_checks_task_and_intent_caps() {
+        let cb = CostBudget {
+            task_microusd: 500_000,
+            intent_microusd: 100_000,
+        };
+        assert!(!cb.is_exceeded(90_000, 90_000));
+        assert!(cb.is_exceeded(120_000, 100_000));
+        assert!(cb.is_exceeded(500_000, 10_000));
+
+        let unlimited = CostBudget {
+            task_microusd: UNLIMITED,
+            intent_microusd: UNLIMITED,
+        };
+        assert!(!unlimited.is_exceeded(i64::MAX - 1, i64::MAX - 1));
+    }
+}
