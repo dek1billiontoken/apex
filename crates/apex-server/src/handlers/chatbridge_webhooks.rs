@@ -1,18 +1,19 @@
 //! Enterprise ChatBridge interactive webhook handlers (Slack, Discord, Microsoft Teams).
 //!
-//! Verifies platform signatures / SSRF boundaries and normalizes button clicks into
-//! `apex_chatbridge::interactions::ParsedDecision` records.
+//! Mounted as `Perm::Public` routes authenticated strictly via platform signatures /
+//! SSRF boundaries, normalizing button clicks into `ParsedDecision` and applying them
+//! directly to `srv.interceptor.decide(...)`.
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 use apex_chatbridge::interactions::{
     parse_discord_interaction, parse_slack_interaction, parse_teams_interaction,
-    InteractionOutcome,
+    InteractionOutcome, ParsedDecision,
 };
 use apex_chatbridge::webhook_verify::{validate_teams_service_url, verify_slack_signature};
 
@@ -25,13 +26,32 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
+async fn apply_chatbridge_decision(srv: &Server, d: &ParsedDecision) -> Result<(), ApiError> {
+    let approver = if d.actor_id.is_empty() {
+        format!("chatbridge:{}", d.platform)
+    } else {
+        format!("chatbridge:{}:{}", d.platform, d.actor_id)
+    };
+    let source = format!("webhook:{}", d.platform);
+    srv.interceptor
+        .decide(d.pending_id, d.allowed, &approver, &source)
+        .await
+        .map_err(|e| match e {
+            apex_intercept::DecideError::AlreadyDecided => ApiError::conflict(e.to_string()),
+            apex_intercept::DecideError::Db(apex_intercept::DbError::TargetPinEmpty(_)) => {
+                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string())
+            }
+            other => ApiError::internal(other.to_string()),
+        })
+}
+
 /// `POST /api/chatbridge/slack/interactions`
 ///
 /// Verifies `X-Slack-Signature` against `APEX_SLACK_SIGNING_SECRET` (fail-closed if unset),
-/// parses either raw JSON or `application/x-www-form-urlencoded` `payload=...`, and returns
-/// the normalized intercept decision.
+/// parses either raw JSON or `application/x-www-form-urlencoded` `payload=...`, and applies
+/// the decision to `srv.interceptor`.
 pub async fn slack_interactions(
-    State(_srv): State<Arc<Server>>,
+    State(srv): State<Arc<Server>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
@@ -70,8 +90,11 @@ pub async fn slack_interactions(
     let decision = parse_slack_interaction(&payload_val)
         .ok_or_else(|| ApiError::bad_request("unrecognized slack block_actions payload"))?;
 
+    apply_chatbridge_decision(&srv, &decision).await?;
+
     ok_json(json!({
         "ok": true,
+        "applied": true,
         "decision": decision,
     }))
 }
@@ -79,9 +102,9 @@ pub async fn slack_interactions(
 /// `POST /api/chatbridge/discord/interactions`
 ///
 /// Handles Discord `PING` (`type: 1` -> `{"type": 1}`) and `MESSAGE_COMPONENT` (`type: 3`)
-/// approval decisions.
+/// approval decisions, applying them to `srv.interceptor`.
 pub async fn discord_interactions(
-    State(_srv): State<Arc<Server>>,
+    State(srv): State<Arc<Server>>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
     if body.is_empty() || body.len() > MAX_WEBHOOK_BODY_BYTES {
@@ -92,27 +115,31 @@ pub async fn discord_interactions(
 
     match parse_discord_interaction(&payload_val) {
         Some(InteractionOutcome::Ping) => ok_json(json!({ "type": 1 })),
-        Some(InteractionOutcome::Decision(decision)) => ok_json(json!({
-            "type": 4,
-            "data": {
-                "content": format!(
-                    "Recorded {} decision for pending intercept #{}",
-                    if decision.allowed { "ALLOW" } else { "DENY" },
-                    decision.pending_id
-                )
-            },
-            "decision": decision,
-        })),
+        Some(InteractionOutcome::Decision(decision)) => {
+            apply_chatbridge_decision(&srv, &decision).await?;
+            ok_json(json!({
+                "type": 4,
+                "data": {
+                    "content": format!(
+                        "Applied {} decision for pending intercept #{}",
+                        if decision.allowed { "ALLOW" } else { "DENY" },
+                        decision.pending_id
+                    )
+                },
+                "applied": true,
+                "decision": decision,
+            }))
+        }
         None => Err(ApiError::bad_request("unrecognized discord interaction payload")),
     }
 }
 
 /// `POST /api/chatbridge/teams/interactions`
 ///
-/// Enforces Teams Bot Framework `serviceUrl` SSRF allowlist and parses Adaptive Card
-/// `Action.Submit` approval decisions.
+/// Enforces Teams Bot Framework `serviceUrl` SSRF allowlist, parses Adaptive Card
+/// `Action.Submit` approval decisions, and applies them to `srv.interceptor`.
 pub async fn teams_interactions(
-    State(_srv): State<Arc<Server>>,
+    State(srv): State<Arc<Server>>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
     if body.is_empty() || body.len() > MAX_WEBHOOK_BODY_BYTES {
@@ -129,8 +156,11 @@ pub async fn teams_interactions(
     let decision = parse_teams_interaction(&payload_val)
         .ok_or_else(|| ApiError::bad_request("unrecognized teams Action.Submit payload"))?;
 
+    apply_chatbridge_decision(&srv, &decision).await?;
+
     ok_json(json!({
         "ok": true,
+        "applied": true,
         "decision": decision,
     }))
 }
