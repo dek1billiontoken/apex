@@ -50,6 +50,7 @@ pub mod prompt;
 pub mod promptcatalog;
 pub mod provider;
 pub mod providerstop;
+pub mod reddog_ingest;
 pub mod retester;
 pub mod runinfo;
 pub mod sandbox;

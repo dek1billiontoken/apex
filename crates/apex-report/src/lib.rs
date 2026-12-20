@@ -1,5 +1,6 @@
 pub mod findings;
 pub mod quality;
+pub mod redguard_bundle;
 pub mod report;
 pub mod sarif;
 
