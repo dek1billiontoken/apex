@@ -759,6 +759,25 @@ pub async fn findings_export(
             &format!("findings-{stamp}.csv"),
             apex_report::findings_csv(&report_rows(&fs)),
         ),
+        "sarif" => download_response(
+            "application/sarif+json; charset=utf-8",
+            &format!("findings-{stamp}.sarif.json"),
+            apex_report::findings_sarif(&report_rows(&fs), now),
+        ),
+        "redguard-json" => {
+            let report = apex_report::redguard_bundle::build_redguard_report(
+                &report_rows(&fs),
+                &std::collections::HashMap::new(),
+                now,
+            );
+            let bytes = apex_report::redguard_bundle::encode_redguard_report(&report)
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            download_response(
+                "application/json; charset=utf-8",
+                &format!("redguard-findings-{stamp}.json"),
+                bytes,
+            )
+        }
         "json" => {
             let mut asset_ids: Vec<i64> = fs.iter().flat_map(|f| f.asset_ids.iter().copied()).collect();
             asset_ids.retain(|id| *id > 0);
