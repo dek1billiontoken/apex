@@ -125,7 +125,7 @@ runs:
           task_id="$(curl -fsS -X POST "${APEX_SERVER_URL}/api/tasks" \
             -H 'content-type: application/json' \
             -d "$(jq -n --arg name "ci-scan" --arg goal "$APEX_GOAL" '{name: $name, goal: $goal}')" \
-            | jq -r '.task_id')"
+            | jq -r '.id // .task_id')"
           curl -fsS -X POST "${APEX_SERVER_URL}/api/tasks/${task_id}/scope" \
             -H 'content-type: application/json' \
             -d "$(jq -n --arg value "$APEX_TARGET" '{kind: "url", value: $value}')" >/dev/null

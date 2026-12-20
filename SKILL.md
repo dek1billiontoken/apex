@@ -30,7 +30,7 @@ curl -fsS http://127.0.0.1:8787/api/ready
 TASK_ID=$(curl -fsS -X POST http://127.0.0.1:8787/api/tasks \
   -H 'content-type: application/json' \
   -d '{"name":"web-audit","goal":"Verify HTTP security headers, cookies, and exposures"}' \
-  | jq -r '.task_id')
+  | jq -r '.id // .task_id')
 
 # 2. Register authorized scope
 curl -fsS -X POST "http://127.0.0.1:8787/api/tasks/${TASK_ID}/scope" \

@@ -950,7 +950,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let created = json_body(res).await;
-        let task_id = created["task_id"].as_i64().unwrap();
+        let task_id = created["id"].as_i64().unwrap();
 
         let res = app
             .oneshot(
