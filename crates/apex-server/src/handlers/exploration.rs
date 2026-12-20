@@ -778,6 +778,33 @@ pub async fn findings_export(
                 bytes,
             )
         }
+        "defectdojo" => {
+            let items = apex_report::defectdojo::build_defectdojo_findings(&report_rows(&fs));
+            let mut body = serde_json::to_vec_pretty(&serde_json::json!({ "findings": items }))
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            body.push(b'\n');
+            download_response(
+                "application/json; charset=utf-8",
+                &format!("defectdojo-findings-{stamp}.json"),
+                body,
+            )
+        }
+        "jira" => {
+            let cfg = apex_report::jira::JiraExportConfig::default();
+            let rows = report_rows(&fs);
+            let issues: Vec<Value> = rows
+                .iter()
+                .map(|f| apex_report::jira::build_jira_issue_payload(f, &cfg, &[]))
+                .collect();
+            let mut body = serde_json::to_vec_pretty(&issues)
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            body.push(b'\n');
+            download_response(
+                "application/json; charset=utf-8",
+                &format!("jira-issues-{stamp}.json"),
+                body,
+            )
+        }
         "json" => {
             let mut asset_ids: Vec<i64> = fs.iter().flat_map(|f| f.asset_ids.iter().copied()).collect();
             asset_ids.retain(|id| *id > 0);
@@ -809,11 +836,6 @@ pub async fn findings_export(
             body.push(b'\n');
             download_response("application/json; charset=utf-8", &format!("findings-{stamp}.json"), body)
         }
-        "sarif" => download_response(
-            "application/sarif+json; charset=utf-8",
-            &format!("findings-{stamp}.sarif"),
-            apex_report::findings_sarif(&report_rows(&fs), now),
-        ),
         other => Err(ApiError::bad_request(format!("bad format: {other}"))),
     }
 }
