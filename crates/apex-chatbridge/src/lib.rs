@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod config;
+pub mod interactions;
 pub mod outbound;
 pub mod router;
 pub mod telegram;
