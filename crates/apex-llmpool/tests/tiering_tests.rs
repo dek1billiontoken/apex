@@ -197,3 +197,63 @@ fn cost_ledger_microusd_precision_and_caps() {
     let (_d3, status3) = ledger.record("intent-3", &pricing, &usage);
     assert!(matches!(status3, CostStatus::TaskCapExceeded { .. }));
 }
+
+#[test]
+fn cost_ledger_tier_telemetry_and_alert_thresholds() {
+    let ledger = CostLedger::new(1_000_000, 500_000); // $1.00 task, $0.50 intent
+    assert_eq!(ledger.alert_level(), apex_llmpool::BudgetAlertLevel::Normal);
+
+    let fast_pricing = ModelPricing {
+        input_per_1m_usd: 1.0,
+        output_per_1m_usd: 2.0,
+        cache_read_per_1m_usd: 0.0,
+        cache_write_per_1m_usd: 0.0,
+    };
+    let frontier_pricing = ModelPricing {
+        input_per_1m_usd: 10.0,
+        output_per_1m_usd: 30.0,
+        cache_read_per_1m_usd: 0.0,
+        cache_write_per_1m_usd: 0.0,
+    };
+
+    // 100k input @ $1/1M = $0.10 = 100_000 microusd
+    let (delta1, status1) = ledger.record_for_tier(
+        "intent-1",
+        ModelTier::Fast.as_str(),
+        &fast_pricing,
+        &Usage {
+            input_tokens: 100_000,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+        },
+    );
+    assert_eq!(delta1, 100_000);
+    assert_eq!(status1, CostStatus::Ok);
+    assert_eq!(ledger.alert_level(), apex_llmpool::BudgetAlertLevel::Normal);
+
+    // 70k input @ $10/1M = $0.70 = 700_000 microusd -> total 800_000 (80% warning)
+    let (_delta2, status2) = ledger.record_for_tier(
+        "intent-2",
+        ModelTier::Frontier.as_str(),
+        &frontier_pricing,
+        &Usage {
+            input_tokens: 70_000,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+        },
+    );
+    assert!(matches!(status2, CostStatus::IntentCapExceeded { .. }));
+    assert_eq!(ledger.alert_level(), apex_llmpool::BudgetAlertLevel::Warning80);
+
+    let snap = ledger.snapshot();
+    assert_eq!(snap.total_calls, 2);
+    assert_eq!(snap.task_spent_microusd, 800_000);
+    assert_eq!(snap.remaining_task_pct, Some(20));
+    assert_eq!(snap.tier_spent_microusd.get("fast"), Some(&100_000));
+    assert_eq!(snap.tier_spent_microusd.get("frontier"), Some(&700_000));
+    assert_eq!(snap.tier_calls.get("frontier"), Some(&1));
+    assert_eq!(apex_llmpool::format_microusd(1_250_000), "$1.2500");
+    assert_eq!(apex_llmpool::format_microusd(-50_000), "-$0.0500");
+}
