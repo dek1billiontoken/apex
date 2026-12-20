@@ -15,6 +15,7 @@ pub const EXIT_ERROR: u8 = 1;
 
 const VALID_FORMATS: &[&str] = &[
     "sarif",
+    "sarif-evidence",
     "redguard-json",
     "defectdojo",
     "jira",
@@ -353,7 +354,7 @@ Flags:
   --server URL          APEX server base URL (env APEX_SERVER_URL, default http://127.0.0.1:8787)
   --token TOKEN         Bearer API token (env APEX_API_TOKEN)
   --task-id ID          Optional task ID filter
-  -f, --format FORMAT   sarif | redguard-json | defectdojo | jira | json | csv | markdown (default: sarif)
+  -f, --format FORMAT   sarif | sarif-evidence | redguard-json | defectdojo | jira | json | csv | markdown (default: sarif)
   -o, --output PATH     Write output to file (defaults to stdout)
   -h, --help            Show this help message"
     );
